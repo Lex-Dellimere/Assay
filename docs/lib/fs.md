@@ -27,10 +27,10 @@ path, and its `data` says why:
 
 ## Example
 
-```lepton
+```assay
 def fs = import "fs", os = import "os";
 
-def folder = (os.env("TMPDIR") ?? "/tmp") + "/lepton_fs_example";
+def folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_fs_example";
 def notes = folder + "/notes.txt";
 
 fs.make_dir(folder);

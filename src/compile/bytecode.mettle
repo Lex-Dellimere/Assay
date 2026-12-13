@@ -138,7 +138,7 @@ export struct CheckedFn {
   at: int32;
 }
 
-// A module: native members, Lepton text, or both. `proto` is the compiled text, -1 before it
+// A module: native members, Assay text, or both. `proto` is the compiled text, -1 before it
 // is compiled and -2 while it is.
 export struct ModuleDef {
   name: string;

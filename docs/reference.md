@@ -1,14 +1,14 @@
-# Lepton language reference
+# Assay language reference
 
 ## Command line
 
 ```bash
-lepton FILE ARGUMENTS
-lepton -e CODE ARGUMENTS
-lepton -i
+assay FILE ARGUMENTS
+assay -e CODE ARGUMENTS
+assay -i
 ```
 
-`lepton FILE` checks the program, then runs it. The arguments after the file reach the
+`assay FILE` checks the program, then runs it. The arguments after the file reach the
 program through [`os.args`](lib/os.md).
 
 - `-e CODE` runs the code given on the command line.
@@ -61,7 +61,7 @@ A backtick starts a comment and the next backtick ends it.
 
 `def` defines a constant and `var` a name that an assignment can change.
 
-```lepton
+```assay
 def limit = 10;
 var count = 0;
 count += 1;
@@ -91,7 +91,7 @@ parameters before it. Parameters with a default come last.
 
 `o.f(x)` calls `f` with `self` set to `o`. In any other call `self` is `nil`.
 
-```lepton
+```assay
 def greet = fun (name, mark = "!") -> "hello " + name + mark;
 
 def counter = fun () -> {
@@ -109,7 +109,7 @@ printf("? ? ?\n", greet("ann"), greet("bob", "?"), next());
 A guard says what a parameter or a result must be. It follows the name of a parameter after
 `:`, and the closing parenthesis for the result.
 
-```lepton
+```assay
 def nat = fun (n: int) -> n >= 0;
 
 def half = fun (n: num): num -> n / 2;
@@ -166,7 +166,7 @@ flowchart TB
 `check` states a fact about the program. It stands at the top level and is skipped when the
 program runs.
 
-```lepton
+```assay
 def nat = fun (n: int) -> n >= 0;
 def fact = fun (n: nat): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
 
@@ -184,13 +184,13 @@ printf("?\n", fact(10));
 With the guard `n: int` in place of `n: nat`, the same program does not start:
 
 ```text
-fact.neu:2:5: error: fact(-1) fails
+fact.assay:2:5: error: fact(-1) fails
     def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
         ^
-fact.neu:2:65: error: stack overflow
+fact.assay:2:65: error: stack overflow
     def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
                                                                     ^
-  in fact (fact.neu:2)
+  in fact (fact.assay:2)
   and 989 more
 ```
 
@@ -206,7 +206,7 @@ An object has named properties, fixed when it is made, and a trait.
 - `o.name = v` writes a property that `o` holds itself. A property found only in a trait
   cannot be set through `o`.
 
-```lepton
+```assay
 def Shape = new nil {
     sides: 0,
     describe: fun () -> fmt("? with ? sides", self.name, self.sides)
@@ -293,7 +293,7 @@ run. The limits `--fuel`, `--memory` and `--depth` end a program the same way.
 - `file` and `line` say where it was raised.
 - `trace` is an array of strings, one for each call that was active, innermost first.
 
-```lepton
+```assay
 def parse_port = fun (text: str): int -> {
     def n = num(text) ?? error("not a number: " + text, "bad_port");
     cond { n != (n | 0) || n < 1 || n > 65535: { error("out of range", "bad_port"); } }
@@ -313,7 +313,7 @@ with a caret under the column, and one line for each active call.
 
 `import "name"` gives a built in module when `name` is one of `string`, `array`, `map`, `math`,
 `io`, `fs`, `time`, `os` and `json`. Any other name is a path to a file, relative to the file
-that imports it, with `.neu` added when it is missing.
+that imports it, with `.assay` added when it is missing.
 
 - A module file runs once, the first time a program reaches an import of it. Each later import
   gives the same value.
@@ -322,11 +322,11 @@ that imports it, with `.neu` added when it is missing.
 - Two files that import each other are a load error that names the cycle.
 
 ```text
-`shapes.neu`
+`shapes.assay`
 def area = fun (w: num, h: num): num -> w * h;
 new nil { area: area, square: fun (w: num): num -> area(w, w) };
 
-`main.neu`
+`main.assay`
 def shapes = import "shapes";
 printf("?\n", shapes.square(3));
 ```

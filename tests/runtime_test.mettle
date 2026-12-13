@@ -2,12 +2,12 @@
 import "std/io";
 import "std/conv";
 import "std/math";
-import "lepton/common/interner";
-import "lepton/common/numtext";
-import "lepton/runtime/heap";
-import "lepton/runtime/natives";
-import "lepton/runtime/shape";
-import "lepton/runtime/value";
+import "assay/common/interner";
+import "assay/common/numtext";
+import "assay/runtime/heap";
+import "assay/runtime/natives";
+import "assay/runtime/shape";
+import "assay/runtime/value";
 import "tutil";
 
 fn value_checks() {

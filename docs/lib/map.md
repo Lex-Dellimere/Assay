@@ -17,7 +17,7 @@ when the map has no such key. `m[k] = v` adds or replaces an entry. `#m` is the 
 
 ## Example
 
-```lepton
+```assay
 def counts = fun (m: map) -> m.values().all(fun (v) -> type(v) == "number");
 
 def in_stock = fun (shelf: counts): array -> shelf.keys().filter(fun (k) -> shelf[k] > 0);

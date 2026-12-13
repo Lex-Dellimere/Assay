@@ -11,7 +11,7 @@
 
 ## Example
 
-```lepton
+```assay
 def io = import "io";
 
 var count = 0, longest = "";

@@ -11,7 +11,7 @@ assert(user.double_area(2, 3) == 12, "Expected a module to import a module besid
 assert(shapes.loads() == 1, "Expected the module to run once");
 
 assert((import "../modules/early") == "early", "Expected ret to give the module value");
-assert((import "../modules/shapes.neu") == shapes, "Expected the file name with its ending");
+assert((import "../modules/shapes.assay") == shapes, "Expected the file name with its ending");
 
 def in_fun = fun () -> (import "../modules/shapes").area(1, 1);
 assert(in_fun() == 1, "Expected import inside a function");

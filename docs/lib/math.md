@@ -44,7 +44,7 @@ A program that never calls `math.seed` gets a different sequence on each run.
 
 ## Example
 
-```lepton
+```assay
 def math = import "math";
 
 def distance = fun (x: num, y: num): num -> math.sqrt(x * x + y * y);

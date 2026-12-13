@@ -3,9 +3,9 @@
 def json = import "json";
 
 def v = json.parse(
-    " {\"name\": \"lepton\", \"tags\": [1, 2.5, -3e2, true, false, null], \"in\": {}} "
+    " {\"name\": \"assay\", \"tags\": [1, 2.5, -3e2, true, false, null], \"in\": {}} "
 );
-assert(type(v) == "map" && v["name"] == "lepton", "Expected an object as a map");
+assert(type(v) == "map" && v["name"] == "assay", "Expected an object as a map");
 assert(v["tags"].join(",") == "1,2.5,-300,true,false,nil", "Expected the values of an array");
 assert(#v["in"] == 0 && v.keys().join(",") == "name,tags,in", "Expected keys in file order");
 assert(json.parse("\"a\\n\\t\\\"\\\\\\/b\"") == "a\n\t\"\\/b", "Expected the escapes");
@@ -18,7 +18,7 @@ assert(
 assert(?json.parse("null") && json.parse("[]").join() == "", "Expected null and an empty array");
 
 assert(
-    json.text(v) == "{\"name\":\"lepton\",\"tags\":[1,2.5,-300,true,false,null],\"in\":{}}",
+    json.text(v) == "{\"name\":\"assay\",\"tags\":[1,2.5,-300,true,false,null],\"in\":{}}",
     "Expected text"
 );
 assert(json.text("q\"\\\n\x01") == "\"q\\\"\\\\\\n\\u0001\"", "Expected a string with escapes");

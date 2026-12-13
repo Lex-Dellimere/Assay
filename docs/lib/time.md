@@ -16,7 +16,7 @@ A time is a number of seconds since the start of 1970 in UTC, with a fraction.
 
 ## Example
 
-```lepton
+```assay
 def time = import "time";
 
 def started = time.clock();

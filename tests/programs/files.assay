@@ -2,7 +2,7 @@
 
 def fs = import "fs", os = import "os", io = import "io";
 
-def root = (os.env("MBUILD_TEST_TMP") ?? "/tmp") + "/lepton_files";
+def root = (os.env("MBUILD_TEST_TMP") ?? "/tmp") + "/assay_files";
 def file = root + "/note.txt";
 
 fs.make_dir(root + "/inner/deep");

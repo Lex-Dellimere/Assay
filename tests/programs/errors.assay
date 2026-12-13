@@ -7,7 +7,7 @@ def caught = try error("went wrong", ["code": 3]) catch (e) e;
 assert(caught.message == "went wrong", "Expected the message");
 assert(caught.data["code"] == 3, "Expected the data");
 assert(caught.line == 6, "Expected the line of the error");
-assert(caught.file.ends("errors.neu"), "Expected the file of the error");
+assert(caught.file.ends("errors.assay"), "Expected the file of the error");
 assert(type(caught.trace) == "array" && #caught.trace == 1, "Expected one trace entry");
 assert(caught.trace[0].starts("in top level"), "Expected the top level in the trace");
 assert(?(try error("x") catch (e) e.data), "Expected nil data when none is given");

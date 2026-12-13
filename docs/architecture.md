@@ -15,13 +15,13 @@ flowchart LR
   common["common/<br/>vec, interner, diag,<br/>files, numtext"]
 ```
 
-`lib/array.neu` and `lib/json.neu` are Lepton text that the build embeds in the binary.
+`lib/array.assay` and `lib/json.assay` are Assay text that the build embeds in the binary.
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
-  source[".neu text"] ==> lexer ==> parser ==> ast["node arena"]
+  source[".assay text"] ==> lexer ==> parser ==> ast["node arena"]
   ast ==> compiler ==> program["functions, constants,<br/>shapes, modules"]
   program ==> check["check pass"] ==> vm["run"]
 ```
@@ -104,7 +104,7 @@ pile up. A map remembers the key and the entry of its last find until the next c
 `m[k] += 1` searches once.
 
 Strings, arrays and maps find their methods through three trait objects built from native
-functions when the machine starts. The array methods that take a function are Lepton text,
+functions when the machine starts. The array methods that take a function are Assay text,
 compiled only for a program that names one of them.
 
 ## Memory
@@ -121,10 +121,10 @@ other cells pass 20000 or held bytes pass 1 MB, and then waits until the live am
 ```mermaid
 flowchart LR
   unit["tests/*_test.mettle<br/>lexer, parser, compiler, runtime, vm"]
-  programs["tests/programs/*.neu<br/>assertions"]
-  examples["examples/*.neu<br/>expected output"]
-  errors["tests/errors/*.neu<br/>status and message"]
+  programs["tests/programs/*.assay<br/>assertions"]
+  examples["examples/*.assay<br/>expected output"]
+  errors["tests/errors/*.assay<br/>status and message"]
   cli["command line runs"]
-  docs["tests/docs.neu<br/>every example in the documents"]
+  docs["tests/docs.assay<br/>every example in the documents"]
   unit & programs & examples & errors & cli & docs ==> mbuild["mbuild test<br/>debug and release"]
 ```

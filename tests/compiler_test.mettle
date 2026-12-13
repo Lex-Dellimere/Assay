@@ -1,10 +1,10 @@
 // Compiler output: accepted programs, rejected programs, function names and fused operations.
 import "std/io";
-import "lepton/common/interner";
-import "lepton/compile/bytecode";
-import "lepton/compile/compiler";
-import "lepton/lib/all";
-import "lepton/runtime/value";
+import "assay/common/interner";
+import "assay/compile/bytecode";
+import "assay/compile/compiler";
+import "assay/lib/all";
+import "assay/runtime/value";
 import "tutil";
 
 fn build(src: string, prog: Program*) -> bool {

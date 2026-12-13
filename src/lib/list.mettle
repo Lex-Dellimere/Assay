@@ -246,7 +246,7 @@ export fn sort_values(h: Heap*, items: Value*, n: int32, texts: bool) {
   free(spare.data);
 }
 
-// Sorts numbers or strings in place. The Lepton `sort` calls it when it gets no function.
+// Sorts numbers or strings in place. The Assay `sort` calls it when it gets no function.
 fn list_sort(c: NativeCall*) -> bool {
   var id = 0;
   if (!array_arg(c, 0, &id)) {

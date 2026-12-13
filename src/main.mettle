@@ -1,4 +1,4 @@
-// Command line driver for the Lepton interpreter.
+// Command line driver for the Assay interpreter.
 import "std/conv";
 import "std/core";
 import "std/env";
@@ -32,9 +32,9 @@ struct Options {
 }
 
 fn show_help() {
-  println("usage: lepton [options] FILE [arguments]");
-  println("       lepton [options] -e CODE [arguments]");
-  println("       lepton -i");
+  println("usage: assay [options] FILE [arguments]");
+  println("       assay [options] -e CODE [arguments]");
+  println("       assay -i");
   println("  -c          check the program and do not run it");
   println("  -u          run the program without the check pass");
   println("  -d          print the bytecode and do not run it");
@@ -49,8 +49,8 @@ fn show_help() {
 }
 
 fn usage_error(msg: string) -> int32 {
-  println_err("lepton: {msg}");
-  println_err("try lepton -h");
+  println_err("assay: {msg}");
+  println_err("try assay -h");
   return 2;
 }
 
@@ -153,7 +153,7 @@ fn run_prompt(prog: Program*, o: Options*) -> int32 {
   var vm: Vm* = vm_new(prog);
   var piece: Vec<uint8>;
   apply_limits(vm, o);
-  println("lepton {VERSION}, end with ctrl d");
+  println("assay {VERSION}, end with ctrl d");
   while (read_piece(&piece)) {
     var src: string = as_statement(&piece);
     var known: int32 = prog->checked.len;
@@ -190,7 +190,7 @@ fn main() -> int32 {
       show_help();
       return 0;
     } else if (a == "-v") {
-      println("lepton {VERSION}");
+      println("assay {VERSION}");
       return 0;
     } else if (a == "-d") {
       o.dump = true;

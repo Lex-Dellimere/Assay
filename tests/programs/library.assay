@@ -52,4 +52,4 @@ assert(#time.text() == 20 && time.date()["year"] >= 2024, "Expected the time now
 
 assert(type(os.args()) == "array", "Expected the arguments as an array");
 assert(type(os.env("PATH")) == "string", "Expected a variable of the environment");
-assert(?os.env("LEPTON_NO_SUCH_VARIABLE"), "Expected nil for a variable that is not set");
+assert(?os.env("ASSAY_NO_SUCH_VARIABLE"), "Expected nil for a variable that is not set");

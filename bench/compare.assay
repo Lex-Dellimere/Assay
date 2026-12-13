@@ -6,11 +6,11 @@ def tasks = [
     "start", "fib", "loop", "methods", "objects", "arrays", "maps", "strings", "sort", "closures"
 ];
 
-def lepton = "build/linux/release/lepton";
+def assay = "build/linux/release/assay";
 
 `each language: its name, the command that runs a file, the file ending, a command for its version`
 def languages = [
-    ["Lepton", [lepton], "neu", [lepton, "-v"]],
+    ["Assay", [assay], "assay", [assay, "-v"]],
     ["Lua", ["lua"], "lua", ["lua", "-v"]],
     ["Python", ["python3"], "py", ["python3", "--version"]],
     ["Ruby", ["ruby"], "rb", ["ruby", "--version"]],
@@ -58,7 +58,7 @@ check rounded(3.14159) == 3.14 && rounded(123.6) == 124;
 
 `the comment at the top of a benchmark: its topic, then what it does`
 def purpose = fun (task: str): array -> {
-    def comment = first_line(fs.read("bench/" + task + ".neu"));
+    def comment = first_line(fs.read("bench/" + task + ".assay"));
     ret comment.slice(1, #comment - 1).split(": ");
 };
 
@@ -100,11 +100,11 @@ def results = [:];
 printf("# Benchmarks\n\n");
 printf("Ten programs, each written the same way in every language. The source is in\n");
 printf("[`bench/`](../bench). Each program runs five times and the best wall time counts.\n");
-printf("The start program runs fifty times. Lepton runs its check pass in every run.\n\n");
+printf("The start program runs fifty times. Assay runs its check pass in every run.\n\n");
 printf("All times are in milliseconds.\n\n");
 printf("Node compiles the code it runs most to machine code. The other five interpret their\n");
 printf("programs.\n\n");
-printf("`lepton bench/compare.neu > docs/benchmarks.md` writes this page from the project\n");
+printf("`assay bench/compare.assay > docs/benchmarks.md` writes this page from the project\n");
 printf("folder. It leaves out a language whose command is not installed.\n\n");
 def processor = first_line(fs.read("/proc/cpuinfo").split("model name\t: ")[1]);
 printf("The processor is an ?.\n\n", processor);
@@ -126,7 +126,7 @@ for (task in tasks) {
     printf("?.\n", parts.join(", "));
 }
 
-printf("\n## Lepton against each language\n\n");
+printf("\n## Assay against each language\n\n");
 for (i, lang in installed) {
     cond { i == 0: { continue; } }
     def topic = fun (task) -> purpose(task)[0];
@@ -135,9 +135,9 @@ for (i, lang in installed) {
     def ties = tasks.filter(fun (task) -> results[task][0] == results[task][i]).map(topic);
     def name = lang["name"];
     def said = [cond {
-        #wins == #tasks: fmt("Lepton is faster than ? in every program.", name),
-        #wins == 0: fmt("? is faster than Lepton in every program.", name),
-        else: fmt("Lepton is faster than ? in ? of ?: ?.", name, #wins, #tasks, listed(wins))
+        #wins == #tasks: fmt("Assay is faster than ? in every program.", name),
+        #wins == 0: fmt("? is faster than Assay in every program.", name),
+        else: fmt("Assay is faster than ? in ? of ?: ?.", name, #wins, #tasks, listed(wins))
     }];
     cond {
         #wins > 0 && #losses > 0: { said.push(fmt("? is faster in ?.", name, listed(losses))); }

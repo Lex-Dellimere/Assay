@@ -26,7 +26,7 @@ These names are visible in every file. No definition may reuse them.
 
 ## Example
 
-```lepton
+```assay
 def price = num("12.50");
 assert(type(price) == "number", "Expected a number");
 def line = fmt("? costs ?", "tea", price);

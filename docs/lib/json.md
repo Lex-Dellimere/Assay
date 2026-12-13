@@ -27,7 +27,7 @@ A map keeps the order of the keys in the text. `\u` escapes become UTF-8 bytes.
 
 ## Example
 
-```lepton
+```assay
 def json = import "json";
 
 def order = json.parse("{\"item\": \"tea\", \"count\": 2, \"tags\": [\"hot\", null]}");

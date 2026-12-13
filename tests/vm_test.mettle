@@ -1,11 +1,11 @@
 // Exit status of a run: 0 when it finishes, 1 on a runtime error and 2 when it does not compile.
 // The check pass tells a sound program from one with a bug that small values show.
 import "std/io";
-import "lepton/compile/bytecode";
-import "lepton/compile/compiler";
-import "lepton/lib/all";
-import "lepton/runtime/check";
-import "lepton/runtime/vm";
+import "assay/compile/bytecode";
+import "assay/compile/compiler";
+import "assay/lib/all";
+import "assay/runtime/check";
+import "assay/runtime/vm";
 import "tutil";
 
 fn status_of(src: string) -> int64 {

@@ -36,7 +36,7 @@ or `for (i, x in a)` visits the items.
 
 ## Example
 
-```lepton
+```assay
 def array = import "array";
 
 def numbers = fun (xs: array) -> xs.all(fun (x) -> type(x) == "number");

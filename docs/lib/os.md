@@ -16,7 +16,7 @@ reads the command, so a space or a quote in an argument needs no care.
 
 ## Example
 
-```lepton
+```assay
 def os = import "os";
 
 def sorted = os.run(["sort"], "pear\napple\nfig\n");

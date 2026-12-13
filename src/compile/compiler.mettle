@@ -1442,7 +1442,7 @@ fn cycle_text(c: Compiler*, module: int32) -> string {
   return "{c->prog->modules.data[module].name} -> {text}";
 }
 
-// Compiles the Lepton text of a module once. Returns false when it has errors.
+// Compiles the Assay text of a module once. Returns false when it has errors.
 fn compile_module(c: Compiler*, id: int32, module: int32) -> bool {
   var m: ModuleDef = c->prog->modules.data[module];
   if (m.proto >= 0 || m.source.length == 0) {
@@ -1501,7 +1501,7 @@ fn tidy_path(path: string) -> string {
 
 // Finds or loads the module a file names. A relative path starts at the importing file.
 fn file_module(c: Compiler*, id: int32, name: string) -> int32 {
-  var tail: string = if (str_ends_with(name, ".neu") != 0) { "" } else { ".neu" };
+  var tail: string = if (str_ends_with(name, ".assay") != 0) { "" } else { ".assay" };
   var from: string = if (name[0] == '/') { "" } else { dir_of(c->prog->units.data[c->unit].name) };
   var path: string = tidy_path("{from}{name}{tail}");
   var known: int32 = module_find(c->prog, path);
@@ -1660,7 +1660,7 @@ fn has_trigger(p: Program*, m: ModuleDef*) -> bool {
   return false;
 }
 
-// Loads the Lepton part of each trait whose method names the program mentions.
+// Loads the Assay part of each trait whose method names the program mentions.
 fn load_traits(c: Compiler*) {
   for k in 0..c->prog->modules.len {
     var m: ModuleDef = c->prog->modules.data[k];

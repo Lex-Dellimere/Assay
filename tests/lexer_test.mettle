@@ -1,7 +1,7 @@
 // Token kinds, literal values, comments and positions.
 import "std/io";
-import "lepton/frontend/lexer";
-import "lepton/frontend/token";
+import "assay/frontend/lexer";
+import "assay/frontend/token";
 import "tutil";
 
 fn nth(src: string, n: int32) -> Token {

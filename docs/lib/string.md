@@ -27,7 +27,7 @@ string as it was. Indexes count bytes from 0.
 
 ## Example
 
-```lepton
+```assay
 def string = import "string";
 
 def title = fun (line: str): str -> {
