@@ -1,0 +1,150 @@
+// The math module.
+import "std/math";
+import "std/time";
+import "../compile/bytecode";
+import "../runtime/natives";
+import "../runtime/value";
+
+var g_random: uint64 = 0;
+
+fn apply(c: NativeCall*, f: fn(float64) -> float64) -> bool {
+  var x = 0.0;
+  if (!num_arg(c, 0, &x)) {
+    return false;
+  }
+  c->out = v_num(f(x));
+  return true;
+}
+
+fn math_floor(c: NativeCall*) -> bool = apply(c, &floor);
+
+fn math_ceil(c: NativeCall*) -> bool = apply(c, &ceil);
+
+fn math_round(c: NativeCall*) -> bool = apply(c, &round);
+
+fn math_trunc(c: NativeCall*) -> bool = apply(c, &trunc);
+
+fn math_abs(c: NativeCall*) -> bool = apply(c, &fabs);
+
+fn math_sqrt(c: NativeCall*) -> bool = apply(c, &sqrt);
+
+fn math_exp(c: NativeCall*) -> bool = apply(c, &exp);
+
+fn math_log(c: NativeCall*) -> bool = apply(c, &log);
+
+fn math_sin(c: NativeCall*) -> bool = apply(c, &sin);
+
+fn math_cos(c: NativeCall*) -> bool = apply(c, &cos);
+
+fn math_tan(c: NativeCall*) -> bool = apply(c, &tan);
+
+fn math_asin(c: NativeCall*) -> bool = apply(c, &asin);
+
+fn math_acos(c: NativeCall*) -> bool = apply(c, &acos);
+
+fn math_atan(c: NativeCall*) -> bool = apply(c, &atan);
+
+fn apply2(c: NativeCall*, f: fn(float64, float64) -> float64) -> bool {
+  var x = 0.0;
+  var y = 0.0;
+  if (!num_arg(c, 0, &x) || !num_arg(c, 1, &y)) {
+    return false;
+  }
+  c->out = v_num(f(x, y));
+  return true;
+}
+
+fn math_pow(c: NativeCall*) -> bool = apply2(c, &pow);
+
+fn math_atan2(c: NativeCall*) -> bool = apply2(c, &atan2);
+
+// The least of the arguments, or the greatest when `most` is set.
+fn extreme(c: NativeCall*, most: bool) -> bool {
+  var best = 0.0;
+  if (!num_arg(c, 0, &best)) {
+    return false;
+  }
+  for i in 1..c->argc {
+    var x = 0.0;
+    if (!num_arg(c, i, &x)) {
+      return false;
+    }
+    if (x != x || (most && x > best) || (!most && x < best)) {
+      best = x;
+    }
+  }
+  c->out = v_num(best);
+  return true;
+}
+
+fn math_min(c: NativeCall*) -> bool = extreme(c, false);
+
+fn math_max(c: NativeCall*) -> bool = extreme(c, true);
+
+fn math_is_nan(c: NativeCall*) -> bool {
+  c->out = v_bool(c->argc > 0 && is_num(c->args[0]) && as_num(c->args[0]) != as_num(c->args[0]));
+  return true;
+}
+
+// xorshift64*, seeded from the clock on first use.
+fn next_random() -> uint64 {
+  if (g_random == 0) {
+    g_random = (uint64)time_unix_ns() | 1;
+  }
+  g_random = g_random ^ (g_random >> 12);
+  g_random = g_random ^ (g_random << 25);
+  g_random = g_random ^ (g_random >> 27);
+  return g_random * 2685821657736338717;
+}
+
+// random() is a number from 0 up to 1, and random(n) a whole number from 0 up to n.
+fn math_random(c: NativeCall*) -> bool {
+  var unit: float64 = (float64)(next_random() >> 11) / 9007199254740992.0;
+  var limit = 1.0;
+  if (has_arg(c, 0)) {
+    if (!num_arg(c, 0, &limit)) {
+      return false;
+    }
+    unit = floor(unit * limit);
+  }
+  c->out = v_num(unit);
+  return true;
+}
+
+fn math_seed(c: NativeCall*) -> bool {
+  var x = 0.0;
+  if (!num_arg(c, 0, &x)) {
+    return false;
+  }
+  g_random = ((uint64)f64_bits(x) * 2654435761) | 1;
+  next_random();
+  return true;
+}
+
+export fn natives_math(p: Program*) {
+  module_add(p, "math");
+  member_num(p, "pi", 3.141592653589793);
+  member_num(p, "inf", INF());
+  member_num(p, "nan", NAN());
+  member_fn(p, "floor", &math_floor);
+  member_fn(p, "ceil", &math_ceil);
+  member_fn(p, "round", &math_round);
+  member_fn(p, "trunc", &math_trunc);
+  member_fn(p, "abs", &math_abs);
+  member_fn(p, "sqrt", &math_sqrt);
+  member_fn(p, "exp", &math_exp);
+  member_fn(p, "log", &math_log);
+  member_fn(p, "pow", &math_pow);
+  member_fn(p, "min", &math_min);
+  member_fn(p, "max", &math_max);
+  member_fn(p, "sin", &math_sin);
+  member_fn(p, "cos", &math_cos);
+  member_fn(p, "tan", &math_tan);
+  member_fn(p, "asin", &math_asin);
+  member_fn(p, "acos", &math_acos);
+  member_fn(p, "atan", &math_atan);
+  member_fn(p, "atan2", &math_atan2);
+  member_io(p, "random", &math_random);
+  member_io(p, "seed", &math_seed);
+  member_fn(p, "is_nan", &math_is_nan);
+}

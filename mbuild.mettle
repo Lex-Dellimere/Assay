@@ -1,0 +1,178 @@
+import "mbuild/api";
+
+fn program(name: string) {
+  mb_test_cmd("program_{name}", "lepton tests/programs/{name}.neu");
+}
+
+fn example(name: string) {
+  mb_test_cmd("example_{name}", "lepton examples/{name}.neu");
+  mb_test_set("example_{name}", "golden", "files,stdout");
+}
+
+fn failure(name: string, text: string) {
+  mb_test_cmd("error_{name}", "lepton tests/errors/{name}.neu");
+  mb_test_set("error_{name}", "expect-status", "1");
+  mb_test_set("error_{name}", "expect-output", text);
+}
+
+// A run of the command line that must end with `status` and print `text`.
+fn cli(name: string, cmd: string, status: string, text: string) {
+  mb_test_cmd("cli_{name}", cmd);
+  if (status != "0") {
+    mb_test_set("cli_{name}", "expect-status", status);
+  }
+  if (text.length > 0) {
+    mb_test_set("cli_{name}", "expect-output", text);
+  }
+}
+
+fn cli_tests() {
+  var piped = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/lepton";
+  cli("eval", "lepton -e 'printf(\"?\", 6 * 7);'", "0", "42");
+  cli(
+    "args",
+    "lepton -e 'printf(\"?\", (import \"os\").args());' one two",
+    "0",
+    "[\"one\", \"two\"]"
+  );
+  cli("file_args", "lepton tests/programs/args.neu -x 1", "0", "[\"-x\", \"1\"]");
+  cli("check", "lepton -c tests/programs/checks.neu", "0", "checked 8 functions and 7 checks");
+  cli("check_only", "lepton -c tests/errors/add_nil.neu", "0", "checked 0 functions");
+  cli("unchecked", "lepton -u tests/errors/check_claim.neu", "0", "this line never runs");
+  cli("check_fail", "lepton -c tests/errors/unknown_name.neu", "1", "unknown name 'total'");
+  cli("dump", "lepton -d examples/fib.neu", "0", "CallFn");
+  cli("fuel", "lepton --fuel 1000 -e 'loop (nil; true; nil) {{ }'", "1", "out of fuel");
+  cli(
+    "fuel_not_caught",
+    "lepton --fuel 1000 -e 'try {{ loop (nil; true; nil) {{ } } catch (e) {{ }'",
+    "1",
+    "out of fuel"
+  );
+  cli(
+    "memory",
+    "lepton --memory 1 -e 'def a = []; loop (nil; true; nil) {{ a.push(str(#a) + \"01234\"); }'",
+    "1",
+    "out of memory"
+  );
+  cli("depth", "lepton --depth 50 -e 'def f = fun (n) -> f(n + 1); f(0);'", "1", "stack overflow");
+  cli("exit", "lepton -e '(import \"os\").exit(7);'", "7", "");
+  cli("usage", "lepton", "2", "no program was given");
+  cli("bad_option", "lepton --nope x", "2", "cannot use the option --nope");
+  cli("missing_file", "lepton tests/no_such_file.neu", "2", "cannot read tests/no_such_file.neu");
+  cli("version", "lepton -v", "0", "lepton 0.3.0");
+  cli("prompt", "sh -c 'printf \"def x = 20;\\nx + 1\\n\" | {piped} -i'", "0", "21");
+  cli("docs", "sh -c '{piped} tests/docs.neu {piped}'", "0", "examples ran");
+  cli(
+    "stdin",
+    "sh -c 'printf \"first\\n\\nrest\\nof it\" | {piped} tests/programs/stdin.neu'",
+    "0",
+    "stdin ok"
+  );
+}
+
+fn project() {
+  mb_package("lepton", "0.3.0");
+  mb_meta("description", "The Lepton scripting language");
+  mb_meta("repository", "https://github.com/Lex-Dellimere/Lepton-Lang-rewrite");
+  mb_import_root("src");
+  mb_bin("lepton", "src/main.mettle");
+  mb_profile("release");
+  mb_set("crash-report", "false");
+  mb_test_set("*", "matrix", "debug, release");
+
+  program("arr_simple");
+  program("arrays");
+  program("assign_ops");
+  program("base_literals");
+  program("bindings");
+  program("bit_ops");
+  program("char_literals");
+  program("checks");
+  program("closures");
+  program("conds");
+  program("esc_strings");
+  program("deep_calls");
+  program("errors");
+  program("files");
+  program("for_loops");
+  program("gc_stress");
+  program("gc_strings");
+  program("globals");
+  program("guards");
+  program("json");
+  program("library");
+  program("lists");
+  program("logic");
+  program("loop_values");
+  program("loops");
+  program("maps");
+  program("modules");
+  program("numbers");
+  program("numbers64");
+  program("obj_proto");
+  program("obj_simple");
+  program("objects");
+  program("precedence");
+  program("strings");
+  program("syntax");
+  program("text");
+
+  example("counter");
+  example("fib");
+  example("primes");
+  example("shapes");
+  example("sort");
+  example("words");
+  example("average");
+
+  failure("add_nil", "add_nil.neu:4:7: error: cannot add nil and number");
+  failure("arity", "add takes 2 arguments but got 1");
+  failure("before_definition", "'size' is used before its definition on line 4");
+  failure("block_scope", "unknown name 'inner'");
+  failure("check_claim", "the left side is 4, the right side is 5");
+  failure("check_function", "first([]) fails");
+  failure("check_property", "this check does not hold for (0, 1)");
+  failure("condition", "a condition must be true or false, not 3");
+  failure("constant", "cannot assign to 'limit': define it with var to change it");
+  failure("fault_not_caught", "index 2 is out of range (0 to 1)");
+  failure("guard_argument", "guard_argument.neu:4:5: error: 'h' of area must be num, not");
+  failure("guard_by_name", "'n' of root must be nat, not -4");
+  failure("guard_result", "the result of describe must be str, not 1");
+  failure("no_arm", "no arm of this cond is true");
+  failure("shadow", "'total' is already defined on line 3");
+  failure("whole_index", "an index must be a whole number, not 0.5");
+  failure("add_string_number", "cannot add string and number");
+  failure("assert_failed", "error: Expected 2 to equal 3");
+  failure("assign_call", "cannot assign to this expression");
+  failure("bad_argument", "string.repeat: argument 1 must be a number, not string");
+  failure("compare_function", "cannot compare function and number");
+  failure("import_cycle", "cycle_a.neu -> tests/modules/cycle_b.neu -> tests/modules/cycle_a.neu");
+  failure("import_missing", "cannot read the module '../modules/not_there'");
+  failure("index_range", "index 5 is out of range (0 to 1)");
+  failure("loop_over_nil", "cannot loop over nil");
+  failure("missing_property", "object has no property 'y'");
+  failure("no_method", "array has no property 'shove'");
+  failure("stack_overflow", "stack overflow");
+  failure("string_index", "index 3 is out of range (0 to 2)");
+  failure("suggest", "unknown name 'totl', did you mean 'total'?");
+  failure("syntax", "syntax.neu:3:10: error: expected ',' or ';' after this definition");
+  failure("trait_property", "cannot set 'sides': it belongs to a trait of this object");
+  failure("trace", "in boom (tests/errors/trace.neu:3)");
+  failure("unclosed_string", "this string has no closing quote or a bad escape");
+  failure("uncaught", "uncaught.neu:3:45: error: negative input");
+  failure("unknown_name", "unknown name 'total'");
+  cli_tests();
+}
+
+fn deps() {
+}
+
+// Builds the release interpreter and runs the benchmarks in every language that is installed.
+fn cmd_bench(a: MbArgs*) -> int32 {
+  if (mb_mbuild("build -r") != 0) {
+    return 1;
+  }
+  var c: MbCmd* = mb_cmd(mb_out("lepton", mb_os(), "release"));
+  mb_cmd_arg(c, "bench/compare.neu");
+  return mb_cmd_run(c);
+}

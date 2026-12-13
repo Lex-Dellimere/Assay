@@ -1,0 +1,293 @@
+// Instruction set and the compiled program.
+import "../common/interner";
+import "../runtime/heap";
+import "../runtime/shape";
+import "../runtime/value";
+import "../common/vec";
+
+export enum Op {
+  PushNil, PushTrue, PushFalse, PushInt, PushConst, PushNative,
+  Pop, Dup, Dup2, Swap, Nop,
+  LoadLocal, StoreLocal, ClearLocal, LoadUp, StoreUp,
+  LoadGlobal, StoreGlobal, Close,
+  Closure, MakeArray, MakeMap, MakeObject,
+  GetProp, SetProp, GetItem, SetItem,
+  Add, Sub, Mul, Div, Mod, BitAnd, BitXor, BitOr, Shl, Shr,
+  Lt, Le, Gt, Ge, Eq, Ne,
+  Neg, BitNot, IsNil, Len, Not,
+  Jump, JumpIfFalse, AndJump, OrJump, NilJump, Default, NoArm,
+  ForEach, ForPairs, ForRange, NextEach, NextPairs, NextRange, TryEnter, TryLeave,
+  DryEnter, DryLeave, PhaseJump, AddCheck, CheckEq, Skip,
+  CallFn, Return, Import, SetModule,
+  Guard, GuardTest,
+  SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
+  GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
+  ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn
+}
+
+// `at` packs the source line and column: see `place`.
+export struct Inst {
+  op: Op;
+  a: int32;
+  b: int32;
+  c: int32;
+  at: int32;
+}
+
+const COL_LIMIT: int32 = 1024;
+
+export fn place(line: int32, col: int32) -> int32 {
+  return line * COL_LIMIT + (if (col < COL_LIMIT) { col } else { COL_LIMIT - 1 });
+}
+
+export fn place_line(at: int32) -> int32 = at / COL_LIMIT;
+
+export fn place_col(at: int32) -> int32 = at % COL_LIMIT;
+
+export struct UpvalDesc {
+  from_local: bool;
+  index: int32;
+}
+
+// A guard on a parameter or result, as the checker reads it: a kind mask, GUARD_BY_NAME plus
+// twice the global slot of the testing function plus 1 when nil passes, or GUARD_OPAQUE.
+export const GUARD_BY_NAME: int32 = 65536;
+export const GUARD_OPAQUE: int32 = -1;
+
+// `required` counts the parameters without a default. `params` holds the parameter names and
+// `guards` a guard for each, then the guard of the result. `guarded` is set when a call has
+// to test the kind of an argument.
+export struct Proto {
+  code: Inst*;
+  code_len: int32;
+  upvals: UpvalDesc*;
+  upval_count: int32;
+  arity: int32;
+  required: int32;
+  params: int32*;
+  guards: int32*;
+  guarded: bool;
+  slots: int32;
+  depth: int32;
+  name: int32;
+  line: int32;
+  unit: int32;
+  top: bool;
+}
+
+// One inline cache entry: a receiver of `shapes[i]` holds the property in `slots[i]` of itself
+// when `holders[i]` is negative, and of object `holders[i]` when its trait is `traits[i]`.
+export struct Ic {
+  count: int32;
+  shapes: int32[4];
+  traits: int32[4];
+  holders: int32[4];
+  slots: int32[4];
+}
+
+export fn ic_new() -> Ic {
+  var c: Ic;
+  c.count = 0;
+  for i in 0..4 {
+    c.shapes[i] = -1;
+    c.traits[i] = -1;
+    c.holders[i] = -1;
+    c.slots[i] = -1;
+  }
+  return c;
+}
+
+// What a native sees of its call. When it returns false it sets `error`, and `kind` or `data`
+// for the data of the error value. `failure` marks an error the program may catch: any other
+// is a fault. `plain` keeps the native's name out of the message, and `raise` is an error
+// value to raise as it is.
+export struct NativeCall {
+  prog: Program*;
+  heap: Heap*;
+  args: Value*;
+  argc: int32;
+  self: Value;
+  out: Value;
+  error: string;
+  kind: string;
+  data: Value;
+  raise: Value;
+  plain: bool;
+  failure: bool;
+}
+
+// `effect` says what a native does to the world outside the program: nothing, output only,
+// or more. A check drops output and stops at any other effect.
+export const EFFECT_NONE: int32 = 0;
+export const EFFECT_OUTPUT: int32 = 1;
+export const EFFECT_WORLD: int32 = 2;
+
+export struct NativeDef {
+  module: int32;
+  name: string;
+  call: fn(NativeCall*) -> bool;
+  effect: int32;
+}
+
+export struct MemberDef {
+  name: string;
+  value: Value;
+}
+
+// A function of the top level whose guards the checker reads, by its global slot.
+export struct CheckedFn {
+  slot: int32;
+  unit: int32;
+  at: int32;
+}
+
+// A module: native members, Lepton text, or both. `proto` is the compiled text, -1 before it
+// is compiled and -2 while it is.
+export struct ModuleDef {
+  name: string;
+  first: int32;
+  count: int32;
+  source: string;
+  triggers: string;
+  is_trait: bool;
+  proto: int32;
+}
+
+// One source text: the program, a module or a line typed at the prompt.
+export struct Unit {
+  name: string;
+  src: string;
+}
+
+export struct Program {
+  natives: Vec<NativeDef>;
+  members: Vec<MemberDef>;
+  modules: Vec<ModuleDef>;
+  units: Vec<Unit>;
+  protos: Vec<Proto>;
+  consts: Vec<Value>;
+  caches: Vec<Ic>;
+  names: Interner;
+  strings: Interner;
+  shapes: Shapes;
+  args: Vec<string>;
+  kept_names: Vec<int32>;
+  kept_slots: Vec<int32>;
+  global_names: Vec<int32>;
+  checked: Vec<CheckedFn>;
+  global_count: int32;
+  builtin_count: int32;
+}
+
+const OP_NAMES: string[99] = [
+  "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
+  "Pop", "Dup", "Dup2", "Swap", "Nop",
+  "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
+  "LoadGlobal", "StoreGlobal", "Close",
+  "Closure", "MakeArray", "MakeMap", "MakeObject",
+  "GetProp", "SetProp", "GetItem", "SetItem",
+  "Add", "Sub", "Mul", "Div", "Mod", "BitAnd", "BitXor", "BitOr", "Shl", "Shr",
+  "Lt", "Le", "Gt", "Ge", "Eq", "Ne",
+  "Neg", "BitNot", "IsNil", "Len", "Not",
+  "Jump", "JumpIfFalse", "AndJump", "OrJump", "NilJump", "Default", "NoArm",
+  "ForEach", "ForPairs", "ForRange", "NextEach", "NextPairs", "NextRange", "TryEnter", "TryLeave",
+  "DryEnter", "DryLeave", "PhaseJump", "AddCheck", "CheckEq", "Skip",
+  "CallFn", "Return", "Import", "SetModule",
+  "Guard", "GuardTest",
+  "SetLocal", "SetUp", "SetGlobal", "AddInt", "SubInt", "LtInt", "LeInt", "GtInt", "GeInt",
+  "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
+  "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
+  "GuardReturn"
+];
+
+export fn op_name(op: Op) -> string = OP_NAMES[(int32)op];
+
+export fn program_init(p: Program*) {
+  var strings: Interner* = &p->strings;
+  strings->intern("");
+  p->shapes = shapes_new();
+  p->global_count = 0;
+}
+
+export fn unit_add(p: Program*, name: string, src: string) -> int32 {
+  var u: Unit;
+  u.name = name;
+  u.src = src;
+  return p->units.push(u);
+}
+
+// Starts a built in module. The members added after it belong to it.
+export fn module_add(p: Program*, name: string) -> int32 {
+  var m: ModuleDef;
+  m.name = name;
+  m.first = p->members.len;
+  m.count = 0;
+  m.source = "";
+  m.triggers = "";
+  m.is_trait = false;
+  m.proto = -1;
+  return p->modules.push(m);
+}
+
+fn member_add(p: Program*, name: string, value: Value) {
+  var m: MemberDef;
+  m.name = name;
+  m.value = value;
+  p->members.push(m);
+  var owner = &p->modules.data[p->modules.len - 1];
+  owner->count = owner->count + 1;
+}
+
+fn member_with(p: Program*, name: string, call: fn(NativeCall*) -> bool, effect: int32) {
+  var def: NativeDef;
+  def.module = p->modules.len - 1;
+  def.name = name;
+  def.call = call;
+  def.effect = effect;
+  member_add(p, name, v_native(p->natives.push(def)));
+}
+
+export fn member_fn(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
+  member_with(p, name, call, EFFECT_NONE);
+}
+
+// A native that only writes output.
+export fn member_out(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
+  member_with(p, name, call, EFFECT_OUTPUT);
+}
+
+// A native that reads or changes the world outside the program.
+export fn member_io(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
+  member_with(p, name, call, EFFECT_WORLD);
+}
+
+export fn member_num(p: Program*, name: string, value: float64) {
+  member_add(p, name, v_num(value));
+}
+
+export fn module_find(p: Program*, name: string) -> int32 {
+  for i in 0..p->modules.len {
+    if (p->modules.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// Index of a member of a module by name, or -1.
+export fn member_find(p: Program*, module: int32, name: string) -> int32 {
+  var m = &p->modules.data[module];
+  for i in m->first..m->first + m->count {
+    if (p->members.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// Name of a native for messages: `push` of the module `array` is `array.push`.
+export fn native_name(p: Program*, id: int32) -> string {
+  var def = &p->natives.data[id];
+  var owner: string = p->modules.data[def->module].name;
+  return if (owner.length == 0) { def->name } else { "{owner}.{def->name}" };
+}

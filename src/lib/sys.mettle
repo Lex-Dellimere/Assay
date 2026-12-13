@@ -1,0 +1,411 @@
+// The io, fs, time and os modules.
+import "std/arena";
+import "std/conv";
+import "std/core";
+import "std/datetime";
+import "std/env";
+import "std/file";
+import "std/fs";
+import "std/io";
+import "std/mem";
+import "std/process";
+import "std/strbuf";
+import "std/time";
+import "../compile/bytecode";
+import "../common/files";
+import "../common/vec";
+import "list";
+import "../runtime/heap";
+import "../runtime/maps";
+import "../runtime/natives";
+import "../runtime/value";
+
+extern fn sys_exit(code: int32) = "exit";
+
+const MAX_FILE: int64 = 1073741824;
+
+fn write_to(c: NativeCall*, fp: cstring) -> bool {
+  var out: Vec<uint8>;
+  for i in 0..c->argc {
+    show_into(c->heap, c->args[i], &out, 0);
+  }
+  if (out.len > 0) {
+    fwrite((cstring)out.data, 1, (int64)out.len, fp);
+  }
+  out.release();
+  return true;
+}
+
+fn io_write(c: NativeCall*) -> bool = write_to(c, get_stdout());
+
+fn io_warn(c: NativeCall*) -> bool = write_to(c, get_stderr());
+
+// The next line of standard input without its line break, or nil at the end.
+fn io_read_line(c: NativeCall*) -> bool {
+  var chunk: uint8[4096];
+  var out: Vec<uint8>;
+  var got = false;
+  fflush(get_stdout());
+  while (fgets((cstring)&chunk[0], 4096, get_stdin()) != 0) {
+    got = true;
+    var n: int64 = cstr_len((cstring)&chunk[0]);
+    for i in 0..n {
+      out.push(chunk[i]);
+    }
+    if (n > 0 && chunk[n - 1] == '\n') {
+      out.len = out.len - 1;
+      break;
+    }
+  }
+  if (out.len > 0 && out.data[out.len - 1] == '\r') {
+    out.len = out.len - 1;
+  }
+  if (got) {
+    c->out = new_str(c->heap, out.data, out.len);
+  }
+  out.release();
+  return true;
+}
+
+fn io_read_all(c: NativeCall*) -> bool {
+  var chunk: uint8[4096];
+  var out: Vec<uint8>;
+  var n: int64 = fread((cstring)&chunk[0], 1, 4096, get_stdin());
+  while (n > 0 && (int64)out.len < MAX_FILE) {
+    for i in 0..n {
+      out.push(chunk[i]);
+    }
+    n = fread((cstring)&chunk[0], 1, 4096, get_stdin());
+  }
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+// Fails a call with the kind and words for an error code of the system.
+fn fs_fail(c: NativeCall*, code: int64, path: string) -> bool {
+  if (code == 2 || code == 20) {
+    return refuse(c, "not_found", "'{path}' was not found");
+  }
+  if (code == 13 || code == 1) {
+    return refuse(c, "denied", "'{path}' is not allowed");
+  }
+  if (code == 17 || code == 39) {
+    return refuse(c, "exists", "'{path}' is in the way");
+  }
+  return refuse(c, "io", "'{path}' failed with system error {code}");
+}
+
+fn fs_read(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  match (read_file(path)) {
+    case Ok(text): {
+      if (text.length > MAX_FILE) {
+        return refuse(c, "io", "'{path}' is too large");
+      }
+      c->out = new_str(c->heap, text.chars, (int32)text.length);
+      free(text.chars);
+      return true;
+    }
+    case Err(code): {
+      return fs_fail(c, code, path);
+    }
+  }
+}
+
+fn fs_lines(c: NativeCall*) -> bool {
+  if (!fs_read(c)) {
+    return false;
+  }
+  var text: string = str_view(c->heap, c->out);
+  var out: int32 = new_array(c->heap, 0);
+  var start: int64 = 0;
+  for i in 0..text.length {
+    if (text[i] == '\n') {
+      var stop: int64 = if (i > start && text[i - 1] == '\r') { i - 1 } else { i };
+      array_push(c->heap, out, new_str(c->heap, text.chars + start, (int32)(stop - start)));
+      start = i + 1;
+    }
+  }
+  if (start < text.length) {
+    var rest: int32 = (int32)(text.length - start);
+    array_push(c->heap, out, new_str(c->heap, text.chars + start, rest));
+  }
+  c->out = v_obj(out);
+  return true;
+}
+
+fn put(c: NativeCall*, flags: int32) -> bool {
+  var path = "";
+  var text = "";
+  if (!str_arg(c, 0, &path) || !str_arg(c, 1, &text)) {
+    return false;
+  }
+  var fd: int64 = file_open(path, FILE_WRITE | FILE_CREATE | flags);
+  if (fd < 0) {
+    return fs_fail(c, -fd, path);
+  }
+  var done: int64 = 0;
+  while (done < text.length) {
+    var n: int64 = file_write_at(fd, text.chars + done, text.length - done, done);
+    if (n <= 0) {
+      file_close(fd);
+      return fs_fail(c, -n, path);
+    }
+    done = done + n;
+  }
+  file_close(fd);
+  return true;
+}
+
+fn fs_write(c: NativeCall*) -> bool = put(c, FILE_TRUNCATE);
+
+fn fs_append(c: NativeCall*) -> bool = put(c, FILE_APPEND);
+
+fn fs_exists_(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  c->out = v_bool(fs_exists(path));
+  return true;
+}
+
+fn fs_is_dir_(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  c->out = v_bool(fs_is_dir(path));
+  return true;
+}
+
+// The names in a directory in byte order.
+fn fs_list(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  var dir: FsDir* = new FsDir;
+  var opened: int64 = fs_dir_open(path, dir);
+  if (opened < 0) {
+    free(dir);
+    return fs_fail(c, -opened, path);
+  }
+  var out: int32 = new_array(c->heap, 0);
+  var entry: FsDirEntry;
+  while (fs_dir_next(dir, &entry) > 0) {
+    array_push(c->heap, out, str_new_text(c->heap, entry.name));
+  }
+  fs_dir_close(dir);
+  free(dir);
+  var o = &c->heap->objs.data[out];
+  sort_values(c->heap, o->items, o->item_len, true);
+  c->out = v_obj(out);
+  return true;
+}
+
+fn fs_make_dir(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  var made: int64 = fs_mkdir_all(path, 493);
+  return made >= 0 || fs_fail(c, -made, path);
+}
+
+// Removes a file or an empty directory.
+fn fs_remove_(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  var gone: int64 = fs_remove(path);
+  if (gone == -21) {
+    gone = fs_rmdir(path);
+  }
+  return gone >= 0 || fs_fail(c, -gone, path);
+}
+
+fn fs_rename(c: NativeCall*) -> bool {
+  var from = "";
+  var to = "";
+  if (!str_arg(c, 0, &from) || !str_arg(c, 1, &to)) {
+    return false;
+  }
+  var moved: int64 = file_rename(from, to);
+  return moved >= 0 || fs_fail(c, -moved, from);
+}
+
+fn time_now(c: NativeCall*) -> bool {
+  c->out = v_num((float64)time_unix_ns() / 1000000000.0);
+  return true;
+}
+
+fn time_clock(c: NativeCall*) -> bool {
+  c->out = v_num((float64)time_mono_ns() / 1000000000.0);
+  return true;
+}
+
+fn time_sleep(c: NativeCall*) -> bool {
+  var seconds = 0.0;
+  if (!num_arg(c, 0, &seconds)) {
+    return false;
+  }
+  if (seconds > 0.0 && seconds < 4000000000.0) {
+    time_sleep_ns((int64)(seconds * 1000000000.0));
+  }
+  return true;
+}
+
+// The UTC date of a time in seconds since 1970, which is now when none is given.
+fn date_of(c: NativeCall*, out: DateTime*) -> bool {
+  var seconds: float64 = (float64)time_unix_ns() / 1000000000.0;
+  if (has_arg(c, 0) && !num_arg(c, 0, &seconds)) {
+    return false;
+  }
+  if (seconds != seconds || seconds < -62000000000.0 || seconds > 250000000000.0) {
+    return bad(c, "the time is out of range");
+  }
+  *out = time_utc((int64)(seconds * 1000.0) * 1000000);
+  return true;
+}
+
+fn set_field(c: NativeCall*, name: string, value: int32) {
+  map_set(c->heap, c->out, str_new_text(c->heap, name), v_num((float64)value));
+}
+
+fn set_text(c: NativeCall*, name: string, value: string) {
+  map_set(c->heap, c->out, str_new_text(c->heap, name), str_new_text(c->heap, value));
+}
+
+fn time_date_(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  if (!date_of(c, &dt)) {
+    return false;
+  }
+  c->out = new_map(c->heap);
+  set_field(c, "year", dt.year);
+  set_field(c, "month", dt.month);
+  set_field(c, "day", dt.day);
+  set_field(c, "hour", dt.hour);
+  set_field(c, "minute", dt.minute);
+  set_field(c, "second", dt.second);
+  set_field(c, "weekday", dt.weekday);
+  return true;
+}
+
+fn time_text(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  var buf: uint8[48];
+  if (!date_of(c, &dt)) {
+    return false;
+  }
+  var n: int64 = time_format_iso8601(dt, 0, &buf[0], 48);
+  c->out = new_str(c->heap, &buf[0], (int32)n);
+  return true;
+}
+
+fn os_args(c: NativeCall*) -> bool {
+  var out: int32 = new_array(c->heap, c->prog->args.len);
+  for i in 0..c->prog->args.len {
+    array_push(c->heap, out, str_new_text(c->heap, c->prog->args.data[i]));
+  }
+  c->out = v_obj(out);
+  return true;
+}
+
+fn os_env(c: NativeCall*) -> bool {
+  var name = "";
+  if (!str_arg(c, 0, &name)) {
+    return false;
+  }
+  match (env_get(name)) {
+    case Some(value): {
+      c->out = str_new_text(c->heap, value);
+    }
+    case None: { }
+  }
+  return true;
+}
+
+// os.run(args, input) runs a program to its end and gives a map with its exit status, its
+// output and its error output. A program that a signal ends has the status 128 plus the signal.
+fn os_run(c: NativeCall*) -> bool {
+  var id = 0;
+  var input = "";
+  if (!array_arg(c, 0, &id) || (has_arg(c, 1) && !str_arg(c, 1, &input))) {
+    return false;
+  }
+  var count: int32 = c->heap->objs.data[id].item_len;
+  var argv: string[] = new string[count + 1];
+  for i in 0..count {
+    var item: Value = c->heap->objs.data[id].items[i];
+    if (!is_str(item)) {
+      return bad(c, "item {i} of the command is not a string");
+    }
+    argv[i] = str_view(c->heap, item);
+  }
+  if (count == 0) {
+    return bad(c, "the command is empty");
+  }
+  var words: string[] = { data: argv.data, length: (int64)count };
+  var arena: Arena* = arena_init(65536);
+  var out: StrBuf* = strbuf_new(arena, 4096);
+  var err: StrBuf* = strbuf_new(arena, 1024);
+  var st: ProcStatus;
+  var started: int64 = proc_run(words, input, out, err, -1, &st);
+  if (started < 0) {
+    arena_free(arena);
+    return fs_fail(c, -started, argv[0]);
+  }
+  c->out = new_map(c->heap);
+  set_field(c, "status", if (st.signaled != 0) { 128 + st.signal } else { st.code });
+  set_text(c, "out", strbuf_finish_string(out));
+  set_text(c, "err", strbuf_finish_string(err));
+  arena_free(arena);
+  free(argv.data);
+  return true;
+}
+
+fn os_exit(c: NativeCall*) -> bool {
+  var code = 0;
+  if (!int_arg(c, 0, true, 0, &code)) {
+    return false;
+  }
+  fflush(get_stdout());
+  sys_exit(code);
+  return true;
+}
+
+export fn natives_sys(p: Program*) {
+  module_add(p, "io");
+  member_out(p, "write", &io_write);
+  member_out(p, "warn", &io_warn);
+  member_io(p, "read_line", &io_read_line);
+  member_io(p, "read_all", &io_read_all);
+  module_add(p, "fs");
+  member_io(p, "read", &fs_read);
+  member_io(p, "lines", &fs_lines);
+  member_io(p, "write", &fs_write);
+  member_io(p, "append", &fs_append);
+  member_io(p, "exists", &fs_exists_);
+  member_io(p, "is_dir", &fs_is_dir_);
+  member_io(p, "list", &fs_list);
+  member_io(p, "make_dir", &fs_make_dir);
+  member_io(p, "remove", &fs_remove_);
+  member_io(p, "rename", &fs_rename);
+  module_add(p, "time");
+  member_io(p, "now", &time_now);
+  member_io(p, "clock", &time_clock);
+  member_io(p, "sleep", &time_sleep);
+  member_io(p, "date", &time_date_);
+  member_io(p, "text", &time_text);
+  module_add(p, "os");
+  member_io(p, "args", &os_args);
+  member_io(p, "env", &os_env);
+  member_io(p, "exit", &os_exit);
+  member_io(p, "run", &os_run);
+}

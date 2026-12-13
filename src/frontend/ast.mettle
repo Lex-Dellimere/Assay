@@ -1,0 +1,198 @@
+// Syntax tree stored as a flat arena. Nodes refer to each other by index.
+import "../common/interner";
+import "../runtime/value";
+import "../common/vec";
+
+export struct Span {
+  first: int32;
+  count: int32;
+}
+
+export struct Pair {
+  a: int32;
+  b: int32;
+}
+
+export enum UnOp { UnIsNil, UnNeg, UnBitNot, UnLen, UnNot }
+
+export enum BinOp {
+  OpAdd, OpSub, OpMul, OpDiv, OpMod,
+  OpBitAnd, OpBitXor, OpBitOr, OpShl, OpShr,
+  OpLt, OpLe, OpGt, OpGe, OpEq, OpNe,
+  OpAnd, OpOr, OpCoalesce
+}
+
+export enum AssignOp { AsSet, AsAdd, AsSub, AsMul, AsDiv, AsMod }
+
+export struct UnaryNode {
+  op: UnOp;
+  inner: int32;
+}
+
+export struct BinaryNode {
+  op: BinOp;
+  lhs: int32;
+  rhs: int32;
+}
+
+export struct AssignNode {
+  op: AssignOp;
+  dest: int32;
+  src: int32;
+}
+
+export struct MemberNode {
+  target: int32;
+  name: int32;
+}
+
+export struct CallNode {
+  callee: int32;
+  args: Span;
+}
+
+export struct ObjectNode {
+  proto: int32;
+  fields: Span;
+}
+
+export struct FieldNode {
+  name: int32;
+  value: int32;
+  line: int32;
+  col: int32;
+}
+
+// What a value must be. `kind` is a GUARD number, `name` the function that tests the value
+// for GUARD_USER, and `or_nil` lets nil through as well.
+export struct GuardNode {
+  kind: int32;
+  name: int32;
+  or_nil: bool;
+}
+
+// `init` is the default value of the parameter, or -1.
+export struct ParamNode {
+  name: int32;
+  guard: GuardNode;
+  init: int32;
+  line: int32;
+  col: int32;
+}
+
+export struct FunNode {
+  params: Span;
+  body: int32;
+  result: GuardNode;
+}
+
+export struct CondNode {
+  arms: Span;
+  is_expr: bool;
+}
+
+export struct ArmNode {
+  check: int32;
+  body: int32;
+}
+
+export struct LoopNode {
+  init: int32;
+  check: int32;
+  update: int32;
+  body: int32;
+}
+
+// `for (key, item in seq)`. `key` is -1 when one name is given, and `stop` is -1 unless the loop
+// runs over the range `seq..stop`.
+export struct ForNode {
+  key: int32;
+  item: int32;
+  seq: int32;
+  stop: int32;
+  body: int32;
+}
+
+export struct TryNode {
+  body: int32;
+  name: int32;
+  handler: int32;
+}
+
+export struct BindingNode {
+  name: int32;
+  init: int32;
+  line: int32;
+  col: int32;
+  constant: bool;
+}
+
+export enum Node {
+  NilLit,
+  TrueLit,
+  FalseLit,
+  SelfRef,
+  IntLit(int32),
+  NumLit(float64),
+  StrLit(int32),
+  Name(int32),
+  ArrayLit(Span),
+  MapLit(Span),
+  ObjectLit(ObjectNode),
+  FunLit(FunNode),
+  Member(MemberNode),
+  Index(Pair),
+  Call(CallNode),
+  Unary(UnaryNode),
+  Binary(BinaryNode),
+  Assign(AssignNode),
+  Cond(CondNode),
+  Loop(LoopNode),
+  For(ForNode),
+  Try(TryNode),
+  Import(int32),
+  Check(int32),
+  Break(int32),
+  Continue(int32),
+  Ret(int32),
+  Def(Span),
+  Block(Span),
+  ExprStmt(int32)
+}
+
+export struct Ast {
+  nodes: Vec<Node>;
+  lines: Vec<int32>;
+  cols: Vec<int32>;
+  links: Vec<int32>;
+  fields: Vec<FieldNode>;
+  params: Vec<ParamNode>;
+  arms: Vec<ArmNode>;
+  bindings: Vec<BindingNode>;
+  names: Interner*;
+  strings: Interner*;
+  roots: Span;
+
+  method add(n: Node, line: int32, col: int32) -> int32 {
+    this.lines.push(line);
+    this.cols.push(col);
+    return this.nodes.push(n);
+  }
+
+  // Moves a temporary list of node ids into the arena and returns where it landed.
+  method link(items: Vec<int32>*) -> Span {
+    var first = this.links.len;
+    for i in 0..items->len {
+      this.links.push(items->data[i]);
+    }
+    return { first: first, count: items->len };
+  }
+}
+
+// An empty tree whose names and string literals go to the given tables.
+export fn ast_new(names: Interner*, strings: Interner*) -> Ast {
+  var a: Ast;
+  a.names = names;
+  a.strings = strings;
+  return a;
+}

@@ -1,0 +1,582 @@
+// Id-indexed pools for objects, closures and upvalues, with a mark and sweep collector.
+import "std/conv";
+import "std/mem";
+import "../common/interner";
+import "shape";
+import "value";
+import "../common/vec";
+
+export struct HObj {
+  shape: int32;
+  proto: int32;
+  props: Value*;
+  items: Value*;
+  item_len: int32;
+  item_cap: int32;
+  kind: int32;
+  frozen: bool;
+  marked: bool;
+  live: bool;
+}
+
+export struct HMap {
+  keys: Value*;
+  vals: Value*;
+  hashes: uint32*;
+  index: int32*;
+  count: int32;
+  used: int32;
+  cap: int32;
+  index_cap: int32;
+  last_key: Value;
+  last_at: int32;
+  marked: bool;
+  live: bool;
+}
+
+export struct HClo {
+  proto: int32;
+  ups: int32*;
+  nups: int32;
+  marked: bool;
+  live: bool;
+}
+
+export struct HUp {
+  open: bool;
+  slot: int32;
+  value: Value;
+  marked: bool;
+  live: bool;
+}
+
+export struct HStr {
+  chars: uint8*;
+  len: int32;
+  hash: uint32;
+  marked: bool;
+  live: bool;
+}
+
+export struct Heap {
+  literals: Interner*;
+  array_trait: int32;
+  string_trait: int32;
+  map_trait: int32;
+  error_shape: int32;
+  max_bytes: int64;
+  strs: Vec<HStr>;
+  free_strs: Vec<int32>;
+  maps: Vec<HMap>;
+  free_maps: Vec<int32>;
+  bytes: int64;
+  byte_limit: int64;
+  objs: Vec<HObj>;
+  clos: Vec<HClo>;
+  ups: Vec<HUp>;
+  free_objs: Vec<int32>;
+  free_clos: Vec<int32>;
+  free_ups: Vec<int32>;
+  gray: Vec<int32>;
+  live_objs: int32;
+  live_other: int32;
+  obj_limit: int32;
+  other_limit: int32;
+}
+
+const KIND_OBJ: int32 = 0;
+const KIND_CLO: int32 = 1;
+const KIND_UP: int32 = 2;
+const KIND_MAP: int32 = 3;
+export const KIND_PLAIN: int32 = 0;
+export const KIND_ARRAY: int32 = 1;
+const OBJ_LIMIT: int32 = 10922;
+const OTHER_LIMIT: int32 = 20000;
+const CLOSURE_REUSE_FROM: int32 = 8192;
+const STR_LIMIT: int64 = 1048576;
+export const NO_LIMIT: int64 = 4611686018427387904;
+
+export fn heap_new() -> Heap {
+  var h: Heap;
+  h.live_objs = 0;
+  h.live_other = 0;
+  h.obj_limit = OBJ_LIMIT;
+  h.other_limit = OTHER_LIMIT;
+  h.byte_limit = STR_LIMIT;
+  h.array_trait = -1;
+  h.string_trait = -1;
+  h.map_trait = -1;
+  h.error_shape = -1;
+  h.max_bytes = NO_LIMIT;
+  return h;
+}
+
+// Bytes the live cells hold, counting a fixed size for each object, closure and upvalue.
+export fn heap_bytes(h: Heap*) -> int64 {
+  return h->bytes + (int64)h->live_objs * 64 + (int64)h->live_other * 40;
+}
+
+export fn heap_wants_gc(h: Heap*) -> bool {
+  return h->live_objs > h->obj_limit
+    || h->live_other > h->other_limit
+    || h->bytes > h->byte_limit
+    || heap_bytes(h) > h->max_bytes;
+}
+
+@noinline fn alloc_values(n: int32) -> Value* {
+  if (n <= 0) {
+    return 0;
+  }
+  var block: Value[] = new Value[n];
+  for i in 0..n {
+    block[i] = v_nil();
+  }
+  return block.data;
+}
+
+fn take_free(free: Vec<int32>*) -> int32 {
+  if (free->len == 0) {
+    return -1;
+  }
+  free->len = free->len - 1;
+  return free->data[free->len];
+}
+
+@noinline export fn new_obj(h: Heap*, shape: int32, proto: int32, props: Value*) -> int32 {
+  var o: HObj;
+  o.shape = shape;
+  o.proto = proto;
+  o.props = props;
+  o.items = 0;
+  o.item_len = 0;
+  o.item_cap = 0;
+  o.kind = KIND_PLAIN;
+  o.frozen = false;
+  o.marked = false;
+  o.live = true;
+  h->live_objs = h->live_objs + 1;
+  var id: int32 = take_free(&h->free_objs);
+  if (id < 0) {
+    return h->objs.push(o);
+  }
+  h->objs.data[id] = o;
+  return id;
+}
+
+export fn props_for(n: int32) -> Value* {
+  return alloc_values(n);
+}
+
+export fn obj_set_items(o: HObj*, items: Value*, count: int32) {
+  o->items = items;
+  o->item_len = count;
+  o->item_cap = count;
+}
+
+@noinline export fn new_array(h: Heap*, capacity: int32) -> int32 {
+  var id: int32 = new_obj(h, 0, h->array_trait, props_for(0));
+  var o = &h->objs.data[id];
+  o->kind = KIND_ARRAY;
+  if (capacity > 0) {
+    o->items = alloc_values(capacity);
+    o->item_cap = capacity;
+    h->bytes = h->bytes + (int64)capacity * 8;
+  }
+  return id;
+}
+
+@noinline export fn array_push(h: Heap*, id: int32, v: Value) {
+  var o = &h->objs.data[id];
+  if (o->item_len == o->item_cap) {
+    var next: int32 = if (o->item_cap < 4) { 8 } else { o->item_cap * 2 };
+    var block: Value* = alloc_values(next);
+    if (o->item_len > 0) {
+      mem_copy((cstring)block, (cstring)o->items, (int64)o->item_len * sizeof(Value));
+    }
+    if (o->items != 0) {
+      free(o->items);
+    }
+    h->bytes = h->bytes + (int64)(next - o->item_cap) * 8;
+    o->items = block;
+    o->item_cap = next;
+  }
+  o->items[o->item_len] = v;
+  o->item_len = o->item_len + 1;
+}
+
+export fn new_clo(h: Heap*, proto: int32, nups: int32) -> int32 {
+  var c: HClo;
+  c.proto = proto;
+  c.nups = nups;
+  c.ups = 0;
+  if (nups > 0) {
+    var block: int32[] = new int32[nups];
+    c.ups = block.data;
+  }
+  c.marked = false;
+  c.live = true;
+  h->live_other = h->live_other + 1;
+  var id = -1;
+  if (h->clos.len >= CLOSURE_REUSE_FROM) {
+    id = take_free(&h->free_clos);
+  }
+  if (id < 0) {
+    return h->clos.push(c);
+  }
+  h->clos.data[id] = c;
+  return id;
+}
+
+export fn new_upval(h: Heap*, slot: int32) -> int32 {
+  var u: HUp;
+  u.open = true;
+  u.slot = slot;
+  u.value = v_nil();
+  u.marked = false;
+  u.live = true;
+  h->live_other = h->live_other + 1;
+  var id: int32 = take_free(&h->free_ups);
+  if (id < 0) {
+    return h->ups.push(u);
+  }
+  h->ups.data[id] = u;
+  return id;
+}
+
+// A heap string holding a copy of the bytes. The empty string is the literal one.
+@noinline export fn new_str(h: Heap*, chars: uint8*, len: int32) -> Value {
+  if (len == 0) {
+    return v_str(EMPTY_STRING);
+  }
+  var block: uint8* = malloc((int64)len);
+  mem_copy((cstring)block, (cstring)chars, (int64)len);
+  return adopt_str(h, block, len);
+}
+
+// A heap string that takes over a block of `len` bytes, which must not be empty.
+export fn adopt_str(h: Heap*, chars: uint8*, len: int32) -> Value {
+  var cell: HStr;
+  cell.chars = chars;
+  cell.len = len;
+  cell.hash = (uint32)0;
+  cell.marked = false;
+  cell.live = true;
+  h->bytes = h->bytes + (int64)len + 32;
+  var id: int32 = take_free(&h->free_strs);
+  if (id < 0) {
+    return v_dynamic(h->strs.push(cell));
+  }
+  h->strs.data[id] = cell;
+  return v_dynamic(id);
+}
+
+@noinline export fn str_view(h: Heap*, v: Value) -> string {
+  var id: int32 = id_of(v);
+  if (id < DYNAMIC_BASE) {
+    return h->literals->text(id);
+  }
+  var cell = &h->strs.data[id - DYNAMIC_BASE];
+  return str_from_bytes((cstring)cell->chars, (int64)cell->len);
+}
+
+export fn str_len(h: Heap*, v: Value) -> int32 {
+  var id: int32 = id_of(v);
+  if (id < DYNAMIC_BASE) {
+    return (int32)h->literals->text(id).length;
+  }
+  return h->strs.data[id - DYNAMIC_BASE].len;
+}
+
+@noinline export fn str_new_text(h: Heap*, text: string) -> Value {
+  return new_str(h, (uint8*)text.chars, (int32)text.length);
+}
+
+export fn str_concat(h: Heap*, a: Value, b: Value) -> Value {
+  var left: string = str_view(h, a);
+  var right: string = str_view(h, b);
+  var total: int32 = (int32)(left.length + right.length);
+  if (total == 0) {
+    return v_str(EMPTY_STRING);
+  }
+  var block: uint8* = malloc((int64)total);
+  mem_copy((cstring)block, (cstring)left.chars, left.length);
+  mem_copy((cstring)block + left.length, (cstring)right.chars, right.length);
+  return adopt_str(h, block, total);
+}
+
+export fn str_hash(h: Heap*, v: Value) -> uint32 {
+  var id: int32 = id_of(v);
+  var text: string = str_view(h, v);
+  if (id >= DYNAMIC_BASE && h->strs.data[id - DYNAMIC_BASE].hash != (uint32)0) {
+    return h->strs.data[id - DYNAMIC_BASE].hash;
+  }
+  var hash: uint32 = (uint32)2166136261;
+  var bytes: uint8* = text.chars;
+  for i in 0..text.length {
+    hash = (hash ^ (uint32)bytes[i]) * (uint32)16777619;
+  }
+  if (hash == (uint32)0) {
+    hash = (uint32)1;
+  }
+  if (id >= DYNAMIC_BASE) {
+    h->strs.data[id - DYNAMIC_BASE].hash = hash;
+  }
+  return hash;
+}
+
+@noinline export fn str_order(h: Heap*, a: Value, b: Value) -> int32 {
+  var left: string = str_view(h, a);
+  var right: string = str_view(h, b);
+  var common: int64 = if (left.length < right.length) { left.length } else { right.length };
+  var order: int32 = mem_compare((cstring)left.chars, (cstring)right.chars, common);
+  if (order != 0) {
+    return order;
+  }
+  if (left.length == right.length) {
+    return 0;
+  }
+  return if (left.length < right.length) { -1 } else { 1 };
+}
+
+export fn map_bytes(m: HMap*) -> int64 {
+  return (int64)m->cap * 20 + (int64)m->index_cap * 4;
+}
+
+export fn is_array(h: Heap*, v: Value) -> bool {
+  return is_obj(v) && h->objs.data[id_of(v)].kind == KIND_ARRAY;
+}
+
+@noinline // True when the value is of the kind a guard mask names.
+export fn kind_holds(h: Heap*, v: Value, mask: int32) -> bool {
+  if (mask >= GUARD_OR_NIL && is_nil(v)) {
+    return true;
+  }
+  return switch (mask & 15) {
+    case GUARD_BOOL: is_bool(v),
+    case GUARD_NUM: is_num(v),
+    case GUARD_INT: is_num(v) && is_whole(as_num(v)),
+    case GUARD_STR: is_str(v),
+    case GUARD_ARRAY: is_array(h, v),
+    case GUARD_MAP: is_map(v),
+    case GUARD_OBJECT: is_obj(v) && !is_array(h, v),
+    case GUARD_NIL: is_nil(v),
+    case GUARD_FUN: is_fun(v) || is_native(v),
+    default: true,
+  };
+}
+
+export fn type_of(h: Heap*, v: Value) -> string {
+  return if (is_array(h, v)) { "array" } else { type_name(v) };
+}
+
+@noinline export fn values_equal(h: Heap*, a: Value, b: Value) -> bool {
+  if (is_num(a)) {
+    return is_num(b) && as_num(a) == as_num(b);
+  }
+  if (bits_of(a) == bits_of(b)) {
+    return true;
+  }
+  if (!is_str(a) || !is_str(b)) {
+    return false;
+  }
+  var left: string = str_view(h, a);
+  var right: string = str_view(h, b);
+  return left.length == right.length
+    && memcmp(left.chars, right.chars, left.length) == 0;
+}
+
+fn enqueue(h: Heap*, kind: int32, id: int32) {
+  h->gray.push(id * 4 + kind);
+}
+
+export fn mark_value(h: Heap*, v: Value) {
+  if (is_obj(v)) {
+    var id: int32 = id_of(v);
+    if (!h->objs.data[id].marked) {
+      h->objs.data[id].marked = true;
+      enqueue(h, KIND_OBJ, id);
+    }
+  } else if (is_map(v)) {
+    var id: int32 = id_of(v);
+    if (!h->maps.data[id].marked) {
+      h->maps.data[id].marked = true;
+      h->maps.data[id].last_key = v_tomb();
+      enqueue(h, KIND_MAP, id);
+    }
+  } else if (is_fun(v)) {
+    mark_closure(h, id_of(v));
+  } else if (is_str(v) && id_of(v) >= DYNAMIC_BASE) {
+    h->strs.data[id_of(v) - DYNAMIC_BASE].marked = true;
+  }
+}
+
+export fn mark_closure(h: Heap*, id: int32) {
+  if (!h->clos.data[id].marked) {
+    h->clos.data[id].marked = true;
+    enqueue(h, KIND_CLO, id);
+  }
+}
+
+export fn mark_upval(h: Heap*, id: int32) {
+  if (!h->ups.data[id].marked) {
+    h->ups.data[id].marked = true;
+    enqueue(h, KIND_UP, id);
+  }
+}
+
+fn trace_obj(h: Heap*, shapes: Shapes*, id: int32) {
+  var o: HObj = h->objs.data[id];
+  if (o.proto >= 0 && !h->objs.data[o.proto].marked) {
+    h->objs.data[o.proto].marked = true;
+    enqueue(h, KIND_OBJ, o.proto);
+  }
+  var n: int32 = shapes->count(o.shape);
+  for i in 0..n {
+    mark_value(h, o.props[i]);
+  }
+  for i in 0..o.item_len {
+    mark_value(h, o.items[i]);
+  }
+}
+
+fn trace_one(h: Heap*, shapes: Shapes*, entry: int32) {
+  var kind: int32 = entry % 4;
+  var id: int32 = entry / 4;
+  if (kind == KIND_OBJ) {
+    trace_obj(h, shapes, id);
+  } else if (kind == KIND_MAP) {
+    var m: HMap = h->maps.data[id];
+    for i in 0..m.count {
+      if (!is_tomb(m.keys[i])) {
+        mark_value(h, m.keys[i]);
+        mark_value(h, m.vals[i]);
+      }
+    }
+  } else if (kind == KIND_CLO) {
+    var c: HClo = h->clos.data[id];
+    for i in 0..c.nups {
+      mark_upval(h, c.ups[i]);
+    }
+  } else {
+    var u: HUp = h->ups.data[id];
+    if (!u.open) {
+      mark_value(h, u.value);
+    }
+  }
+}
+
+export fn trace_all(h: Heap*, shapes: Shapes*) {
+  while (h->gray.len > 0) {
+    h->gray.len = h->gray.len - 1;
+    trace_one(h, shapes, h->gray.data[h->gray.len]);
+  }
+}
+
+// Frees everything unmarked and returns how many cells survive.
+export fn sweep(h: Heap*) -> int32 {
+  var objs = 0;
+  var other = 0;
+  for i in 0..h->objs.len {
+    var o = &h->objs.data[i];
+    if (!o->live) {
+      continue;
+    }
+    if (o->marked) {
+      o->marked = false;
+      objs = objs + 1;
+    } else {
+      if (o->props != 0) {
+        free(o->props);
+      }
+      if (o->items != 0) {
+        free(o->items);
+      }
+      o->props = 0;
+      o->items = 0;
+      o->live = false;
+      h->free_objs.push(i);
+    }
+  }
+  for i in 0..h->clos.len {
+    var c = &h->clos.data[i];
+    if (!c->live) {
+      continue;
+    }
+    if (c->marked) {
+      c->marked = false;
+      other = other + 1;
+    } else {
+      if (c->ups != 0) {
+        free(c->ups);
+      }
+      c->ups = 0;
+      c->live = false;
+      h->free_clos.push(i);
+    }
+  }
+  for i in 0..h->ups.len {
+    var u = &h->ups.data[i];
+    if (!u->live) {
+      continue;
+    }
+    if (u->marked) {
+      u->marked = false;
+      other = other + 1;
+    } else {
+      u->live = false;
+      h->free_ups.push(i);
+    }
+  }
+  var kept: int64 = 0;
+  for i in 0..h->objs.len {
+    if (h->objs.data[i].live) {
+      kept = kept + (int64)h->objs.data[i].item_cap * 8;
+    }
+  }
+  for i in 0..h->maps.len {
+    var m = &h->maps.data[i];
+    if (!m->live) {
+      continue;
+    }
+    if (m->marked) {
+      m->marked = false;
+      other = other + 1;
+      kept = kept + map_bytes(m);
+    } else {
+      free(m->keys);
+      free(m->vals);
+      free(m->hashes);
+      free(m->index);
+      m->live = false;
+      h->free_maps.push(i);
+    }
+  }
+  for i in 0..h->strs.len {
+    var t = &h->strs.data[i];
+    if (!t->live) {
+      continue;
+    }
+    if (t->marked) {
+      t->marked = false;
+      kept = kept + (int64)t->len + 32;
+    } else {
+      free(t->chars);
+      t->chars = 0;
+      t->live = false;
+      h->free_strs.push(i);
+    }
+  }
+  h->bytes = kept;
+  h->byte_limit = if (kept * 2 > STR_LIMIT) { kept * 2 } else { STR_LIMIT };
+  h->live_objs = objs;
+  h->live_other = other;
+  h->obj_limit = objs * 2;
+  if (h->obj_limit < OBJ_LIMIT) {
+    h->obj_limit = OBJ_LIMIT;
+  }
+  h->other_limit = other * 2;
+  if (h->other_limit < OTHER_LIMIT) {
+    h->other_limit = OTHER_LIMIT;
+  }
+  return objs + other;
+}

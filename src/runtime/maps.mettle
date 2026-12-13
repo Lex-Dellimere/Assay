@@ -1,0 +1,198 @@
+// Maps: entries in insertion order with an open addressing index over them.
+import "std/mem";
+import "heap";
+import "value";
+
+const MIN_CAP: int32 = 8;
+
+fn hash_value(h: Heap*, v: Value) -> uint32 {
+  if (is_str(v)) {
+    return str_hash(h, v);
+  }
+  var bits: uint64 = if (is_num(v) && as_num(v) == 0.0) { 0 } else { bits_of(v) };
+  var mixed: uint64 = (bits ^ (bits >> 32)) * (uint64)2654435761;
+  return (uint32)(mixed >> 7) | (uint32)1;
+}
+
+export fn is_map_key(v: Value) -> bool = !is_nil(v) && !(is_num(v) && as_num(v) != as_num(v));
+
+fn reindex(m: HMap*) {
+  for i in 0..m->index_cap {
+    m->index[i] = -1;
+  }
+  var mask: int32 = m->index_cap - 1;
+  for e in 0..m->count {
+    if (is_tomb(m->keys[e])) {
+      continue;
+    }
+    var slot: int32 = (int32)(m->hashes[e] & (uint32)mask);
+    while (m->index[slot] >= 0) {
+      slot = (slot + 1) & mask;
+    }
+    m->index[slot] = e;
+  }
+}
+
+@noinline fn rebuild(h: Heap*, id: int32, cap: int32) {
+  var old: HMap = h->maps.data[id];
+  var index_cap = MIN_CAP * 2;
+  while (index_cap < cap * 2) {
+    index_cap = index_cap * 2;
+  }
+  var keys: Value[] = new Value[cap];
+  var vals: Value[] = new Value[cap];
+  var hashes: uint32[] = new uint32[cap];
+  var index: int32[] = new int32[index_cap];
+  var n = 0;
+  for e in 0..old.count {
+    if (!is_tomb(old.keys[e])) {
+      keys[n] = old.keys[e];
+      vals[n] = old.vals[e];
+      hashes[n] = old.hashes[e];
+      n = n + 1;
+    }
+  }
+  if (old.keys != 0) {
+    free(old.keys);
+    free(old.vals);
+    free(old.hashes);
+    free(old.index);
+  }
+  var m = &h->maps.data[id];
+  h->bytes = h->bytes + (int64)(cap - old.cap) * 20 + (int64)(index_cap - old.index_cap) * 4;
+  m->keys = keys.data;
+  m->vals = vals.data;
+  m->hashes = hashes.data;
+  m->index = index.data;
+  m->count = n;
+  m->used = n;
+  m->cap = cap;
+  m->index_cap = index_cap;
+  m->last_key = v_tomb();
+  reindex(m);
+}
+
+export fn new_map(h: Heap*) -> Value {
+  var m: HMap;
+  m.keys = 0;
+  m.vals = 0;
+  m.hashes = 0;
+  m.index = 0;
+  m.count = 0;
+  m.used = 0;
+  m.cap = 0;
+  m.index_cap = 0;
+  m.last_key = v_tomb();
+  m.last_at = 0;
+  m.marked = false;
+  m.live = true;
+  var id: int32 = -1;
+  if (h->free_maps.len > 0) {
+    h->free_maps.len = h->free_maps.len - 1;
+    id = h->free_maps.data[h->free_maps.len];
+    h->maps.data[id] = m;
+  } else {
+    id = h->maps.push(m);
+  }
+  rebuild(h, id, MIN_CAP);
+  h->live_other = h->live_other + 1;
+  return v_map(id);
+}
+
+// A map remembers the key and the entry of its last find, so a read and a write of one key
+// search once. A collection forgets the key, since the id of a dead string can name a new one.
+@noinline export fn map_find(h: Heap*, map: Value, key: Value) -> int32 {
+  var m = &h->maps.data[id_of(map)];
+  if (bits_of(m->last_key) == bits_of(key)) {
+    return m->last_at;
+  }
+  if (m->used == 0) {
+    return -1;
+  }
+  var hash: uint32 = hash_value(h, key);
+  var mask: int32 = m->index_cap - 1;
+  var slot: int32 = (int32)(hash & (uint32)mask);
+  while (m->index[slot] >= 0) {
+    var e: int32 = m->index[slot];
+    if (m->hashes[e] == hash && !is_tomb(m->keys[e]) && values_equal(h, m->keys[e], key)) {
+      m->last_key = key;
+      m->last_at = e;
+      return e;
+    }
+    slot = (slot + 1) & mask;
+  }
+  return -1;
+}
+
+export fn map_get(h: Heap*, map: Value, key: Value) -> Value {
+  var e: int32 = map_find(h, map, key);
+  return if (e < 0) { v_nil() } else { h->maps.data[id_of(map)].vals[e] };
+}
+
+export fn map_has(h: Heap*, map: Value, key: Value) -> bool = map_find(h, map, key) >= 0;
+
+@noinline export fn map_set(h: Heap*, map: Value, key: Value, value: Value) {
+  var id: int32 = id_of(map);
+  var e: int32 = map_find(h, map, key);
+  if (e >= 0) {
+    h->maps.data[id].vals[e] = value;
+    return;
+  }
+  var m = &h->maps.data[id];
+  if (m->count == m->cap) {
+    var next: int32 = if (m->used * 2 > m->cap) { m->cap * 2 } else { m->cap };
+    rebuild(h, id, next);
+    m = &h->maps.data[id];
+  }
+  var hash: uint32 = hash_value(h, key);
+  var mask: int32 = m->index_cap - 1;
+  var slot: int32 = (int32)(hash & (uint32)mask);
+  while (m->index[slot] >= 0) {
+    slot = (slot + 1) & mask;
+  }
+  m->index[slot] = m->count;
+  m->keys[m->count] = key;
+  m->vals[m->count] = value;
+  m->hashes[m->count] = hash;
+  m->count = m->count + 1;
+  m->used = m->used + 1;
+}
+
+export fn map_remove(h: Heap*, map: Value, key: Value) -> Value {
+  var e: int32 = map_find(h, map, key);
+  if (e < 0) {
+    return v_nil();
+  }
+  var m = &h->maps.data[id_of(map)];
+  var old: Value = m->vals[e];
+  m->last_key = v_tomb();
+  m->keys[e] = v_tomb();
+  m->vals[e] = v_nil();
+  m->used = m->used - 1;
+  return old;
+}
+
+export fn map_clear(h: Heap*, map: Value) {
+  var m = &h->maps.data[id_of(map)];
+  m->count = 0;
+  m->used = 0;
+  rebuild(h, id_of(map), MIN_CAP);
+}
+
+export fn map_size(h: Heap*, map: Value) -> int32 = h->maps.data[id_of(map)].used;
+
+export fn map_next(h: Heap*, map: Value, from: int32) -> int32 {
+  var m = &h->maps.data[id_of(map)];
+  var e = from;
+  while (e < m->count) {
+    if (!is_tomb(m->keys[e])) {
+      return e;
+    }
+    e = e + 1;
+  }
+  return -1;
+}
+
+export fn map_key_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].keys[e];
+
+export fn map_value_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].vals[e];

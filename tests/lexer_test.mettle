@@ -1,0 +1,123 @@
+// Token kinds, literal values, comments and positions.
+import "std/io";
+import "lepton/frontend/lexer";
+import "lepton/frontend/token";
+import "tutil";
+
+fn nth(src: string, n: int32) -> Token {
+  var lx: Lexer = lexer_new(src);
+  var t: Token = lex_next(&lx);
+  for i in 0..n {
+    t = lex_next(&lx);
+  }
+  return t;
+}
+
+fn kind_is(name: string, src: string, kind: Tk) {
+  t_ok(name, nth(src, 0).kind == kind);
+}
+
+fn int_is(name: string, src: string, want: int32) {
+  var t: Token = nth(src, 0);
+  t_ok(name, t.kind == Tk.TInt && t.value == want);
+}
+
+fn main() -> int32 {
+  kind_is("def", "def", Tk.TKwDef);
+  kind_is("fun", "fun", Tk.TKwFun);
+  kind_is("cond", "cond", Tk.TKwCond);
+  kind_is("else", "else", Tk.TKwElse);
+  kind_is("loop", "loop", Tk.TKwLoop);
+  kind_is("ret", "ret", Tk.TKwRet);
+  kind_is("self", "self", Tk.TKwSelf);
+  kind_is("var", "var", Tk.TKwVar);
+  kind_is("check", "check", Tk.TKwCheck);
+  kind_is("pun is a name", "pun", Tk.TIdent);
+  kind_is("ident", "counter", Tk.TIdent);
+  kind_is("break", "break", Tk.TKwBreak);
+  kind_is("continue", "continue", Tk.TKwContinue);
+  kind_is("nil", "nil", Tk.TKwNil);
+  kind_is("true", "true", Tk.TKwTrue);
+  kind_is("false", "false", Tk.TKwFalse);
+  kind_is("new", "new", Tk.TKwNew);
+  kind_is("for", "for", Tk.TKwFor);
+  kind_is("in", "in", Tk.TKwIn);
+  kind_is("try", "try", Tk.TKwTry);
+  kind_is("catch", "catch", Tk.TKwCatch);
+  kind_is("import", "import", Tk.TKwImport);
+  kind_is("keyword prefix", "define", Tk.TIdent);
+  kind_is("underscore", "_total", Tk.TIdent);
+
+  kind_is("arrow", "->", Tk.TArrow);
+  kind_is("coalesce", "??", Tk.TCoalesce);
+  kind_is("question", "?", Tk.TQuestion);
+  kind_is("shift left", "<<", Tk.TShl);
+  kind_is("shift right", ">>", Tk.TShr);
+  kind_is("equal", "==", Tk.TEqEq);
+  kind_is("not equal", "!=", Tk.TBangEq);
+  kind_is("less equal", "<=", Tk.TLe);
+  kind_is("and", "&&", Tk.TAndAnd);
+  kind_is("or", "||", Tk.TOrOr);
+  kind_is("plus assign", "+=", Tk.TPlusEq);
+  kind_is("slash assign", "/=", Tk.TSlashEq);
+  kind_is("tilde", "~", Tk.TTilde);
+  kind_is("plus", "+", Tk.TPlus);
+  kind_is("minus", "-", Tk.TMinus);
+  kind_is("star", "*", Tk.TStar);
+  kind_is("slash", "/", Tk.TSlash);
+  kind_is("percent", "%", Tk.TPercent);
+  kind_is("amp", "&", Tk.TAmp);
+  kind_is("caret", "^", Tk.TCaret);
+  kind_is("pipe", "|", Tk.TPipe);
+  kind_is("less", "<", Tk.TLt);
+  kind_is("greater", ">", Tk.TGt);
+  kind_is("greater equal", ">=", Tk.TGe);
+  kind_is("assign", "=", Tk.TAssign);
+  kind_is("minus assign", "-=", Tk.TMinusEq);
+  kind_is("star assign", "*=", Tk.TStarEq);
+  kind_is("percent assign", "%=", Tk.TPercentEq);
+  kind_is("not", "!", Tk.TBang);
+  kind_is("range", "..", Tk.TDotDot);
+  kind_is("dot", ".", Tk.TDot);
+  kind_is("hash", "#", Tk.THash);
+  kind_is("two symbols take the first", "=-1", Tk.TAssign);
+  t_ok("two symbols give the second", nth("=-1", 1).kind == Tk.TMinus);
+  t_ok("not before a nil test", nth("!?x", 1).kind == Tk.TQuestion);
+  t_ok("range after a number", nth("0..5", 1).kind == Tk.TDotDot);
+  kind_is("bad byte", "@", Tk.TError);
+  kind_is("end", "", Tk.TEof);
+
+  int_is("decimal", "42", 42);
+  int_is("zero", "0", 0);
+  int_is("hex", "0xFF", 255);
+  int_is("hex wraps", "0xFFFFFFFF", -1);
+  int_is("binary", "0b1011", 11);
+  int_is("hex in lower case", "0xff", 255);
+
+  var half: Token = nth("2.5", 0);
+  t_ok("float kind", half.kind == Tk.TNum);
+  t_ok("float value", half.real == 2.5);
+  t_ok("float small", nth("0.125", 0).real == 0.125);
+
+  kind_is("string", "\"hi\"", Tk.TStr);
+  kind_is("char", "'a'", Tk.TChar);
+  t_eq("char value", (int64)nth("'a'", 0).value, 97);
+  t_eq("escaped char value", (int64)nth("'\\n'", 0).value, 10);
+  t_ok("escaped string", nth("\"a\\tb\"", 0).escaped);
+  t_ok("plain string", !nth("\"abc\"", 0).escaped);
+  kind_is("unterminated string", "\"abc", Tk.TError);
+
+  t_ok("comment skipped", nth("`note` 7", 0).kind == Tk.TInt);
+  t_ok("two comments", nth("`a` `b` x", 0).kind == Tk.TIdent);
+
+  var second: Token = nth("a\n  b", 1);
+  t_eq("line", (int64)second.line, 2);
+  t_eq("column", (int64)second.col, 3);
+  t_eq("start", (int64)second.start, 4);
+
+  t_str("lexeme", lexeme("def total", nth("def total", 1)), "total");
+  t_eq("hex digit", (int64)hex_value('B'), 11);
+  t_eq("hex digit lower", (int64)hex_value('b'), 11);
+  t_eq("not a hex digit", (int64)hex_value('g'), -1);
+  return t_done("lexer");
+}

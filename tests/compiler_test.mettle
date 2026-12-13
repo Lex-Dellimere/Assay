@@ -1,0 +1,192 @@
+// Compiler output: accepted programs, rejected programs, function names and fused operations.
+import "std/io";
+import "lepton/common/interner";
+import "lepton/compile/bytecode";
+import "lepton/compile/compiler";
+import "lepton/lib/all";
+import "lepton/runtime/value";
+import "tutil";
+
+fn build(src: string, prog: Program*) -> bool {
+  natives_all(prog);
+  return compile(prog, "test", src) >= 0;
+}
+
+fn compiles(name: string, src: string) {
+  var prog: Program;
+  t_ok(name, build(src, &prog));
+}
+
+fn rejects(name: string, src: string) {
+  var prog: Program;
+  t_ok(name, !build(src, &prog));
+}
+
+fn count_op(prog: Program*, op: Op) -> int64 {
+  var found: int64 = 0;
+  for p in 0..prog->protos.len {
+    var proto = &prog->protos.data[p];
+    for i in 0..proto->code_len {
+      if (proto->code[i].op == op) {
+        found = found + 1;
+      }
+    }
+  }
+  return found;
+}
+
+fn name_of(prog: Program*, index: int32) -> string {
+  var id: int32 = prog->protos.data[index].name;
+  if (id < 0) {
+    return "";
+  }
+  return prog->names.text(id);
+}
+
+fn main() -> int32 {
+  compiles("literals", "def a = 1, b = 2.5, c = \"s\", d = 'x', e = nil, f = true;");
+  compiles("closure over a parameter", "def f = fun (n) -> fun () -> n; f(1);");
+  compiles("later definition", "def f = fun () -> g(); def g = fun () -> 1;");
+  compiles("native call", "assert(true, \"ok\"); printf(\"x\");");
+  compiles("var can change", "var x = 1; x = 2; x += 1;");
+  compiles("captured var can change", "def f = fun () -> {{ var n = 0; ret fun () -> n += 1; };");
+  compiles("compound assign to a property", "def o = new nil {{ n: 1 }; o.n += 1;");
+  compiles("compound assign to an item", "def a = [1]; a[0] *= 2;");
+  compiles("two blocks define one name", "{{ def x = 1; } {{ def x = 2; }");
+  compiles("two loops define one name", "for (x in [1]) {{ } for (x in [2]) {{ }");
+  compiles("caught error name", "def r = try 1 catch (e) e.message;");
+  compiles("built in module", "def m = import \"array\";");
+  compiles("function sees its own name", "def f = fun (n) -> f(n);");
+  compiles("guard by a later name", "def f = fun (n: nat) -> n; def nat = fun (n: int) -> n >= 0;");
+
+  rejects("unknown name", "x;");
+  rejects("unknown name in function", "def f = fun () -> y;");
+  rejects("unknown trait", "def o = new Missing {{ a: 1 };");
+  rejects("unknown guard", "def f = fun (n: nope) -> n;");
+  rejects("assign to native", "assert = 1;");
+  rejects("assign to a call", "def f = fun () -> 1; f() = 2;");
+  rejects("assign to a constant", "def x = 1; x = 2;");
+  rejects("assign to a parameter", "def f = fun (a) -> {{ a = 1; };");
+  rejects("assign to a loop name", "for (x in [1]) {{ x = 2; }");
+  rejects("duplicate parameter", "def f = fun (a, a) -> a;");
+  rejects("name hides an outer name", "def x = 1; def f = fun () -> {{ def x = 2; ret x; };");
+  rejects("parameter hides a name", "def x = 1; def f = fun (x) -> x;");
+  rejects("name hides a built in", "def printf = 3;");
+  rejects("name defined twice", "def x = 1; def x = 2;");
+  rejects("name used after its block", "{{ def x = 1; } x;");
+  rejects("loop name used after the loop", "for (x in [1]) {{ } x;");
+  rejects("name used before its definition", "def y = x; def x = 1;");
+  rejects("value that reads its own name", "def f = fun () -> {{ def x = x; };");
+  rejects("syntax error", "def = ;");
+  rejects("break outside a loop", "break;");
+  rejects("check inside a function", "def f = fun () -> {{ check true; };");
+  rejects("missing module", "def m = import \"no/such/module\";");
+
+  var prog: Program;
+  build("def f = fun () -> 1; def g = fun () -> 2; f(); g();", &prog);
+  t_eq("function count", (int64)prog.protos.len, 3);
+  t_str("first name", name_of(&prog, 0), "f");
+  t_str("second name", name_of(&prog, 1), "g");
+  t_eq("program has no name", (int64)prog.protos.data[2].name, -1);
+  t_ok("program is a top level", prog.protos.data[2].top);
+  t_ok("function is not a top level", !prog.protos.data[0].top);
+  t_eq("functions the checker reads", (int64)prog.checked.len, 2);
+
+  var args: Program;
+  build("def f = fun (a: int, b: ?str = nil, c = 3): bool -> true;", &args);
+  var f = &args.protos.data[0];
+  t_eq("arity", (int64)f->arity, 3);
+  t_eq("required", (int64)f->required, 1);
+  t_eq("kind guard", (int64)f->guards[0], (int64)GUARD_INT);
+  t_eq("guard that lets nil through", (int64)f->guards[1], (int64)(GUARD_STR + GUARD_OR_NIL));
+  t_eq("no guard", (int64)f->guards[2], (int64)GUARD_NONE);
+  t_eq("result guard", (int64)f->guards[3], (int64)GUARD_BOOL);
+  t_eq("defaults", count_op(&args, Op.Default), 2);
+  t_ok("the call tests the kinds", f->guarded);
+  t_eq("test of a parameter with a default", count_op(&args, Op.Guard), 1);
+  t_eq("test of the result", count_op(&args, Op.GuardReturn), 1);
+
+  var named: Program;
+  build("def nat = fun (n: int) -> n >= 0; def f = fun (n: nat) -> n;", &named);
+  t_ok("guard by name", named.protos.data[1].guards[0] >= GUARD_BY_NAME);
+  t_eq("test of a guard by name", count_op(&named, Op.GuardTest), 1);
+
+  var methods: Program;
+  build("def o = new nil {{ run: fun () -> 1 };", &methods);
+  t_str("field name", name_of(&methods, 0), "run");
+
+  var anon: Program;
+  build("def f = fun (g) -> g(1); f(fun (x) -> x);", &anon);
+  t_eq("anonymous function", (int64)anon.protos.data[1].name, -1);
+
+  var fused: Program;
+  build("var n = 1; n = n + 1; n = n - 1;", &fused);
+  t_eq("add constant", count_op(&fused, Op.AddInt), 1);
+  t_eq("subtract constant", count_op(&fused, Op.SubInt), 1);
+  t_eq("no generic add", count_op(&fused, Op.Add), 0);
+
+  var local: Program;
+  build("def f = fun (n) -> n + 1;", &local);
+  t_eq("local and constant in one", count_op(&local, Op.LocalAddInt), 1);
+
+  var tight: Program;
+  build("def f = fun (n) -> cond {{ n < 2: n, else: f(n - 1) };", &tight);
+  t_eq("local, compare and jump in one", count_op(&tight, Op.JumpLocalNotLtInt), 1);
+  t_eq("no jump to a return", count_op(&tight, Op.Jump), 0);
+
+  var sums: Program;
+  build("def f = fun (xs) -> {{ var t = 0; for (x in xs) {{ t += x % 3; } ret t; };", &sums);
+  t_eq("loop takes its next item at the end", count_op(&sums, Op.NextEach), 1);
+  t_eq("add and store in one", count_op(&sums, Op.AddSet), 1);
+  t_eq("remainder by a constant", count_op(&sums, Op.ModInt), 1);
+
+  var compare: Program;
+  build("def n = 1; def r = n < 5;", &compare);
+  t_eq("compare constant", count_op(&compare, Op.LtInt), 1);
+
+  var shared: Program;
+  build("def n = 1; def f = fun () -> n;", &shared);
+  t_eq("top level names are not upvalues", count_op(&shared, Op.LoadUp), 0);
+  t_eq("top level read from a function", count_op(&shared, Op.LoadGlobal), 1);
+  t_eq("global count", (int64)shared.global_count, 2);
+
+  var blocks: Program;
+  build("{{ def n = 1; def f = fun () -> n; }", &blocks);
+  t_eq("a name in a block is not global", (int64)blocks.global_count, 0);
+  t_eq("a name in a block is captured", count_op(&blocks, Op.LoadUp), 1);
+  t_eq("a block closes what was captured", count_op(&blocks, Op.Close), 1);
+
+  var quiet: Program;
+  build("var t = 0; for (i in 0..3) {{ def k = i; t += k; cond {{ k == 1: {{ break; } } }", &quiet);
+  t_eq("no close without a capture", count_op(&quiet, Op.Close), 0);
+  t_eq("no instruction is left empty", count_op(&quiet, Op.Nop), 0);
+
+  var plain: Program;
+  build("def a = [1]; a.push(2);", &plain);
+  t_eq("no trait text without its names", count_op(&plain, Op.Import), 0);
+  t_eq("method call in one lookup", count_op(&plain, Op.GetMethod), 1);
+
+  var lazy: Program;
+  build("def a = [1].map(fun (x) -> x);", &lazy);
+  t_eq("trait text loads for its names", count_op(&lazy, Op.Import), 1);
+
+  var loops: Program;
+  build("for (x in [1]) {{ } for (k, v in [:]) {{ } for (i in 0..2) {{ }", &loops);
+  t_eq("for over items", count_op(&loops, Op.ForEach), 1);
+  t_eq("for over pairs", count_op(&loops, Op.ForPairs), 1);
+  t_eq("for over a range", count_op(&loops, Op.ForRange), 1);
+
+  var tries: Program;
+  build("def f = fun () -> {{ try {{ ret 1; } catch (e) {{ } };", &tries);
+  t_eq("ret leaves its try", count_op(&tries, Op.TryLeave), 2);
+
+  var claims: Program;
+  build("check 1 == 1; check true;", &claims);
+  t_eq("a check is a function", (int64)claims.protos.len, 3);
+  t_eq("an equality check shows both sides", count_op(&claims, Op.CheckEq), 1);
+
+  var arms: Program;
+  build("def r = cond {{ true: 1 }; def s = cond {{ true: 1, else: 2 };", &arms);
+  t_eq("a cond value without else can fail", count_op(&arms, Op.NoArm), 1);
+  return t_done("compiler");
+}

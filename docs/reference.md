@@ -1,0 +1,337 @@
+# Lepton language reference
+
+## Command line
+
+```bash
+lepton FILE ARGUMENTS
+lepton -e CODE ARGUMENTS
+lepton -i
+```
+
+`lepton FILE` checks the program, then runs it. The arguments after the file reach the
+program through [`os.args`](lib/os.md).
+
+- `-e CODE` runs the code given on the command line.
+- `-i` reads lines and runs each one. A line that leaves a bracket open continues on the next.
+- `-c` runs the check pass, prints what it checked and does not run the program.
+- `-u` runs the program without the check pass.
+- `-d` prints the bytecode and does not run the program. `-r` runs it as well.
+- `--fuel N` ends the program after N calls and loop passes.
+- `--memory N` ends the program when its values hold more than N megabytes.
+- `--depth N` ends the program when calls nest deeper than N.
+- `-v` prints the version and `-h` the usage.
+
+The exit status is 0 when the program ends, 1 when it has an error, the number given to
+`os.exit`, and 2 when the command line is wrong.
+
+## How a program starts
+
+```mermaid
+flowchart LR
+  text["source text"] ==> load["load<br/>syntax, names, imports"]
+  load ==> check["check pass<br/>guards on small values,<br/>check statements"]
+  check ==> run["run"]
+  load -. error .-> stop["print the error, status 1"]
+  check -. error .-> stop
+```
+
+Loading reads the file and every module it imports. An unknown name, a name defined twice, an
+assignment to a constant and an import that leads back to its own file are errors here, before
+any line runs.
+
+## Values
+
+- `nil`, `true` and `false`.
+- Numbers are 64 bit floats: `42`, `3.5`, `1e3`. A whole number is exact up to
+  9007199254740992. `0x2A` and `0b101010` are 32 bit signed literals. `'a'` is the number of
+  that byte.
+- Strings are bytes that never change: `"text"`. The escapes are
+  `\n \t \r \v \\ \" \xHH`. See [string](lib/string.md).
+- Arrays: `[1, 2]` and `[]`. See [array](lib/array.md).
+- Maps: `["a": 1]` and `[:]`. See [map](lib/map.md).
+- Objects: `new Trait { a: 1 }`.
+- Functions: `fun (a, b) -> a + b`.
+
+Two numbers are equal when their values are equal. Two strings are equal when their bytes are
+equal. Any other two values are equal only when they are the same value.
+
+A backtick starts a comment and the next backtick ends it.
+
+## Names
+
+`def` defines a constant and `var` a name that an assignment can change.
+
+```lepton
+def limit = 10;
+var count = 0;
+count += 1;
+printf("? of ?\n", count, limit);
+```
+
+- A name lives from its definition to the end of the block that holds it. A file, a function
+  body, a `{ }` block and the body of a loop are blocks.
+- A name cannot be defined where a name with the same spelling is visible, and no name can
+  reuse a [built in](lib/builtins.md) name.
+- Parameters, the names of a `for` loop and the name of a `catch` are constants.
+- The value of a `def` or `var` can use the name it defines only when the value is a function
+  or holds only functions and literals. A function can so call itself.
+- A function can use a name that the top level of its file defines further down. Reading it
+  before that definition has run is a fault.
+- Each pass of a loop body has its own names. A function made in the body keeps the names of
+  the pass that made it.
+
+## Functions
+
+`fun (a, b) -> body` makes a function. The body is one expression, often a block. `ret value;`
+leaves the function early, and `ret;` gives `nil`.
+
+A call passes exactly as many arguments as the function has parameters. A parameter written
+`name = value` may be left out by the caller, and then takes the value, which can read the
+parameters before it. Parameters with a default come last.
+
+`o.f(x)` calls `f` with `self` set to `o`. In any other call `self` is `nil`.
+
+```lepton
+def greet = fun (name, mark = "!") -> "hello " + name + mark;
+
+def counter = fun () -> {
+    var n = 0;
+    ret fun () -> { n += 1; ret n; };
+};
+
+def next = counter();
+next();
+printf("? ? ?\n", greet("ann"), greet("bob", "?"), next());
+```
+
+## Guards
+
+A guard says what a parameter or a result must be. It follows the name of a parameter after
+`:`, and the closing parenthesis for the result.
+
+```lepton
+def nat = fun (n: int) -> n >= 0;
+
+def half = fun (n: num): num -> n / 2;
+def repeat = fun (text: str, times: nat = 2): str -> text.repeat(times);
+def size = fun (text: ?str): int -> cond { ?text: 0, else: #text };
+
+printf("? ? ?\n", half(5), repeat("ab"), size(nil));
+```
+
+A guard is one of these kinds, or the name of a function:
+
+- `num` is a number and `int` a number without a fraction.
+- `str`, `bool`, `array`, `map`, `object`, `fun` and `nil` name the other kinds of value.
+- `any` lets every value through.
+- A function of one argument is a guard when its name stands in a guard's place. The value
+  passes when the function gives `true`. `nat` above is one.
+- `?` in front of a guard also lets `nil` through.
+
+A call with an argument that fails its guard is a fault at the call. A result that fails its
+guard is a fault in the function.
+
+## The check pass
+
+Before a program runs, the loader runs its definitions and checks them.
+
+```mermaid
+flowchart TB
+  defs["run each def of the top level<br/>of the file and of its modules"] ==> funs
+  funs["for each function with a guard on every parameter:<br/>call it with small values"]
+  funs ==> checks
+  checks["run each check statement"] ==> verdict{"any fault?"}
+  verdict == no ==> start["start the program from a clean state"]
+  verdict == yes ==> refuse["print each failing call, status 1"]
+```
+
+- A `def` of the top level runs. A `var` and any other statement of the top level waits for
+  the run, and a `var` of the top level has no value during the pass.
+- A function is tried when a `def` of the top level defines it, it has a parameter, and each
+  parameter has a guard other than `any`, `fun` and `object`.
+- The small values of `bool` are `false` and `true`. Of `int`: 0, 1, -1, 2, 3 and 10. Of
+  `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
+  `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
+  `["a": 1, "b": "x"]`. A guard by name takes the small values of the guard on its own
+  parameter and keeps those it gives `true` for.
+- A function runs on every combination of its small values, up to 240 calls spread evenly
+  over the combinations.
+- A call that ends in a fault fails the check. A call that raises a failure with `error`
+  passes, since a failure is an answer a caller can catch.
+- A call that needs the world outside the program is set aside: reading input, a file, the
+  clock, the environment, a random number, or a `var` of the top level. So is a call that
+  takes more than 200000 calls and loop passes. `printf` and the output functions of `io`
+  print nothing during the pass.
+
+`check` states a fact about the program. It stands at the top level and is skipped when the
+program runs.
+
+```lepton
+def nat = fun (n: int) -> n >= 0;
+def fact = fun (n: nat): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
+
+check fact(5) == 120;
+check fun (n: nat) -> fact(n + 1) == (n + 1) * fact(n);
+
+printf("?\n", fact(10));
+```
+
+- `check expression;` fails unless the expression gives `true`. When the expression is an
+  `==`, the error prints both sides.
+- `check fun (a: guard, ...) -> expression;` fails unless the function gives `true` for every
+  combination of the small values of its guards.
+
+With the guard `n: int` in place of `n: nat`, the same program does not start:
+
+```text
+fact.neu:2:5: error: fact(-1) fails
+    def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
+        ^
+fact.neu:2:65: error: stack overflow
+    def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
+                                                                    ^
+  in fact (fact.neu:2)
+  and 989 more
+```
+
+## Objects
+
+An object has named properties, fixed when it is made, and a trait.
+
+- `new Trait { a: 1, b: 2 }` makes an object with the properties `a` and `b`. `Trait` is a
+  name that holds the trait object, or `nil` for none. `new Trait { }` has no properties of
+  its own.
+- `o.name` reads `name` from `o`, then from its trait, then from the trait of that trait. A
+  missing name is a fault.
+- `o.name = v` writes a property that `o` holds itself. A property found only in a trait
+  cannot be set through `o`.
+
+```lepton
+def Shape = new nil {
+    sides: 0,
+    describe: fun () -> fmt("? with ? sides", self.name, self.sides)
+};
+def square = new Shape { name: "square", sides: 4 };
+square.sides += 0;
+printf("?\n", square.describe());
+```
+
+## Operators
+
+From tightest to loosest:
+
+```mermaid
+flowchart TB
+  unary["unary ! - ~ # ?"] ==> co["??"] ==> mul["* / %"] ==> add["+ -"] ==> band["&"]
+  band ==> bxor["^"] ==> bor["|"] ==> shift["<< >>"] ==> cmp["< <= > >="]
+  cmp ==> eq["== !="] ==> and["&&"] ==> or["||"] ==> assign["= += -= *= /= %="]
+```
+
+- `+ - * / %` and unary `-` need numbers. `a / b` is the IEEE quotient, so `7 / 2` is `3.5`
+  and `1 / 0` is infinity. `a % b` has the sign of `a`.
+- `a + b` also joins two strings, and `< <= > >=` also order two strings by bytes.
+- `& | ^ << >> ~` round their operands down to 32 bit integers.
+- `#x` is the count of a string, an array or a map.
+- `?x` is `true` when `x` is `nil`, and `a ?? b` is `b` when `a` is `nil` and `a` otherwise.
+- `!x` needs a boolean. `a && b` and `a || b` need a boolean on the left and skip the right
+  side when the left side decides.
+- `=` assigns to a `var`, to a property or to an item. `+= -= *= /= %=` read, compute and
+  assign. An assignment is an expression with the assigned value.
+
+An operand of the wrong kind is a fault such as `cannot add nil and number`.
+
+## Expressions
+
+Each of these gives a value and can stand where a value is expected.
+
+- `cond { test: expr, test: expr, else: expr }` gives the value of the first arm whose test is
+  `true`, or of the `else` arm. A test must be a boolean. A cond with no true arm and no
+  `else` is a fault.
+- `for (x in seq) { }` runs the body for each item of an array, each byte of a string or each
+  key of a map. `for (i, x in seq) { }` also gives the index, or the key with its value for a
+  map. `for (i in a..b) { }` counts from `a` up to `b`, and never reaches `b`. The value of a
+  `for` is `nil`, or the value of the `break` that ended it.
+- `loop (first; test; step) { }` runs the body while `test` is `true` and evaluates `step`
+  after each pass. Its value is `first`, replaced by the value of each `break` or `continue`
+  that runs.
+- `try expr catch (e) expr` gives the value of the first expression, or of the second when
+  the first raises a failure.
+- `{ ... }` runs its statements and gives the value of the last one when that is an
+  expression, and `nil` otherwise.
+- `import "name"` gives the value of a module.
+
+## Statements
+
+- `def a = 1, b = 2;` and `var a = 1;` define names.
+- `ret expr;` leaves the function, `break expr;` leaves the loop, and `continue expr;` starts
+  the next pass. Each gives `nil` when the expression is left out.
+- `check expr;` states a fact for the check pass.
+- `expr;` evaluates an expression.
+- `cond { test: statement, test: statement }` as a statement holds a statement in each arm,
+  with its own `;` or block, and needs no true arm.
+
+## Failures and faults
+
+An error is one of two kinds.
+
+```mermaid
+flowchart LR
+  failure["failure<br/>error(...), a missing file,<br/>text that is not JSON"]
+  fault["fault<br/>a bad index, a wrong kind,<br/>a broken guard, assert"]
+  failure ==> caught["try catches it"]
+  fault ==> ends["the program ends"]
+```
+
+A failure is an answer the outside world can give at any time, and a program can plan for it.
+A fault is a bug in the program, and no `try` hides it. The check pass finds faults before the
+run. The limits `--fuel`, `--memory` and `--depth` end a program the same way.
+
+`error(message, data)` raises a failure. The caught value has these properties:
+
+- `message` is the text and `data` the second argument of `error`, or the kind of a library
+  failure.
+- `file` and `line` say where it was raised.
+- `trace` is an array of strings, one for each call that was active, innermost first.
+
+```lepton
+def parse_port = fun (text: str): int -> {
+    def n = num(text) ?? error("not a number: " + text, "bad_port");
+    cond { n != (n | 0) || n < 1 || n > 65535: { error("out of range", "bad_port"); } }
+    ret n;
+};
+
+check parse_port("8080") == 8080;
+
+def port = try parse_port("eighty") catch (e) 80;
+printf("?\n", port);
+```
+
+An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`, the source line
+with a caret under the column, and one line for each active call.
+
+## Modules
+
+`import "name"` gives a built in module when `name` is one of `string`, `array`, `map`, `math`,
+`io`, `fs`, `time`, `os` and `json`. Any other name is a path to a file, relative to the file
+that imports it, with `.neu` added when it is missing.
+
+- A module file runs once, the first time a program reaches an import of it. Each later import
+  gives the same value.
+- The value of a module is the value of its last statement, or of a `ret` at its top level.
+- The names a file defines are visible only in that file.
+- Two files that import each other are a load error that names the cycle.
+
+```text
+`shapes.neu`
+def area = fun (w: num, h: num): num -> w * h;
+new nil { area: area, square: fun (w: num): num -> area(w, w) };
+
+`main.neu`
+def shapes = import "shapes";
+printf("?\n", shapes.square(3));
+```
+
+## Limits
+
+A call takes at most 254 arguments. Calls nest at most 200000 deep and the value stack holds
+at most 1048576 values. Source nests at most 200 brackets deep.

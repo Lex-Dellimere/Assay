@@ -1,0 +1,452 @@
+// Turns source text into tokens. Comments sit between backticks.
+import "std/conv";
+import "token";
+
+export struct Lexer {
+  src: string;
+  pos: int32;
+  line: int32;
+  col: int32;
+}
+
+export fn lexer_new(src: string) -> Lexer {
+  var lx: Lexer;
+  lx.src = src;
+  lx.pos = 0;
+  lx.line = 1;
+  lx.col = 1;
+  return lx;
+}
+
+fn at_end(lx: Lexer*) -> bool {
+  return (uint64)lx->pos >= lx->src.length;
+}
+
+fn peek(lx: Lexer*, ahead: int32) -> int32 {
+  var p: int32 = lx->pos + ahead;
+  if ((uint64)p >= lx->src.length) {
+    return 0;
+  }
+  return (int32)lx->src[p];
+}
+
+fn advance(lx: Lexer*) {
+  if (peek(lx, 0) == '\n') {
+    lx->line = lx->line + 1;
+    lx->col = 1;
+  } else {
+    lx->col = lx->col + 1;
+  }
+  lx->pos = lx->pos + 1;
+}
+
+fn is_digit_char(c: int32) -> bool {
+  return c >= '0' && c <= '9';
+}
+
+fn is_word_start(c: int32) -> bool {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+}
+
+fn is_word_char(c: int32) -> bool {
+  return is_word_start(c) || is_digit_char(c);
+}
+
+fn is_blank(c: int32) -> bool {
+  return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 11;
+}
+
+fn is_binary_char(c: int32) -> bool {
+  return c == '0' || c == '1';
+}
+
+fn is_hex_char(c: int32) -> bool {
+  return hex_value(c) >= 0;
+}
+
+fn is_op_char(c: int32) -> bool {
+  if (c == '?' || c == '%' || c == '*' || c == '/' || c == '+' || c == '-') {
+    return true;
+  }
+  if (c == '=' || c == '<' || c == '>' || c == '!' || c == '&' || c == '|') {
+    return true;
+  }
+  return c == '^' || c == '~';
+}
+
+fn is_escape_letter(c: int32) -> bool {
+  return c == 'n' || c == 't' || c == 'r' || c == 'v' || c == '\\' || c == '"';
+}
+
+export fn hex_value(c: int32) -> int32 {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  return -1;
+}
+
+@noinline fn make(lx: Lexer*, kind: Tk, start: int32, line: int32, col: int32) -> Token {
+  var t: Token;
+  t.kind = kind;
+  t.start = start;
+  t.len = lx->pos - start;
+  t.line = line;
+  t.col = col;
+  t.value = 0;
+  t.real = 0.0;
+  t.escaped = false;
+  return t;
+}
+
+// Spellings in the order of the matching Tk variants.
+const KEYWORDS: string[20] = [
+  "def", "fun", "cond", "else", "loop", "break", "continue", "ret",
+  "nil", "true", "false", "new", "self", "var", "for", "in", "try", "catch", "import", "check"
+];
+
+@noinline fn word_kind(words: string[], first: Tk, text: string, fallback: Tk) -> Tk {
+  for i in 0..words.length {
+    if (words[i] == text) {
+      return (Tk)((int32)first + (int32)i);
+    }
+  }
+  return fallback;
+}
+
+fn keyword(text: string) -> Tk {
+  return word_kind(KEYWORDS, Tk.TKwDef, text, Tk.TIdent);
+}
+
+export fn lexeme(src: string, t: Token) -> string {
+  return str_slice(src, (int64)t.start, (int64)t.len);
+}
+
+fn lex_word(lx: Lexer*) -> Token {
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  while (is_word_char(peek(lx, 0))) {
+    advance(lx);
+  }
+  var t: Token = make(lx, Tk.TIdent, start, line, col);
+  t.kind = keyword(lexeme(lx->src, t));
+  return t;
+}
+
+// Horner sum of the digits, wrapped to 32 bits.
+fn digits_value(src: string, start: int32, count: int32, base: int32) -> int32 {
+  var acc: int64 = 0;
+  for i in 0..count {
+    var digit: int32 = hex_value((int32)src[start + i]);
+    acc = (acc * (int64)base + (int64)digit) & (int64)4294967295;
+  }
+  if (acc >= (int64)2147483648) {
+    acc = acc - (int64)4294967296;
+  }
+  return (int32)acc;
+}
+
+fn lex_based_int(lx: Lexer*) -> Token {
+  advance(lx);
+  var base_char: int32 = peek(lx, 0);
+  advance(lx);
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  var hex: bool = base_char == 'x';
+  while (!at_end(lx)) {
+    var c: int32 = peek(lx, 0);
+    var ok: bool = is_binary_char(c);
+    if (hex) {
+      ok = is_hex_char(c);
+    }
+    if (!ok) {
+      break;
+    }
+    advance(lx);
+  }
+  var t: Token = make(lx, Tk.TInt, start, line, col);
+  var limit = 32;
+  var base = 2;
+  if (hex) {
+    limit = 8;
+    base = 16;
+  }
+  if (t.len > 0 && t.len <= limit) {
+    t.value = digits_value(lx->src, start, t.len, base);
+  }
+  return t;
+}
+
+fn exponent_len(lx: Lexer*) -> int32 {
+  if (peek(lx, 0) != 'e' && peek(lx, 0) != 'E') {
+    return 0;
+  }
+  var sign = if (peek(lx, 1) == '+' || peek(lx, 1) == '-') { 1 } else { 0 };
+  return if (is_digit_char(peek(lx, 1 + sign))) { 1 + sign } else { 0 };
+}
+
+fn lex_number(lx: Lexer*) -> Token {
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  while (is_digit_char(peek(lx, 0))) {
+    advance(lx);
+  }
+  var real = false;
+  if (peek(lx, 0) == '.' && is_digit_char(peek(lx, 1))) {
+    real = true;
+    advance(lx);
+    while (is_digit_char(peek(lx, 0))) {
+      advance(lx);
+    }
+  }
+  var skip: int32 = exponent_len(lx);
+  if (skip > 0) {
+    real = true;
+    for i in 0..skip {
+      advance(lx);
+    }
+    while (is_digit_char(peek(lx, 0))) {
+      advance(lx);
+    }
+  }
+  var t: Token = make(lx, Tk.TNum, start, line, col);
+  t.real = str_to_f64_or(lexeme(lx->src, t), 0.0);
+  if (!real && t.real <= 2147483647.0) {
+    t.kind = Tk.TInt;
+    t.value = (int32)t.real;
+  }
+  return t;
+}
+
+// Consumes one escape after a backslash. Stops early when the escape is malformed.
+fn scan_escape(lx: Lexer*) -> bool {
+  advance(lx);
+  var c: int32 = peek(lx, 0);
+  if (is_escape_letter(c)) {
+    advance(lx);
+    return true;
+  }
+  if (c != 'x') {
+    return false;
+  }
+  advance(lx);
+  if (!is_hex_char(peek(lx, 0))) {
+    return false;
+  }
+  advance(lx);
+  if (!is_hex_char(peek(lx, 0))) {
+    return false;
+  }
+  advance(lx);
+  return true;
+}
+
+// Byte of the escape that starts at `at`, which is a backslash.
+export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
+  var c: int32 = (int32)src[at + 1];
+  *used = 2;
+  if (c == 'n') {
+    return 10;
+  }
+  if (c == 't') {
+    return 9;
+  }
+  if (c == 'r') {
+    return 13;
+  }
+  if (c == 'v') {
+    return 11;
+  }
+  if (c == 'x') {
+    *used = 4;
+    return hex_value((int32)src[at + 2]) * 16 + hex_value((int32)src[at + 3]);
+  }
+  return c;
+}
+
+fn lex_string(lx: Lexer*) -> Token {
+  advance(lx);
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  var closed = false;
+  var escaped = false;
+  var valid = true;
+  while (!at_end(lx)) {
+    var c: int32 = peek(lx, 0);
+    if (c == '\n') {
+      break;
+    }
+    if (c == '"') {
+      advance(lx);
+      closed = true;
+      break;
+    }
+    if (c == '\\') {
+      escaped = true;
+      if (!scan_escape(lx)) {
+        valid = false;
+        break;
+      }
+    } else {
+      advance(lx);
+    }
+  }
+  var t: Token = make(lx, Tk.TStr, start, line, col);
+  if (!closed || !valid) {
+    t.kind = Tk.TError;
+    t.value = 1;
+    return t;
+  }
+  t.len = t.len - 1;
+  t.escaped = escaped;
+  return t;
+}
+
+fn lex_char(lx: Lexer*) -> Token {
+  advance(lx);
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  var closed = false;
+  var valid = true;
+  var escaped = false;
+  if (!at_end(lx)) {
+    if (peek(lx, 0) == '\\') {
+      valid = scan_escape(lx);
+      escaped = true;
+    } else {
+      advance(lx);
+    }
+    if (peek(lx, 0) == '\'') {
+      advance(lx);
+      closed = true;
+    } else {
+      valid = false;
+    }
+  }
+  var t: Token = make(lx, Tk.TChar, start, line, col);
+  if (!valid || !closed) {
+    t.kind = Tk.TError;
+    t.value = 2;
+    return t;
+  }
+  t.len = t.len - 1;
+  var byte: int32 = (int32)lx->src[start];
+  if (escaped) {
+    var used = 0;
+    byte = read_escape(lx->src, start, &used);
+  }
+  if (byte >= 128) {
+    byte = byte - 256;
+  }
+  t.value = byte;
+  return t;
+}
+
+const SYMBOLS: string[29] = [
+  "->", "?", "??", "~", "+", "-", "*", "/", "%", "&", "^", "|", "<<", ">>",
+  "==", "!=", "<", "<=", ">", ">=", "&&", "||", "=", "+=", "-=", "*=", "/=", "%=", "!"
+];
+
+fn symbol_kind(text: string) -> Tk {
+  return word_kind(SYMBOLS, Tk.TArrow, text, Tk.TError);
+}
+
+// Takes the two byte symbol when there is one, and the one byte symbol otherwise.
+fn lex_symbol(lx: Lexer*) -> Token {
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  advance(lx);
+  if (is_op_char(peek(lx, 0))) {
+    var pair: Tk = symbol_kind(str_slice(lx->src, (int64)start, 2));
+    if (pair != Tk.TError) {
+      advance(lx);
+      return make(lx, pair, start, line, col);
+    }
+  }
+  var t: Token = make(lx, Tk.TError, start, line, col);
+  t.kind = symbol_kind(lexeme(lx->src, t));
+  return t;
+}
+
+fn punctuation(c: int32) -> Tk = switch (c) {
+  case '.': Tk.TDot,
+  case ',': Tk.TComma,
+  case ':': Tk.TColon,
+  case ';': Tk.TSemi,
+  case '(': Tk.TLParen,
+  case ')': Tk.TRParen,
+  case '{': Tk.TLBrace,
+  case '}': Tk.TRBrace,
+  case '[': Tk.TLBrack,
+  case ']': Tk.TRBrack,
+  case '#': Tk.THash,
+  default: Tk.TEof,
+};
+
+fn skip_comment(lx: Lexer*) {
+  advance(lx);
+  while (!at_end(lx) && peek(lx, 0) != '`') {
+    advance(lx);
+  }
+  if (!at_end(lx)) {
+    advance(lx);
+  }
+}
+
+export fn lex_next(lx: Lexer*) -> Token {
+  while (true) {
+    if (at_end(lx)) {
+      var t: Token = make(lx, Tk.TEof, lx->pos, lx->line, lx->col + 1);
+      t.len = 1;
+      return t;
+    }
+    var c: int32 = peek(lx, 0);
+    var punct: Tk = punctuation(c);
+    if (punct != Tk.TEof) {
+      var start: int32 = lx->pos;
+      var line: int32 = lx->line;
+      var col: int32 = lx->col;
+      advance(lx);
+      if (punct == Tk.TDot && peek(lx, 0) == '.') {
+        advance(lx);
+        punct = Tk.TDotDot;
+      }
+      return make(lx, punct, start, line, col);
+    }
+    if (c == '`') {
+      skip_comment(lx);
+    } else if (c == '"') {
+      return lex_string(lx);
+    } else if (c == '\'') {
+      return lex_char(lx);
+    } else if (is_blank(c)) {
+      advance(lx);
+    } else if (c == '0' && (peek(lx, 1) == 'x' || peek(lx, 1) == 'b')) {
+      return lex_based_int(lx);
+    } else if (is_digit_char(c)) {
+      return lex_number(lx);
+    } else if (is_op_char(c)) {
+      return lex_symbol(lx);
+    } else if (is_word_start(c)) {
+      return lex_word(lx);
+    } else {
+      var start: int32 = lx->pos;
+      var line: int32 = lx->line;
+      var col: int32 = lx->col;
+      advance(lx);
+      return make(lx, Tk.TError, start, line, col);
+    }
+  }
+  return make(lx, Tk.TEof, lx->pos, lx->line, lx->col);
+}

@@ -1,0 +1,59 @@
+// Growable array of plain values. It owns nothing, so a Vec never drops its elements.
+import "std/mem";
+
+// Moves `len` items of `size` bytes to a block of twice the capacity.
+@noinline export fn vec_grow(data: rawptr*, len: int32, cap: int32*, size: int64) {
+  var next: int32 = if (*cap < 4) { 8 } else { *cap * 2 };
+  var block: rawptr = calloc((int64)next, size);
+  if (len > 0) {
+    mem_copy((cstring)block, (cstring)*data, (int64)len * size);
+  }
+  if (*data != 0) {
+    free(*data);
+  }
+  *data = block;
+  *cap = next;
+}
+
+// Appends `n` bytes with one copy.
+export fn bytes_add(v: Vec<uint8>*, src: uint8*, n: int64) {
+  var need: int64 = (int64)v->len + n;
+  if ((int64)v->cap < need) {
+    var next: int64 = if ((int64)v->cap * 2 > need) { (int64)v->cap * 2 } else { need };
+    var block: uint8* = malloc(next);
+    if (v->len > 0) {
+      mem_copy((cstring)block, (cstring)v->data, (int64)v->len);
+    }
+    if (v->data != 0) {
+      free(v->data);
+    }
+    v->data = block;
+    v->cap = (int32)next;
+  }
+  mem_copy((cstring)v->data + v->len, (cstring)src, n);
+  v->len = v->len + (int32)n;
+}
+
+export struct Vec<T> {
+  data: T*;
+  len: int32;
+  cap: int32;
+
+  method push(x: T) -> int32 {
+    if (this.len == this.cap) {
+      vec_grow((rawptr*)&this.data, this.len, &this.cap, sizeof(T));
+    }
+    this.data[this.len] = x;
+    this.len = this.len + 1;
+    return this.len - 1;
+  }
+
+  method release() {
+    if (this.data != 0) {
+      free(this.data);
+    }
+    this.data = 0;
+    this.len = 0;
+    this.cap = 0;
+  }
+}

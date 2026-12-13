@@ -1,0 +1,70 @@
+// Exit status of a run: 0 when it finishes, 1 on a runtime error and 2 when it does not compile.
+// The check pass tells a sound program from one with a bug that small values show.
+import "std/io";
+import "lepton/compile/bytecode";
+import "lepton/compile/compiler";
+import "lepton/lib/all";
+import "lepton/runtime/check";
+import "lepton/runtime/vm";
+import "tutil";
+
+fn status_of(src: string) -> int64 {
+  var prog: Program;
+  natives_all(&prog);
+  var proto: int32 = compile(&prog, "vm_test", src);
+  if (proto < 0) {
+    return 2;
+  }
+  return (int64)run(&prog, proto);
+}
+
+fn sound(src: string) -> bool {
+  var prog: Program;
+  natives_all(&prog);
+  var proto: int32 = compile(&prog, "vm_test", src);
+  return proto >= 0 && check_program(vm_new(&prog), proto, 0, false);
+}
+
+fn main() -> int32 {
+  t_eq("empty program", status_of(""), 0);
+  t_eq("true assert", status_of("assert(true, \"ok\");"), 0);
+  t_eq("sum", status_of("assert(1 + 2 == 3, \"sum\");"), 0);
+  t_eq("float literal", status_of("assert(0.5 + 0.25 == 0.75, \"literal\");"), 0);
+  t_eq("bit and", status_of("assert((5 & 3) == 1, \"and\");"), 0);
+  t_eq("call", status_of("def f = fun (a) -> a + 1; assert(f(1) == 2, \"call\");"), 0);
+  t_eq("caught failure", status_of("def r = try error(\"x\") catch (e) 7; assert(r == 7);"), 0);
+  t_eq("default argument", status_of("def f = fun (a, b = 2) -> a + b; assert(f(1) == 3);"), 0);
+  t_eq("guard that holds", status_of("def f = fun (a: int): int -> a; f(1);"), 0);
+  t_eq("false assert", status_of("assert(false, \"no\");"), 1);
+  t_eq("index out of range", status_of("def a = [1]; a[3];"), 1);
+  t_eq("negative index", status_of("def a = [1]; a[-1];"), 1);
+  t_eq("fault inside try", status_of("def r = try [1][3] catch (e) 7;"), 1);
+  t_eq("property of a number", status_of("def n = 1; n.a;"), 1);
+  t_eq("unbounded recursion", status_of("def f = fun (n) -> f(n + 1); f(0);"), 1);
+  t_eq("raised failure", status_of("error(\"stop\");"), 1);
+  t_eq("too few arguments", status_of("def f = fun (a, b) -> a; f(1);"), 1);
+  t_eq("too many arguments", status_of("def f = fun (a) -> a; f(1, 2);"), 1);
+  t_eq("guard that fails", status_of("def f = fun (a: int) -> a; f(\"x\");"), 1);
+  t_eq("number as a condition", status_of("cond {{ 1: nil; }"), 1);
+  t_eq("cond with no true arm", status_of("def r = cond {{ false: 1 };"), 1);
+  t_eq("name used before its value", status_of("def f = fun () -> g; f(); def g = 1;"), 1);
+  t_eq("syntax error", status_of("def = ;"), 2);
+  t_eq("compile error", status_of("missing;"), 2);
+
+  t_ok("program with no guards is sound", sound("def f = fun (a) -> a[0];"));
+  t_ok("guarded function that holds", sound("def f = fun (n: int): int -> n + 1;"));
+  t_ok("function that reads a file", sound("def f = fun (p: str) -> (import \"fs\").read(p);"));
+  t_ok("function that never ends", sound("def f = fun (n: int) -> loop (nil; true; nil) {{ };"));
+  t_ok("check that holds", sound("check 2 + 2 == 4;"));
+  t_ok("property that holds", sound("check fun (n: int) -> n + 0 == n;"));
+  t_ok("failure is not a fault", sound("def f = fun (n: int) -> error(\"no\");"));
+  t_ok("function that reads a var", sound("var t = nil; def f = fun (n: int) -> t[n];"));
+  println("the next lines show the faults the check pass must find");
+  t_ok("function that faults on an empty array", !sound("def f = fun (a: array) -> a[0];"));
+  t_ok("result that breaks its guard", !sound("def f = fun (n: int): str -> n;"));
+  t_ok("recursion with no end", !sound("def f = fun (n: int) -> f(n - 1);"));
+  t_ok("check that is false", !sound("check 2 + 2 == 5;"));
+  t_ok("property with a counterexample", !sound("check fun (n: int) -> n * n > 0;"));
+  t_ok("constant whose value faults", !sound("def x = [1][2];"));
+  return t_done("vm");
+}

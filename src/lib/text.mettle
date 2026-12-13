@@ -1,0 +1,409 @@
+// The methods of strings.
+import "std/conv";
+import "std/mem";
+import "../compile/bytecode";
+import "../common/vec";
+import "../runtime/heap";
+import "../runtime/natives";
+import "../runtime/value";
+
+const MAX_TEXT: int64 = 1073741824;
+
+// First index at or after `from` where `needle` starts, or -1.
+export fn find_text(text: string, needle: string, from: int64) -> int64 {
+  var last: int64 = text.length - needle.length;
+  var bytes: uint8* = text.chars;
+  if (needle.length == 0) {
+    return if (from <= last) { from } else { -1 };
+  }
+  var head: uint8 = needle.chars[0];
+  var i = from;
+  while (i <= last) {
+    if (bytes[i] == head && memcmp(bytes + i, needle.chars, needle.length) == 0) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn part(c: NativeCall*, text: string, from: int64, to: int64) -> Value {
+  return new_str(c->heap, text.chars + from, (int32)(to - from));
+}
+
+fn text_slice(c: NativeCall*) -> bool {
+  var text = "";
+  var from = 0;
+  var to = 0;
+  if (!self_str(c, &text) || !slice_bounds(c, (int32)text.length, &from, &to)) {
+    return false;
+  }
+  c->out = part(c, text, (int64)from, (int64)to);
+  return true;
+}
+
+fn text_find(c: NativeCall*) -> bool {
+  var text = "";
+  var needle = "";
+  var from = 0;
+  if (!self_str(c, &text) || !str_arg(c, 0, &needle) || !int_arg(c, 1, true, 0, &from)) {
+    return false;
+  }
+  if (from < 0) {
+    from = 0;
+  }
+  var at: int64 = find_text(text, needle, (int64)from);
+  if (at >= 0) {
+    c->out = v_num((float64)at);
+  }
+  return true;
+}
+
+fn text_has(c: NativeCall*) -> bool {
+  var text = "";
+  var needle = "";
+  if (!self_str(c, &text) || !str_arg(c, 0, &needle)) {
+    return false;
+  }
+  c->out = v_bool(find_text(text, needle, 0) >= 0);
+  return true;
+}
+
+fn text_starts(c: NativeCall*) -> bool {
+  var text = "";
+  var head = "";
+  if (!self_str(c, &text) || !str_arg(c, 0, &head)) {
+    return false;
+  }
+  c->out = v_bool(str_starts_with(text, head) != 0);
+  return true;
+}
+
+fn text_ends(c: NativeCall*) -> bool {
+  var text = "";
+  var tail = "";
+  if (!self_str(c, &text) || !str_arg(c, 0, &tail)) {
+    return false;
+  }
+  c->out = v_bool(str_ends_with(text, tail) != 0);
+  return true;
+}
+
+fn is_gap(b: uint8) -> bool = b == ' ' || b == '\t' || b == '\n' || b == '\r';
+
+fn split_words(c: NativeCall*, text: string, out: int32) {
+  var n: int64 = (int64)text.length;
+  var i: int64 = 0;
+  while (i < n) {
+    while (i < n && is_gap(text[i])) {
+      i = i + 1;
+    }
+    var start = i;
+    while (i < n && !is_gap(text[i])) {
+      i = i + 1;
+    }
+    if (i > start) {
+      array_push(c->heap, out, part(c, text, start, i));
+    }
+  }
+}
+
+fn text_split(c: NativeCall*) -> bool {
+  var text = "";
+  if (!self_str(c, &text)) {
+    return false;
+  }
+  var out: int32 = new_array(c->heap, 0);
+  c->out = v_obj(out);
+  if (!has_arg(c, 0)) {
+    split_words(c, text, out);
+    return true;
+  }
+  var sep = "";
+  if (!str_arg(c, 0, &sep)) {
+    return false;
+  }
+  var n: int64 = (int64)text.length;
+  if (sep.length == 0) {
+    for i in 0..n {
+      array_push(c->heap, out, part(c, text, i, i + 1));
+    }
+    return true;
+  }
+  var start: int64 = 0;
+  var at: int64 = find_text(text, sep, 0);
+  while (at >= 0) {
+    array_push(c->heap, out, part(c, text, start, at));
+    start = at + (int64)sep.length;
+    at = find_text(text, sep, start);
+  }
+  array_push(c->heap, out, part(c, text, start, n));
+  return true;
+}
+
+fn text_trim(c: NativeCall*) -> bool {
+  var text = "";
+  if (!self_str(c, &text)) {
+    return false;
+  }
+  var from: int64 = 0;
+  var to: int64 = (int64)text.length;
+  while (from < to && is_gap(text[from])) {
+    from = from + 1;
+  }
+  while (to > from && is_gap(text[to - 1])) {
+    to = to - 1;
+  }
+  c->out = part(c, text, from, to);
+  return true;
+}
+
+// Copies the string with the bytes `first..=last` moved by `shift`.
+fn shifted(c: NativeCall*, first: uint8, last: uint8, shift: int32) -> bool {
+  var text = "";
+  if (!self_str(c, &text)) {
+    return false;
+  }
+  var out: Vec<uint8>;
+  bytes_add(&out, text.chars, text.length);
+  for i in 0..out.len {
+    if (out.data[i] >= first && out.data[i] <= last) {
+      out.data[i] = (uint8)((int32)out.data[i] + shift);
+    }
+  }
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+fn text_upper(c: NativeCall*) -> bool = shifted(c, 'a', 'z', -32);
+
+fn text_lower(c: NativeCall*) -> bool = shifted(c, 'A', 'Z', 32);
+
+fn text_repeat(c: NativeCall*) -> bool {
+  var text = "";
+  var times = 0;
+  if (!self_str(c, &text) || !int_arg(c, 0, false, 0, &times)) {
+    return false;
+  }
+  if (times < 0 || (int64)text.length * (int64)times > MAX_TEXT) {
+    return bad(c, "cannot repeat {times} times");
+  }
+  var out: Vec<uint8>;
+  for i in 0..times {
+    text_add(&out, text);
+  }
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+fn text_replace(c: NativeCall*) -> bool {
+  var text = "";
+  var old = "";
+  var fresh = "";
+  if (!self_str(c, &text) || !str_arg(c, 0, &old) || !str_arg(c, 1, &fresh)) {
+    return false;
+  }
+  if (old.length == 0) {
+    return bad(c, "the text to replace is empty");
+  }
+  var out: Vec<uint8>;
+  var start: int64 = 0;
+  var at: int64 = find_text(text, old, 0);
+  while (at >= 0) {
+    text_add(&out, str_slice(text, start, at - start));
+    text_add(&out, fresh);
+    start = at + (int64)old.length;
+    at = find_text(text, old, start);
+  }
+  text_add(&out, str_slice(text, start, (int64)text.length - start));
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+fn text_bytes(c: NativeCall*) -> bool {
+  var text = "";
+  if (!self_str(c, &text)) {
+    return false;
+  }
+  var out: int32 = new_array(c->heap, (int32)text.length);
+  for i in 0..text.length {
+    array_push(c->heap, out, v_num((float64)text[i]));
+  }
+  c->out = v_obj(out);
+  return true;
+}
+
+fn text_from_bytes(c: NativeCall*) -> bool {
+  var id = 0;
+  if (!array_arg(c, 0, &id)) {
+    return false;
+  }
+  var src = &c->heap->objs.data[id];
+  var out: Vec<uint8>;
+  for i in 0..src->item_len {
+    var item: Value = src->items[i];
+    if (!is_num(item) || as_num(item) < 0.0 || as_num(item) >= 256.0) {
+      out.release();
+      return bad(c, "item {i} is not a byte");
+    }
+    out.push((uint8)to_i32(item));
+  }
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+// The json natives scan from a byte index and give the index where they stop.
+fn scan_args(c: NativeCall*, text: string*, at: int32*) -> bool {
+  if (!str_arg(c, 0, text) || !int_arg(c, 1, false, 0, at)) {
+    return false;
+  }
+  if (*at < 0) {
+    *at = 0;
+  }
+  return true;
+}
+
+fn json_skip(c: NativeCall*) -> bool {
+  var text = "";
+  var at = 0;
+  if (!scan_args(c, &text, &at)) {
+    return false;
+  }
+  while ((int64)at < text.length && is_gap(text[at])) {
+    at = at + 1;
+  }
+  c->out = v_num((float64)at);
+  return true;
+}
+
+// Stops at the next quote or backslash.
+fn json_scan(c: NativeCall*) -> bool {
+  var text = "";
+  var at = 0;
+  if (!scan_args(c, &text, &at)) {
+    return false;
+  }
+  while ((int64)at < text.length && text[at] != '"' && text[at] != '\\') {
+    at = at + 1;
+  }
+  c->out = v_num((float64)at);
+  return true;
+}
+
+fn in_number(b: uint8) -> bool {
+  return (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' || b == 'e' || b == 'E';
+}
+
+fn json_number_end(c: NativeCall*) -> bool {
+  var text = "";
+  var at = 0;
+  if (!scan_args(c, &text, &at)) {
+    return false;
+  }
+  while ((int64)at < text.length && in_number(text[at])) {
+    at = at + 1;
+  }
+  c->out = v_num((float64)at);
+  return true;
+}
+
+const ESCAPES: string = "\"\"\\\\//b\x08f\x0Cn\nr\rt\t";
+
+// The byte a letter after a backslash stands for as a string, or nil.
+fn json_unescape(c: NativeCall*) -> bool {
+  var letter = 0;
+  if (!int_arg(c, 0, false, 0, &letter)) {
+    return false;
+  }
+  var i: int64 = 0;
+  while (i < ESCAPES.length) {
+    if ((int32)ESCAPES[i] == letter) {
+      c->out = new_str(c->heap, ESCAPES.chars + i + 1, 1);
+    }
+    i = i + 2;
+  }
+  return true;
+}
+
+fn json_utf8(c: NativeCall*) -> bool {
+  var code = 0;
+  var out: Vec<uint8>;
+  if (!int_arg(c, 0, false, 0, &code)) {
+    return false;
+  }
+  if (code < 0x80) {
+    out.push((uint8)code);
+  } else if (code < 0x800) {
+    out.push((uint8)(0xC0 | (code >> 6)));
+  } else if (code < 0x10000) {
+    out.push((uint8)(0xE0 | (code >> 12)));
+    out.push((uint8)(0x80 | ((code >> 6) & 63)));
+  } else {
+    out.push((uint8)(0xF0 | ((code >> 18) & 7)));
+    out.push((uint8)(0x80 | ((code >> 12) & 63)));
+    out.push((uint8)(0x80 | ((code >> 6) & 63)));
+  }
+  if (code >= 0x80) {
+    out.push((uint8)(0x80 | (code & 63)));
+  }
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+const HEX: string = "0123456789abcdef";
+
+fn json_quote(c: NativeCall*) -> bool {
+  var text = "";
+  var out: Vec<uint8>;
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  out.push('"');
+  for i in 0..text.length {
+    var b: uint8 = text[i];
+    if (b == '"' || b == '\\') {
+      out.push('\\');
+      out.push(b);
+    } else if (b == '\n') {
+      text_add(&out, "\\n");
+    } else if (b < 32) {
+      text_add(&out, "\\u00");
+      out.push(HEX[b >> 4]);
+      out.push(HEX[b & 15]);
+    } else {
+      out.push(b);
+    }
+  }
+  out.push('"');
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+export fn natives_json(p: Program*) -> int32 {
+  var id: int32 = module_add(p, "json");
+  member_fn(p, "_skip", &json_skip);
+  member_fn(p, "_scan", &json_scan);
+  member_fn(p, "_number_end", &json_number_end);
+  member_fn(p, "_unescape", &json_unescape);
+  member_fn(p, "_utf8", &json_utf8);
+  member_fn(p, "_quote", &json_quote);
+  return id;
+}
+
+export fn natives_text(p: Program*) -> int32 {
+  var id: int32 = module_add(p, "string");
+  member_fn(p, "slice", &text_slice);
+  member_fn(p, "find", &text_find);
+  member_fn(p, "has", &text_has);
+  member_fn(p, "starts", &text_starts);
+  member_fn(p, "ends", &text_ends);
+  member_fn(p, "split", &text_split);
+  member_fn(p, "trim", &text_trim);
+  member_fn(p, "upper", &text_upper);
+  member_fn(p, "lower", &text_lower);
+  member_fn(p, "repeat", &text_repeat);
+  member_fn(p, "replace", &text_replace);
+  member_fn(p, "bytes", &text_bytes);
+  member_fn(p, "from_bytes", &text_from_bytes);
+  return id;
+}

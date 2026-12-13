@@ -1,0 +1,130 @@
+# Architecture
+
+The interpreter is written in Mettle. It builds to one static file of about 430 KB with no
+dependency on a C library.
+
+## Source layout
+
+```mermaid
+flowchart LR
+  main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
+  lib["lib/<br/>string, array, map, math,<br/>io, fs, time, os, json"] ==> runtime
+  compile["compile/<br/>bytecode, compiler, disasm"] ==> frontend & runtime
+  frontend["frontend/<br/>token, lexer, ast, parser"] ==> common
+  runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common
+  common["common/<br/>vec, interner, diag,<br/>files, numtext"]
+```
+
+`lib/array.neu` and `lib/json.neu` are Lepton text that the build embeds in the binary.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  source[".neu text"] ==> lexer ==> parser ==> ast["node arena"]
+  ast ==> compiler ==> program["functions, constants,<br/>shapes, modules"]
+  program ==> check["check pass"] ==> vm["run"]
+```
+
+The parser stores every node in one arena. A node refers to its children by index, and a list
+of children is a span of a shared array. The compiler compiles a module the first time an
+`import` names it, so every file of a program is loaded before any line runs.
+
+## Compiler
+
+The compiler emits stack bytecode for each function. An instruction holds an opcode, three
+operands and the source line and column.
+
+- A block opens a scope. A name of the top level outside any block takes a slot of the global
+  array, any other a slot of its function's frame. Slots are never reused within a function.
+- The top level names of a file are defined before its code is compiled, which lets a function
+  use a name from further down.
+- A name found in an enclosing function becomes an upvalue. When a block ends, an instruction
+  closes the upvalues of the names a closure captured there, so each pass of a loop has its
+  own.
+- A `for` loop has one instruction at its head that takes the first item or leaves, and one at
+  its end that takes the next item and jumps back.
+- Three passes merge pairs of instructions that no jump lands between. A local and a constant
+  with an operator, a compare with a jump, an add with a store, a guard with a return, and a
+  method lookup that keeps its receiver each become one instruction.
+- Each top level statement is compiled for both the check pass and the run. A `def` runs in
+  both, under a handler that sets it aside when a check cannot finish it. Any other statement
+  is jumped over in the check pass, and a `check` is jumped over in the run.
+
+## Values
+
+A value is one 64 bit word. A float64 is stored as it is. Every other kind is a quiet NaN with
+a tag in the top 16 bits: nil and the booleans, a string id, an object id, a map id, a function
+id or a built in id. The low 32 bits hold the id. A word below `0xFFF9000000000000` is a
+number.
+
+## Execution
+
+```mermaid
+flowchart TB
+  stack["value stack<br/>frames of locals and temporaries"]
+  loop["dispatch loop<br/>instruction, stack top and frame base in registers"]
+  stack ==> loop
+  loop ==> heap["heap<br/>objects, maps, strings, closures, upvalues"]
+  loop ==> handlers["handler stack<br/>try and check pass"]
+```
+
+- A call checks the argument count and the kinds its guards name, then pushes a frame whose
+  base is the callee slot plus one. A missing argument with a default holds a marker that the
+  function replaces.
+- The stack starts at 1024 values and doubles up to 1048576.
+- A property read whose inline cache holds the receiver's shape runs inside the dispatch loop.
+  A cache entry is a shape, the trait of the receiver, and the object and slot that hold the
+  property. The caches reset after every collection.
+- A global slot holds a marker until its definition runs. A read of the marker is a fault, or
+  ends the function under check when the name is a `var`.
+- An error is a value plus a kind: failure, fault, limit, or a check that needs the outside
+  world. Unwinding looks for the innermost handler that takes that kind.
+
+## The check pass
+
+The pass runs the program's entry function with a flag set. In that mode output functions do
+nothing, a function with an effect on the outside world ends the call under check, and each
+call gets 200000 units of fuel and 1000 frames.
+
+After the definitions have run, the checker reads the guards the compiler stored with each
+function, builds the small values of each guard in the heap, and calls the function through
+the same call path a program uses. It then runs each `check`, clears the globals and the
+modules the pass loaded, and hands the machine to the run.
+
+## Objects and maps
+
+An object has a shape, a trait id and a property array. A shape lists property names in slot
+order, and shapes form a tree: adding a property moves to a child shape. An array is an object
+with an item array.
+
+A map keeps its entries in arrays in insertion order, with an open addressing index of entry
+numbers over them. Removing an entry leaves a marker, and the map rebuilds when the markers
+pile up. A map remembers the key and the entry of its last find until the next collection, so
+`m[k] += 1` searches once.
+
+Strings, arrays and maps find their methods through three trait objects built from native
+functions when the machine starts. The array methods that take a function are Lepton text,
+compiled only for a program that names one of them.
+
+## Memory
+
+Objects, maps, closures, upvalues and strings made at run time live in pools addressed by id.
+A string literal keeps its id in the program's table and is never collected.
+
+A collection marks from the stack, the globals, the frames, the open upvalues, the loaded
+modules and the traits, then frees what is unmarked. It runs when live objects pass 10922,
+other cells pass 20000 or held bytes pass 1 MB, and then waits until the live amount doubles.
+
+## Tests
+
+```mermaid
+flowchart LR
+  unit["tests/*_test.mettle<br/>lexer, parser, compiler, runtime, vm"]
+  programs["tests/programs/*.neu<br/>assertions"]
+  examples["examples/*.neu<br/>expected output"]
+  errors["tests/errors/*.neu<br/>status and message"]
+  cli["command line runs"]
+  docs["tests/docs.neu<br/>every example in the documents"]
+  unit & programs & examples & errors & cli & docs ==> mbuild["mbuild test<br/>debug and release"]
+```

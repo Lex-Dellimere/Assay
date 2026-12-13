@@ -1,0 +1,28 @@
+// Registers every built in module.
+import "../compile/bytecode";
+import "../runtime/natives";
+import "list";
+import "math";
+import "sys";
+import "text";
+
+const ARRAY_TEXT: string = import_str "array.neu";
+const JSON_TEXT: string = import_str "json.neu";
+
+export fn natives_all(p: Program*) {
+  program_init(p);
+  natives_core(p);
+  var text: int32 = natives_text(p);
+  var array: int32 = natives_array(p);
+  var map: int32 = natives_map(p);
+  p->modules.data[text].is_trait = true;
+  p->modules.data[map].is_trait = true;
+  p->modules.data[array].is_trait = true;
+  p->modules.data[array].source = ARRAY_TEXT;
+  p->modules.data[array].triggers = "sort map filter fold each any all";
+  natives_math(p);
+  natives_sys(p);
+  var json: int32 = natives_json(p);
+  p->modules.data[json].source = JSON_TEXT;
+  p->builtin_count = p->modules.len;
+}

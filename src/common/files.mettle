@@ -1,0 +1,36 @@
+// Whole file reads.
+import "std/conv";
+import "std/core";
+import "std/file";
+import "std/mem";
+
+// The bytes of a file, or the error code of the failed open or read. It reads to the end of
+// the file, so it also takes files whose size the system reports as zero.
+export fn read_file(path: string) -> Result<string, int64> {
+  var fd: int64 = file_open(path, FILE_READ);
+  if (fd < 0) {
+    return Err(-fd);
+  }
+  var cap: int64 = file_size(fd) + 1;
+  if (cap < 4096) {
+    cap = 4096;
+  }
+  var block: uint8* = malloc(cap);
+  var len: int64 = 0;
+  var got: int64 = file_read_at(fd, block, cap - 1, 0);
+  while (got > 0) {
+    len = len + got;
+    if (len + 1 >= cap) {
+      cap = cap * 2;
+      block = realloc(block, cap);
+    }
+    got = file_read_at(fd, block + len, cap - len - 1, len);
+  }
+  file_close(fd);
+  if (got < 0) {
+    free(block);
+    return Err(-got);
+  }
+  block[len] = 0;
+  return Ok(str_from_bytes((cstring)block, len));
+}

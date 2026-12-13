@@ -1,0 +1,44 @@
+// Prints an error with its place in the source: the line and a caret under the column.
+import "std/conv";
+import "std/io";
+
+// The text of line `line` of `src`, counting from 1, without its line break.
+export fn source_line(src: string, line: int32) -> string {
+  var at: int64 = 0;
+  var n: int64 = (int64)src.length;
+  var left: int32 = line - 1;
+  while (left > 0 && at < n) {
+    if (src[at] == '\n') {
+      left = left - 1;
+    }
+    at = at + 1;
+  }
+  var stop = at;
+  while (stop < n && src[stop] != '\n' && src[stop] != '\r') {
+    stop = stop + 1;
+  }
+  return str_slice(src, at, stop - at);
+}
+
+export fn diag(file: string, src: string, line: int32, col: int32, msg: string) {
+  println_err("{file}:{line}:{col}: error: {msg}");
+  var text: string = source_line(src, line);
+  if (is_blank(text) || col < 1 || (int64)col > text.length + 1) {
+    return;
+  }
+  println_err("    {text}");
+  print_err("    ");
+  for i in 0..col - 1 {
+    print_err(if (text[i] == '\t') { "\t" } else { " " });
+  }
+  println_err("^");
+}
+
+fn is_blank(text: string) -> bool {
+  for i in 0..text.length {
+    if (text[i] != ' ' && text[i] != '\t') {
+      return false;
+    }
+  }
+  return true;
+}

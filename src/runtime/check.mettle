@@ -1,0 +1,312 @@
+// The check pass: before a program starts, its guarded functions run on small values and its
+// check statements must hold.
+import "std/conv";
+import "std/io";
+import "../compile/bytecode";
+import "../common/diag";
+import "../common/vec";
+import "heap";
+import "maps";
+import "natives";
+import "value";
+import "vm";
+
+const CASES: int32 = 240;
+const ALL_CASES: int32 = 40000;
+const CALL_FUEL: int64 = 200000;
+const CHECK_DEPTH: int32 = 1000;
+const GUARD_CHAIN: int32 = 4;
+
+// What trying a function came to: it has a parameter with no small values, it ran, or it
+// stopped at a limit or at a need for the world outside.
+const TRY_NO_VALUES: int32 = 0;
+const TRY_RAN: int32 = 1;
+const TRY_STOPPED: int32 = 2;
+
+struct Checker {
+  vm: Vm*;
+  pool: int32;
+  functions: int32;
+  claims: int32;
+  calls: int32;
+  failed: int32;
+}
+
+fn text_value(h: Heap*, text: string) -> Value = str_new_text(h, text);
+
+fn list_of(h: Heap*, a: Value, b: Value, count: int32) -> Value {
+  var id: int32 = new_array(h, count);
+  if (count > 0) {
+    array_push(h, id, a);
+  }
+  if (count > 1) {
+    array_push(h, id, b);
+  }
+  return v_obj(id);
+}
+
+// Adds the small values of a kind to the array `out`. Returns false for a kind that has none.
+fn small_values(h: Heap*, kind: int32, out: int32) -> bool {
+  if (kind == GUARD_BOOL) {
+    array_push(h, out, v_bool(false));
+    array_push(h, out, v_bool(true));
+  } else if (kind == GUARD_INT || kind == GUARD_NUM) {
+    array_push(h, out, v_num(0.0));
+    array_push(h, out, v_num(1.0));
+    array_push(h, out, v_num(-1.0));
+    array_push(h, out, v_num(2.0));
+    array_push(h, out, v_num(if (kind == GUARD_INT) { 3.0 } else { 0.5 }));
+    array_push(h, out, v_num(if (kind == GUARD_INT) { 10.0 } else { -2.5 }));
+  } else if (kind == GUARD_STR) {
+    array_push(h, out, text_value(h, ""));
+    array_push(h, out, text_value(h, "a"));
+    array_push(h, out, text_value(h, "ab"));
+    array_push(h, out, text_value(h, " "));
+    array_push(h, out, text_value(h, "Zz9"));
+  } else if (kind == GUARD_ARRAY) {
+    array_push(h, out, list_of(h, v_nil(), v_nil(), 0));
+    array_push(h, out, list_of(h, v_num(0.0), v_nil(), 1));
+    array_push(h, out, list_of(h, v_num(2.0), v_num(1.0), 2));
+    array_push(h, out, list_of(h, text_value(h, "a"), v_nil(), 1));
+    array_push(h, out, list_of(h, text_value(h, "b"), text_value(h, "a"), 2));
+  } else if (kind == GUARD_MAP) {
+    var one: Value = new_map(h);
+    var two: Value = new_map(h);
+    map_set(h, one, text_value(h, "a"), v_num(1.0));
+    map_set(h, two, text_value(h, "a"), v_num(1.0));
+    map_set(h, two, text_value(h, "b"), text_value(h, "x"));
+    array_push(h, out, new_map(h));
+    array_push(h, out, one);
+    array_push(h, out, two);
+  } else if (kind == GUARD_NIL) {
+    array_push(h, out, v_nil());
+  } else {
+    return false;
+  }
+  return true;
+}
+
+fn proto_of_fun(vm: Vm*, f: Value) -> Proto* {
+  return &vm->prog->protos.data[vm->heap.clos.data[id_of(f)].proto];
+}
+
+// Runs one call of a check with its own fuel. Returns what vm_call returns.
+fn probe(ck: Checker*, f: Value, args: Value*, argc: int32) -> bool {
+  ck->vm->fuel = CALL_FUEL;
+  ck->vm->halt = "out of fuel";
+  ck->calls = ck->calls + 1;
+  return vm_call(ck->vm, f, args, argc);
+}
+
+// Fills the array `out` with the small values a guard lets through. A guard by name starts
+// from the values of the guard on its own parameter and keeps the ones it gives true for.
+fn candidates(ck: Checker*, code: int32, out: int32, depth: int32) -> bool {
+  var h = &ck->vm->heap;
+  if (code <= 0 || depth > GUARD_CHAIN) {
+    return false;
+  }
+  if (code < GUARD_BY_NAME) {
+    if (code >= GUARD_OR_NIL) {
+      array_push(h, out, v_nil());
+    }
+    return small_values(h, code & 15, out);
+  }
+  var test: Value = ck->vm->globals[(code - GUARD_BY_NAME) / 2];
+  if (!is_fun(test) || proto_of_fun(ck->vm, test)->arity != 1) {
+    return false;
+  }
+  var base: int32 = new_array(h, 0);
+  array_push(h, ck->pool, v_obj(base));
+  if (!candidates(ck, proto_of_fun(ck->vm, test)->guards[0], base, depth + 1)) {
+    return false;
+  }
+  if ((code - GUARD_BY_NAME) % 2 == 1) {
+    array_push(h, out, v_nil());
+  }
+  for i in 0..h->objs.data[base].item_len {
+    var v: Value = h->objs.data[base].items[i];
+    if (probe(ck, test, &v, 1) && is_true(ck->vm->result)) {
+      array_push(h, out, v);
+    }
+  }
+  return true;
+}
+
+// A copy of an array or map, so that a call cannot change the value the next call gets.
+fn fresh(h: Heap*, v: Value) -> Value {
+  if (is_array(h, v)) {
+    var count: int32 = h->objs.data[id_of(v)].item_len;
+    var copy: int32 = new_array(h, count);
+    for i in 0..count {
+      array_push(h, copy, h->objs.data[id_of(v)].items[i]);
+    }
+    return v_obj(copy);
+  }
+  if (is_map(v)) {
+    var copy: Value = new_map(h);
+    var e: int32 = map_next(h, v, 0);
+    while (e >= 0) {
+      map_set(h, copy, map_key_at(h, v, e), map_value_at(h, v, e));
+      e = map_next(h, v, e + 1);
+    }
+    return copy;
+  }
+  return v;
+}
+
+fn call_text(ck: Checker*, f: Value, args: Value*, argc: int32) -> string {
+  var out: Vec<uint8>;
+  var proto: Proto* = proto_of_fun(ck->vm, f);
+  if (proto->name >= 0) {
+    text_add(&out, ck->vm->prog->names.text(proto->name));
+  }
+  out.push('(');
+  for i in 0..argc {
+    if (i > 0) {
+      text_add(&out, ", ");
+    }
+    show_into(&ck->vm->heap, args[i], &out, 1);
+  }
+  out.push(')');
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+fn complain(ck: Checker*, unit: int32, at: int32, msg: string) {
+  var u: Unit = ck->vm->prog->units.data[unit];
+  diag(u.name, u.src, place_line(at), place_col(at), msg);
+  ck->failed = ck->failed + 1;
+}
+
+// Calls `f` with small values for its guarded parameters. With `must_hold` each call has to
+// give true. Returns one of the TRY numbers.
+fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool) -> int32 {
+  var vm: Vm* = ck->vm;
+  var h = &vm->heap;
+  var proto: Proto* = proto_of_fun(vm, f);
+  var argc: int32 = proto->arity;
+  var lists: int32[16];
+  var args: Value[16];
+  var total: int64 = 1;
+  if (argc > 16) {
+    return TRY_NO_VALUES;
+  }
+  h->objs.data[ck->pool].item_len = 0;
+  array_push(h, ck->pool, f);
+  for i in 0..argc {
+    lists[i] = new_array(h, 0);
+    array_push(h, ck->pool, v_obj(lists[i]));
+    if (!candidates(ck, proto->guards[i], lists[i], 0)) {
+      return TRY_NO_VALUES;
+    }
+    total = total * (int64)h->objs.data[lists[i]].item_len;
+  }
+  var cases: int64 = if (total < (int64)CASES) { total } else { (int64)CASES };
+  for k in 0..cases {
+    var pick: int64 = k * (total / cases);
+    for i in 0..argc {
+      var count: int64 = (int64)h->objs.data[lists[i]].item_len;
+      args[i] = fresh(h, h->objs.data[lists[i]].items[pick % count]);
+      pick = pick / count;
+    }
+    var ok: bool = probe(ck, f, &args[0], argc);
+    if (!ok && (vm->raised == RAISE_LIMIT || vm->raised == RAISE_SKIP)) {
+      return TRY_STOPPED;
+    }
+    if (!ok && (vm->raised == RAISE_FAULT || must_hold)) {
+      complain(ck, unit, at, "{call_text(ck, f, &args[0], argc)} fails");
+      vm_report(vm);
+      return TRY_RAN;
+    }
+    if (ok && must_hold && !is_true(vm->result)) {
+      complain(ck, unit, at, "this check does not hold for {call_text(ck, f, &args[0], argc)}");
+      return TRY_RAN;
+    }
+    if (ck->calls > ALL_CASES) {
+      return TRY_STOPPED;
+    }
+  }
+  return TRY_RAN;
+}
+
+fn run_claim(ck: Checker*, thunk: Value) {
+  var vm: Vm* = ck->vm;
+  var proto: Proto* = proto_of_fun(vm, thunk);
+  var at: int32 = proto->code[proto->code_len - 1].at;
+  ck->claims = ck->claims + 1;
+  if (!probe(ck, thunk, 0, 0)) {
+    if (vm->raised == RAISE_FAULT || vm->raised == RAISE_FAILURE) {
+      vm_report(vm);
+      ck->failed = ck->failed + 1;
+    }
+    return;
+  }
+  var claim: Value = vm->result;
+  if (is_true(claim)) {
+    return;
+  }
+  if (!is_fun(claim)) {
+    complain(ck, proto->unit, at, "this check does not hold");
+    return;
+  }
+  if (try_function(ck, claim, proto->unit, at, true) == TRY_NO_VALUES) {
+    complain(ck, proto->unit, at, "this check needs a guard on each parameter of its function");
+  }
+}
+
+// Runs the check pass of a unit. Returns false after printing what failed. With `report` it
+// prints what it checked.
+export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> bool {
+  var ck: Checker;
+  var fuel: int64 = vm->fuel;
+  var depth: int32 = vm->max_frames;
+  var loaded: Vec<bool>;
+  for k in 0..vm->prog->modules.len {
+    loaded.push(k < vm->mods.len && !is_tomb(vm->mods.data[k]));
+  }
+  ck.vm = vm;
+  ck.functions = 0;
+  ck.claims = 0;
+  ck.calls = 0;
+  ck.failed = 0;
+  vm->checking = true;
+  vm->failed = 0;
+  vm->max_frames = CHECK_DEPTH;
+  vm->checks.len = 0;
+  ck.pool = new_array(&vm->heap, 0);
+  vm->result = v_obj(ck.pool);
+  var entry: Value = v_fun(new_clo(&vm->heap, proto, 0));
+  if (!probe(&ck, entry, 0, 0) && vm->raised <= RAISE_FAULT) {
+    vm_report(vm);
+    ck.failed = ck.failed + 1;
+  }
+  vm->checks.push(v_obj(ck.pool));
+  for i in from..vm->prog->checked.len {
+    var fn_entry: CheckedFn = vm->prog->checked.data[i];
+    var f: Value = vm->globals[fn_entry.slot];
+    var takes: bool = is_fun(f) && proto_of_fun(vm, f)->arity > 0;
+    if (takes && try_function(&ck, f, fn_entry.unit, fn_entry.at, false) == TRY_RAN) {
+      ck.functions = ck.functions + 1;
+    }
+  }
+  for i in 0..vm->checks.len - 1 {
+    run_claim(&ck, vm->checks.data[i]);
+  }
+  ck.failed = ck.failed + vm->failed;
+  for k in 0..vm->mods.len {
+    if (!loaded.data[k]) {
+      vm->mods.data[k] = v_tomb();
+    }
+  }
+  loaded.release();
+  vm->checks.len = 0;
+  vm->checking = false;
+  vm->failed = 0;
+  vm->fuel = fuel;
+  vm->max_frames = depth;
+  vm->halt = "out of fuel";
+  vm->error = v_nil();
+  if (report && ck.failed == 0) {
+    println("checked {ck.functions} functions and {ck.claims} checks with {ck.calls} calls");
+  }
+  return ck.failed == 0;
+}

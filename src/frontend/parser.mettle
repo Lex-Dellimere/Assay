@@ -1,0 +1,1079 @@
+// Recursive descent parser. Statements and expressions are separate contexts.
+import "std/conv";
+import "std/io";
+import "ast";
+import "../common/diag";
+import "../common/interner";
+import "lexer";
+import "token";
+import "../common/vec";
+
+const MAX_DEPTH: int32 = 200;
+const MAX_ERRORS: int32 = 5;
+
+struct Parser {
+  lx: Lexer;
+  file: string;
+  src: string;
+  ast: Ast*;
+  cur: Token;
+  prev: Token;
+  errors: int32;
+  depth: int32;
+}
+
+@noinline fn report(p: Parser*, line: int32, col: int32, msg: string) {
+  p->errors = p->errors + 1;
+  if (p->errors <= MAX_ERRORS) {
+    diag(p->file, p->src, line, col, msg);
+  }
+}
+
+@noinline fn report_here(p: Parser*, msg: string) {
+  if (p->cur.kind == Tk.TEof) {
+    report(p, p->cur.line, p->cur.col, "{msg}, but the source ends here");
+  } else if (p->cur.kind == Tk.TError && p->cur.value == 1) {
+    report(p, p->cur.line, p->cur.col - 1, "this string has no closing quote or a bad escape");
+  } else if (p->cur.kind == Tk.TError && p->cur.value == 2) {
+    report(p, p->cur.line, p->cur.col - 1, "this character is not one byte in quotes");
+  } else if (p->cur.kind == Tk.TError) {
+    report(p, p->cur.line, p->cur.col, "this text is not part of the language");
+  } else {
+    report(p, p->cur.line, p->cur.col, msg);
+  }
+}
+
+// Reports at the end of the token before the current one, where a `;` or `,` is missing.
+@noinline fn report_after(p: Parser*, msg: string) {
+  var quote: int32 = if (p->prev.kind == Tk.TStr || p->prev.kind == Tk.TChar) { 1 } else { 0 };
+  report(p, p->prev.line, p->prev.col + p->prev.len + quote, msg);
+}
+
+@noinline fn bump(p: Parser*) {
+  p->prev = p->cur;
+  p->cur = lex_next(&p->lx);
+}
+
+fn at(p: Parser*, kind: Tk) -> bool {
+  return p->cur.kind == kind;
+}
+
+@noinline fn accept(p: Parser*, kind: Tk) -> bool {
+  if (p->cur.kind != kind) {
+    return false;
+  }
+  bump(p);
+  return true;
+}
+
+@noinline fn add(p: Parser*, n: Node, line: int32, col: int32) -> int32 {
+  return p->ast->add(n, line, col);
+}
+
+@noinline fn name_id(p: Parser*, t: Token) -> int32 {
+  return p->ast->names->intern(lexeme(p->src, t));
+}
+
+fn decode_string(p: Parser*, t: Token) -> int32 {
+  var raw: string = lexeme(p->src, t);
+  var bytes: Vec<uint8>;
+  var i = 0;
+  while ((uint64)i < raw.length) {
+    if (raw[i] == '\\') {
+      var used = 0;
+      bytes.push((uint8)read_escape(raw, i, &used));
+      i = i + used;
+    } else {
+      bytes.push(raw[i]);
+      i = i + 1;
+    }
+  }
+  var text: string = str_from_bytes((cstring)bytes.data, (int64)bytes.len);
+  var id: int32 = p->ast->strings->intern(text);
+  bytes.release();
+  return id;
+}
+
+fn parse_item(p: Parser*, is_expr: bool) -> int32 {
+  if (is_expr) {
+    return parse_assignment(p);
+  }
+  switch (p->cur.kind) {
+    case Tk.TKwDef:
+    case Tk.TKwVar: {
+      return parse_def(p);
+    }
+    case Tk.TKwCheck: {
+      return parse_check(p);
+    }
+    case Tk.TKwCond: {
+      return parse_cond(p, false);
+    }
+    case Tk.TKwLoop: {
+      return parse_loop(p, false);
+    }
+    case Tk.TKwFor: {
+      return parse_for(p);
+    }
+    case Tk.TKwBreak: {
+      return parse_abator(p, true);
+    }
+    case Tk.TKwContinue: {
+      return parse_abator(p, false);
+    }
+    case Tk.TKwRet: {
+      return parse_ret(p);
+    }
+    case Tk.TLBrace: {
+      return parse_block(p, false);
+    }
+    default: {
+      return parse_expr_stmt(p);
+    }
+  }
+}
+
+// Parses one expression or statement. Nesting past MAX_DEPTH is an error.
+fn parse_next(p: Parser*, is_expr: bool) -> int32 {
+  if (p->depth >= MAX_DEPTH) {
+    report_here(p, "this code is nested too deeply");
+    return -1;
+  }
+  p->depth = p->depth + 1;
+  var made: int32 = parse_item(p, is_expr);
+  p->depth = p->depth - 1;
+  return made;
+}
+
+fn literal_node(p: Parser*, t: Token) -> int32 {
+  var node: Node = Node.NilLit;
+  switch (t.kind) {
+    case Tk.TKwTrue: {
+      node = Node.TrueLit;
+    }
+    case Tk.TKwFalse: {
+      node = Node.FalseLit;
+    }
+    case Tk.TKwSelf: {
+      node = Node.SelfRef;
+    }
+    case Tk.TIdent: {
+      node = Node.Name(name_id(p, t));
+    }
+    case Tk.TInt: {
+      node = Node.IntLit(t.value);
+    }
+    case Tk.TChar: {
+      node = Node.IntLit(t.value);
+    }
+    case Tk.TNum: {
+      node = Node.NumLit(t.real);
+    }
+    case Tk.TStr: {
+      node = Node.StrLit(decode_string(p, t));
+    }
+    default: {
+      node = Node.NilLit;
+    }
+  }
+  return add(p, node, t.line, t.col);
+}
+
+fn is_literal_token(kind: Tk) -> bool = switch (kind) {
+  case Tk.TKwNil: true,
+  case Tk.TKwTrue: true,
+  case Tk.TKwFalse: true,
+  case Tk.TKwSelf: true,
+  case Tk.TIdent: true,
+  case Tk.TInt: true,
+  case Tk.TNum: true,
+  case Tk.TStr: true,
+  case Tk.TChar: true,
+  default: false,
+};
+
+fn parse_literal(p: Parser*) -> int32 {
+  var t: Token = p->cur;
+  if (is_literal_token(t.kind)) {
+    bump(p);
+    return literal_node(p, t);
+  }
+  switch (t.kind) {
+    case Tk.TKwCond: {
+      return parse_cond(p, true);
+    }
+    case Tk.TKwLoop: {
+      return parse_loop(p, true);
+    }
+    case Tk.TKwFun: {
+      return parse_fun(p);
+    }
+    case Tk.TKwFor: {
+      return parse_for(p);
+    }
+    case Tk.TKwTry: {
+      return parse_try(p);
+    }
+    case Tk.TKwImport: {
+      return parse_import(p);
+    }
+    case Tk.TKwNew: {
+      return parse_new_table(p);
+    }
+    case Tk.TLParen: {
+      bump(p);
+      var inner: int32 = parse_next(p, true);
+      if (inner < 0) {
+        return -1;
+      }
+      if (!accept(p, Tk.TRParen)) {
+        report_here(p, "expected ')' to close this parenthesis");
+        return -1;
+      }
+      return inner;
+    }
+    case Tk.TLBrace: {
+      return parse_block(p, true);
+    }
+    case Tk.TLBrack: {
+      return parse_array(p);
+    }
+    default: {
+      report_here(p, "expected a value: a name, a number, a string or another expression");
+      return -1;
+    }
+  }
+}
+
+fn parse_pair_tail(p: Parser*, items: Vec<int32>*) -> bool {
+  if (!accept(p, Tk.TColon)) {
+    report_here(p, "expected ':' between a map key and its value");
+    return false;
+  }
+  var value: int32 = parse_next(p, true);
+  if (value < 0) {
+    return false;
+  }
+  items->push(value);
+  return true;
+}
+
+fn parse_array(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var items: Vec<int32>;
+  var is_map = false;
+  var ok = true;
+  if (accept(p, Tk.TColon)) {
+    is_map = true;
+    ok = accept(p, Tk.TRBrack);
+    if (!ok) {
+      report_here(p, "expected ']' after ':' in an empty map");
+    }
+  } else if (p->cur.kind != Tk.TRBrack) {
+    var first: int32 = parse_next(p, true);
+    ok = first >= 0;
+    if (ok) {
+      items.push(first);
+      is_map = p->cur.kind == Tk.TColon;
+      if (is_map) {
+        ok = parse_pair_tail(p, &items);
+      }
+    }
+    while (ok && accept(p, Tk.TComma)) {
+      var next: int32 = parse_next(p, true);
+      ok = next >= 0;
+      if (ok) {
+        items.push(next);
+        if (is_map) {
+          ok = parse_pair_tail(p, &items);
+        }
+      }
+    }
+    if (ok && !accept(p, Tk.TRBrack)) {
+      report_here(p, "expected ',' or ']' in this array");
+        ok = false;
+    }
+  } else {
+    bump(p);
+  }
+  var span: Span = p->ast->link(&items);
+  items.release();
+  if (!ok) {
+    return -1;
+  }
+  var node: Node = if (is_map) { Node.MapLit(span) } else { Node.ArrayLit(span) };
+  return add(p, node, open.line, open.col);
+}
+
+fn parse_field(p: Parser*, out: Vec<FieldNode>*) -> bool {
+  var key: Token = p->cur;
+  if (!accept(p, Tk.TIdent)) {
+    report(p, key.line, key.col, "expected a property name");
+    return false;
+  }
+  if (!accept(p, Tk.TColon)) {
+    report_here(p, "expected ':' after the property name");
+    return false;
+  }
+  var f: FieldNode;
+  f.name = name_id(p, key);
+  f.line = key.line;
+  f.col = key.col;
+  f.value = parse_next(p, true);
+  if (f.value < 0) {
+    return false;
+  }
+  out->push(f);
+  return true;
+}
+
+fn parse_new_table(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var proto = -1;
+  if (at(p, Tk.TKwNil)) {
+    bump(p);
+  } else if (at(p, Tk.TIdent)) {
+    proto = name_id(p, p->cur);
+    bump(p);
+  } else {
+    report_here(p, "expected nil or the name of a trait after 'new'");
+    return -1;
+  }
+  if (!accept(p, Tk.TLBrace)) {
+    report_here(p, "expected '{{' to start the properties of this object");
+    return -1;
+  }
+  var items: Vec<FieldNode>;
+  var ok: bool = at(p, Tk.TRBrace) || parse_field(p, &items);
+  while (ok && accept(p, Tk.TComma)) {
+    ok = parse_field(p, &items);
+  }
+  if (ok && !accept(p, Tk.TRBrace)) {
+    report_here(p, "expected ',' or '}' in this object");
+    ok = false;
+  }
+  var span: Span;
+  span.first = p->ast->fields.len;
+  span.count = items.len;
+  for i in 0..items.len {
+    p->ast->fields.push(items.data[i]);
+  }
+  items.release();
+  if (!ok) {
+    return -1;
+  }
+  var node: ObjectNode;
+  node.proto = proto;
+  node.fields = span;
+  return add(p, Node.ObjectLit(node), open.line, open.col);
+}
+
+const GUARD_WORDS: string[8] = ["any", "bool", "num", "int", "str", "array", "map", "object"];
+
+fn parse_guard(p: Parser*, out: GuardNode*) -> bool {
+  out->or_nil = accept(p, Tk.TQuestion);
+  out->name = -1;
+  var t: Token = p->cur;
+  if (accept(p, Tk.TKwNil)) {
+    out->kind = GUARD_NIL;
+    return true;
+  }
+  if (accept(p, Tk.TKwFun)) {
+    out->kind = GUARD_FUN;
+    return true;
+  }
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected a guard: a kind such as num, or the name of a function");
+    return false;
+  }
+  out->kind = GUARD_USER;
+  out->name = name_id(p, t);
+  for i in 0..GUARD_WORDS.length {
+    if (GUARD_WORDS[i] == lexeme(p->src, t)) {
+      out->kind = (int32)i + 1;
+    }
+  }
+  return true;
+}
+
+fn parse_param(p: Parser*, out: Vec<ParamNode>*) -> bool {
+  var t: Token = p->cur;
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected a parameter name");
+    return false;
+  }
+  var param: ParamNode;
+  param.name = name_id(p, t);
+  param.line = t.line;
+  param.col = t.col;
+  param.init = -1;
+  param.guard.kind = GUARD_NONE;
+  if (accept(p, Tk.TColon) && !parse_guard(p, &param.guard)) {
+    return false;
+  }
+  if (accept(p, Tk.TAssign)) {
+    param.init = parse_logical_or(p);
+    if (param.init < 0) {
+      return false;
+    }
+  } else if (out->len > 0 && out->data[out->len - 1].init >= 0) {
+    report(p, t.line, t.col, "a parameter without a default cannot follow one that has a default");
+    return false;
+  }
+  out->push(param);
+  return true;
+}
+
+// fun (name: guard = default, ...): guard -> body
+fn parse_fun(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  if (!accept(p, Tk.TLParen)) {
+    report_here(p, "expected '(' after 'fun'");
+    return -1;
+  }
+  var params: Vec<ParamNode>;
+  var ok: bool = at(p, Tk.TRParen) || parse_param(p, &params);
+  while (ok && accept(p, Tk.TComma)) {
+    ok = parse_param(p, &params);
+  }
+  if (ok && !accept(p, Tk.TRParen)) {
+    report_here(p, "expected ',' or ')' in these parameters");
+    ok = false;
+  }
+  var node: FunNode;
+  node.result.kind = GUARD_NONE;
+  if (ok && accept(p, Tk.TColon)) {
+    ok = parse_guard(p, &node.result);
+  }
+  if (ok && !accept(p, Tk.TArrow)) {
+    report_here(p, "expected '->' before the function body");
+    ok = false;
+  }
+  node.params.first = p->ast->params.len;
+  node.params.count = params.len;
+  for i in 0..params.len {
+    p->ast->params.push(params.data[i]);
+  }
+  params.release();
+  if (!ok) {
+    return -1;
+  }
+  node.body = parse_next(p, true);
+  if (node.body < 0) {
+    return -1;
+  }
+  return add(p, Node.FunLit(node), open.line, open.col);
+}
+
+fn parse_args(p: Parser*, callee: int32, open: Token) -> int32 {
+  var args: Vec<int32>;
+  var ok = true;
+  if (!at(p, Tk.TRParen)) {
+    var first: int32 = parse_next(p, true);
+    ok = first >= 0;
+    if (ok) {
+      args.push(first);
+    }
+  }
+  while (ok && accept(p, Tk.TComma)) {
+    var next: int32 = parse_next(p, true);
+    ok = next >= 0;
+    if (ok) {
+      args.push(next);
+    }
+  }
+  if (ok && !accept(p, Tk.TRParen)) {
+    report_here(p, "expected ',' or ')' in these arguments");
+    ok = false;
+  }
+  var span: Span = p->ast->link(&args);
+  args.release();
+  if (!ok) {
+    return -1;
+  }
+  var node: CallNode;
+  node.callee = callee;
+  node.args = span;
+  return add(p, Node.Call(node), open.line, open.col);
+}
+
+// A value followed by any run of `.name`, `[key]` and `(args)`.
+fn parse_postfix(p: Parser*) -> int32 {
+  var target: int32 = parse_literal(p);
+  while (target >= 0) {
+    var open: Token = p->cur;
+    if (accept(p, Tk.TDot)) {
+      var key: Token = p->cur;
+      if (!accept(p, Tk.TIdent)) {
+        report_here(p, "expected a property name after '.'");
+        return -1;
+      }
+      var m: MemberNode;
+      m.target = target;
+      m.name = name_id(p, key);
+      target = add(p, Node.Member(m), key.line, key.col);
+    } else if (accept(p, Tk.TLBrack)) {
+      var key: int32 = parse_next(p, true);
+      if (key < 0) {
+        return -1;
+      }
+      if (!accept(p, Tk.TRBrack)) {
+        report_here(p, "expected ']' to close this index");
+        return -1;
+      }
+      var pair: Pair;
+      pair.a = target;
+      pair.b = key;
+      target = add(p, Node.Index(pair), open.line, open.col);
+    } else if (accept(p, Tk.TLParen)) {
+      target = parse_args(p, target, open);
+    } else {
+      break;
+    }
+  }
+  return target;
+}
+
+fn unary_of(kind: Tk, op: UnOp*) -> bool {
+  switch (kind) {
+    case Tk.TQuestion: {
+      *op = UnOp.UnIsNil;
+    }
+    case Tk.TMinus: {
+      *op = UnOp.UnNeg;
+    }
+    case Tk.TTilde: {
+      *op = UnOp.UnBitNot;
+    }
+    case Tk.THash: {
+      *op = UnOp.UnLen;
+    }
+    case Tk.TBang: {
+      *op = UnOp.UnNot;
+    }
+    default: {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn parse_unary(p: Parser*) -> int32 {
+  var t: Token = p->cur;
+  var node: UnaryNode;
+  node.op = UnOp.UnNeg;
+  if (!unary_of(t.kind, &node.op)) {
+    return parse_postfix(p);
+  }
+  if (p->depth >= MAX_DEPTH) {
+    report_here(p, "this code is nested too deeply");
+    return -1;
+  }
+  bump(p);
+  p->depth = p->depth + 1;
+  node.inner = parse_unary(p);
+  p->depth = p->depth - 1;
+  if (node.inner < 0) {
+    return -1;
+  }
+  return add(p, Node.Unary(node), t.line, t.col);
+}
+
+// Binary levels from the tightest: ?? * / % + - & ^ | shifts comparisons equality && ||.
+fn level_of(kind: Tk) -> int32 = switch (kind) {
+  case Tk.TCoalesce: 1,
+  case Tk.TStar: 2,
+  case Tk.TSlash: 2,
+  case Tk.TPercent: 2,
+  case Tk.TPlus: 3,
+  case Tk.TMinus: 3,
+  case Tk.TAmp: 4,
+  case Tk.TCaret: 5,
+  case Tk.TPipe: 6,
+  case Tk.TShl: 7,
+  case Tk.TShr: 7,
+  case Tk.TLt: 8,
+  case Tk.TLe: 8,
+  case Tk.TGt: 8,
+  case Tk.TGe: 8,
+  case Tk.TEqEq: 9,
+  case Tk.TBangEq: 9,
+  case Tk.TAndAnd: 10,
+  case Tk.TOrOr: 11,
+  default: 0,
+};
+
+fn binop_of(kind: Tk) -> BinOp = switch (kind) {
+  case Tk.TCoalesce: BinOp.OpCoalesce,
+  case Tk.TStar: BinOp.OpMul,
+  case Tk.TSlash: BinOp.OpDiv,
+  case Tk.TPercent: BinOp.OpMod,
+  case Tk.TPlus: BinOp.OpAdd,
+  case Tk.TMinus: BinOp.OpSub,
+  case Tk.TAmp: BinOp.OpBitAnd,
+  case Tk.TCaret: BinOp.OpBitXor,
+  case Tk.TPipe: BinOp.OpBitOr,
+  case Tk.TShl: BinOp.OpShl,
+  case Tk.TShr: BinOp.OpShr,
+  case Tk.TLt: BinOp.OpLt,
+  case Tk.TLe: BinOp.OpLe,
+  case Tk.TGt: BinOp.OpGt,
+  case Tk.TGe: BinOp.OpGe,
+  case Tk.TEqEq: BinOp.OpEq,
+  case Tk.TBangEq: BinOp.OpNe,
+  case Tk.TAndAnd: BinOp.OpAnd,
+  default: BinOp.OpOr,
+};
+
+fn parse_binary(p: Parser*, level: int32) -> int32 {
+  if (level == 0) {
+    return parse_unary(p);
+  }
+  var lhs: int32 = parse_binary(p, level - 1);
+  if (lhs < 0) {
+    return -1;
+  }
+  while (level_of(p->cur.kind) == level) {
+    var t: Token = p->cur;
+    bump(p);
+    var rhs: int32 = parse_binary(p, level - 1);
+    if (rhs < 0) {
+      return -1;
+    }
+    var node: BinaryNode;
+    node.op = binop_of(t.kind);
+    node.lhs = lhs;
+    node.rhs = rhs;
+    lhs = add(p, Node.Binary(node), t.line, t.col);
+  }
+  return lhs;
+}
+
+fn parse_logical_or(p: Parser*) -> int32 {
+  return parse_binary(p, 11);
+}
+
+fn assign_op_of(kind: Tk, out: AssignOp*) -> bool {
+  switch (kind) {
+    case Tk.TAssign: {
+      *out = AssignOp.AsSet;
+      return true;
+    }
+    case Tk.TStarEq: {
+      *out = AssignOp.AsMul;
+      return true;
+    }
+    case Tk.TSlashEq: {
+      *out = AssignOp.AsDiv;
+      return true;
+    }
+    case Tk.TPlusEq: {
+      *out = AssignOp.AsAdd;
+      return true;
+    }
+    case Tk.TMinusEq: {
+      *out = AssignOp.AsSub;
+      return true;
+    }
+    case Tk.TPercentEq: {
+      *out = AssignOp.AsMod;
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn parse_assignment(p: Parser*) -> int32 {
+  var dest: int32 = parse_logical_or(p);
+  if (dest < 0) {
+    return -1;
+  }
+  var op: AssignOp = AssignOp.AsSet;
+  var t: Token = p->cur;
+  if (!assign_op_of(t.kind, &op)) {
+    return dest;
+  }
+  bump(p);
+  var src: int32 = parse_next(p, true);
+  if (src < 0) {
+    return -1;
+  }
+  var node: AssignNode;
+  node.op = op;
+  node.dest = dest;
+  node.src = src;
+  return add(p, Node.Assign(node), t.line, t.col);
+}
+
+fn parse_arm(p: Parser*, is_expr: bool, out: Vec<ArmNode>*) -> bool {
+  var arm: ArmNode;
+  arm.check = -1;
+  if (!accept(p, Tk.TKwElse)) {
+    arm.check = parse_logical_or(p);
+    if (arm.check < 0) {
+      return false;
+    }
+  }
+  if (!accept(p, Tk.TColon)) {
+    report_here(p, "expected ':' after the test of this cond arm");
+    return false;
+  }
+  arm.body = parse_next(p, is_expr);
+  if (arm.body < 0) {
+    return false;
+  }
+  out->push(arm);
+  return true;
+}
+
+fn parse_cond(p: Parser*, is_expr: bool) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  if (!accept(p, Tk.TLBrace)) {
+    report_here(p, "expected '{{' after 'cond'");
+    return -1;
+  }
+  var arms: Vec<ArmNode>;
+  var ok: bool = parse_arm(p, is_expr, &arms);
+  while (ok && accept(p, Tk.TComma)) {
+    ok = parse_arm(p, is_expr, &arms);
+  }
+  if (ok && !accept(p, Tk.TRBrace)) {
+    report_here(p, "expected ',' or '}' in this cond");
+    ok = false;
+  }
+  var span: Span;
+  span.first = p->ast->arms.len;
+  span.count = arms.len;
+  for i in 0..arms.len {
+    p->ast->arms.push(arms.data[i]);
+  }
+  arms.release();
+  if (!ok) {
+    return -1;
+  }
+  var node: CondNode;
+  node.arms = span;
+  node.is_expr = is_expr;
+  return add(p, Node.Cond(node), open.line, open.col);
+}
+
+fn parse_loop(p: Parser*, is_expr: bool) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  if (!accept(p, Tk.TLParen)) {
+    report_here(p, "expected '(' after 'loop'");
+    return -1;
+  }
+  var init: int32 = parse_next(p, true);
+  if (init < 0) {
+    return -1;
+  }
+  if (!accept(p, Tk.TSemi)) {
+    report_after(p, "expected ';' after the first part of this loop");
+    return -1;
+  }
+  var check: int32 = parse_next(p, true);
+  if (check < 0) {
+    return -1;
+  }
+  if (!accept(p, Tk.TSemi)) {
+    report_after(p, "expected ';' after the test of this loop");
+    return -1;
+  }
+  var update: int32 = parse_next(p, true);
+  if (update < 0) {
+    return -1;
+  }
+  if (!accept(p, Tk.TRParen)) {
+    report_here(p, "expected ')' before the body of this loop");
+    return -1;
+  }
+  if (!at(p, Tk.TLBrace)) {
+    report_here(p, "expected '{{' to start the loop body");
+    return -1;
+  }
+  var body: int32 = parse_block(p, is_expr);
+  if (body < 0) {
+    return -1;
+  }
+  var node: LoopNode;
+  node.init = init;
+  node.check = check;
+  node.update = update;
+  node.body = body;
+  return add(p, Node.Loop(node), open.line, open.col);
+}
+
+// The value after `break`, `continue` or `ret`, which is nil when none is written.
+fn parse_result(p: Parser*, open: Token) -> int32 {
+  var value: int32 = add(p, Node.NilLit, open.line, open.col);
+  if (!at(p, Tk.TSemi)) {
+    value = parse_next(p, true);
+  }
+  if (value >= 0 && !accept(p, Tk.TSemi)) {
+    report_after(p, "expected ';' after this statement");
+    return -1;
+  }
+  return value;
+}
+
+fn parse_abator(p: Parser*, is_break: bool) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var value: int32 = parse_result(p, open);
+  if (value < 0) {
+    return -1;
+  }
+  if (is_break) {
+    return add(p, Node.Break(value), open.line, open.col);
+  }
+  return add(p, Node.Continue(value), open.line, open.col);
+}
+
+fn parse_ret(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var value: int32 = parse_result(p, open);
+  if (value < 0) {
+    return -1;
+  }
+  return add(p, Node.Ret(value), open.line, open.col);
+}
+
+fn parse_for(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  if (!accept(p, Tk.TLParen)) {
+    report_here(p, "expected '(' after 'for'");
+    return -1;
+  }
+  var first: Token = p->cur;
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected a name for the items of this loop");
+    return -1;
+  }
+  var node: ForNode;
+  node.key = -1;
+  node.item = name_id(p, first);
+  node.stop = -1;
+  if (accept(p, Tk.TComma)) {
+    var second: Token = p->cur;
+    if (!accept(p, Tk.TIdent)) {
+      report_here(p, "expected a second name after ','");
+      return -1;
+    }
+    node.key = node.item;
+    node.item = name_id(p, second);
+  }
+  if (!accept(p, Tk.TKwIn)) {
+    report_here(p, "expected 'in' after the names of this loop");
+    return -1;
+  }
+  node.seq = parse_logical_or(p);
+  if (node.seq < 0) {
+    return -1;
+  }
+  if (at(p, Tk.TDotDot)) {
+    if (node.key >= 0) {
+      report_here(p, "a loop over a range takes one name");
+      return -1;
+    }
+    bump(p);
+    node.stop = parse_logical_or(p);
+    if (node.stop < 0) {
+      return -1;
+    }
+  }
+  if (!accept(p, Tk.TRParen)) {
+    report_here(p, "expected ')' before the body of this loop");
+    return -1;
+  }
+  if (!at(p, Tk.TLBrace)) {
+    report_here(p, "expected '{{' to start the loop body");
+    return -1;
+  }
+  node.body = parse_block(p, false);
+  if (node.body < 0) {
+    return -1;
+  }
+  return add(p, Node.For(node), open.line, open.col);
+}
+
+fn parse_try(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var node: TryNode;
+  node.body = parse_next(p, true);
+  if (node.body < 0) {
+    return -1;
+  }
+  if (!accept(p, Tk.TKwCatch) || !accept(p, Tk.TLParen)) {
+    report_here(p, "expected 'catch (name)' after the expression of this try");
+    return -1;
+  }
+  var name: Token = p->cur;
+  if (!accept(p, Tk.TIdent) || !accept(p, Tk.TRParen)) {
+    report_here(p, "expected a name in parentheses after 'catch'");
+    return -1;
+  }
+  node.name = name_id(p, name);
+  node.handler = parse_next(p, true);
+  if (node.handler < 0) {
+    return -1;
+  }
+  return add(p, Node.Try(node), open.line, open.col);
+}
+
+fn parse_check(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var claim: int32 = parse_next(p, true);
+  if (claim < 0) {
+    return -1;
+  }
+  if (!accept(p, Tk.TSemi)) {
+    report_after(p, "expected ';' after this check");
+    return -1;
+  }
+  return add(p, Node.Check(claim), open.line, open.col);
+}
+
+fn parse_import(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var path: Token = p->cur;
+  if (!accept(p, Tk.TStr)) {
+    report_here(p, "expected the module name as a string after 'import'");
+    return -1;
+  }
+  return add(p, Node.Import(decode_string(p, path)), open.line, open.col);
+}
+
+fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {
+  var key: Token = p->cur;
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected a name to define");
+    return false;
+  }
+  if (!accept(p, Tk.TAssign)) {
+    report_here(p, "expected '=' after the name in this definition");
+    return false;
+  }
+  var b: BindingNode;
+  b.name = name_id(p, key);
+  b.line = key.line;
+  b.col = key.col;
+  b.constant = constant;
+  b.init = parse_next(p, true);
+  if (b.init < 0) {
+    return false;
+  }
+  out->push(b);
+  return true;
+}
+
+// `def` defines constants and `var` defines names that can be assigned again.
+fn parse_def(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  var constant: bool = open.kind == Tk.TKwDef;
+  bump(p);
+  var items: Vec<BindingNode>;
+  var ok: bool = parse_binding(p, constant, &items);
+  while (ok && accept(p, Tk.TComma)) {
+    ok = parse_binding(p, constant, &items);
+  }
+  if (ok && !accept(p, Tk.TSemi)) {
+    report_after(p, "expected ',' or ';' after this definition");
+    ok = false;
+  }
+  var span: Span;
+  span.first = p->ast->bindings.len;
+  span.count = items.len;
+  for i in 0..items.len {
+    p->ast->bindings.push(items.data[i]);
+  }
+  items.release();
+  if (!ok) {
+    return -1;
+  }
+  return add(p, Node.Def(span), open.line, open.col);
+}
+
+fn parse_block(p: Parser*, is_expr: bool) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var items: Vec<int32>;
+  var ok = true;
+  var closed = false;
+  while (ok && !closed && !at(p, Tk.TEof)) {
+    if (accept(p, Tk.TRBrace)) {
+      closed = true;
+    } else {
+      var item: int32 = parse_next(p, false);
+      ok = item >= 0;
+      if (ok) {
+        items.push(item);
+      }
+    }
+  }
+  if (ok && !closed) {
+    report_here(p, "expected '}' to close this block");
+    ok = false;
+  }
+  var span: Span = p->ast->link(&items);
+  items.release();
+  if (!ok) {
+    return -1;
+  }
+  return add(p, Node.Block(span), open.line, open.col);
+}
+
+fn parse_expr_stmt(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  var e: int32 = parse_assignment(p);
+  if (e < 0) {
+    return -1;
+  }
+  var braced: bool = open.kind == Tk.TKwTry && p->prev.kind == Tk.TRBrace;
+  if (!accept(p, Tk.TSemi) && !braced) {
+    report_after(p, "expected ';' after this expression");
+    return -1;
+  }
+  return add(p, Node.ExprStmt(e), open.line, open.col);
+}
+
+fn resync(p: Parser*) {
+  bump(p);
+  while (!at(p, Tk.TEof) && !at(p, Tk.TKwDef) && !at(p, Tk.TKwVar)) {
+    bump(p);
+  }
+}
+
+export fn parse(file: string, src: string, ast: Ast*) -> bool {
+  var p: Parser;
+  p.lx = lexer_new(src);
+  p.file = file;
+  p.src = src;
+  p.ast = ast;
+  p.errors = 0;
+  p.depth = 0;
+  bump(&p);
+  var roots: Vec<int32>;
+  while (!at(&p, Tk.TEof)) {
+    var s: int32 = parse_next(&p, false);
+    if (s >= 0) {
+      roots.push(s);
+    } else {
+      resync(&p);
+    }
+  }
+  ast->roots = ast->link(&roots);
+  roots.release();
+  return p.errors == 0;
+}

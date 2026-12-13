@@ -1,0 +1,1701 @@
+// The virtual machine: a value stack, call frames and one dispatch loop.
+import "std/io";
+import "std/math";
+import "std/mem";
+import "../compile/bytecode";
+import "../common/diag";
+import "heap";
+import "maps";
+import "../common/interner";
+import "natives";
+import "shape";
+import "value";
+import "../common/vec";
+
+const MAX_STACK: int32 = 1048576;
+const START_STACK: int32 = 1024;
+const TRACE_FRAMES: int32 = 10;
+export const DEFAULT_DEPTH: int32 = 200000;
+
+struct Frame {
+  clo: int32;
+  ip: Inst*;
+  base: int32;
+  code: Inst*;
+}
+
+// Where a failing `try` continues: the frame count and stack height to restore. A `dry`
+// handler belongs to a check pass and takes every error without giving it to the program.
+struct Handler {
+  frames: int32;
+  sp: int32;
+  target: Inst*;
+  dry: bool;
+}
+
+// What kind of error is pending: one the program may catch, a fault that marks a bug, a
+// limit that was passed, or a check that cannot go on without the world outside.
+export const RAISE_FAILURE: int32 = 0;
+export const RAISE_FAULT: int32 = 1;
+export const RAISE_LIMIT: int32 = 2;
+export const RAISE_SKIP: int32 = 3;
+
+// `mods` holds the value of each loaded module and a tomb for the others. `fuel` counts
+// down on calls and backward jumps, and `halt` names why it was set to run out. While
+// `checking` is set the machine runs a check pass: `checks` collects the check statements
+// and `failed` counts the definitions that raised an error.
+export struct Vm {
+  prog: Program*;
+  heap: Heap;
+  stack: Value*;
+  stack_cap: int32;
+  globals: Value*;
+  globals_cap: int32;
+  sp: int32;
+  frames: Vec<Frame>;
+  open: Vec<int32>;
+  handlers: Vec<Handler>;
+  mods: Vec<Value>;
+  error: Value;
+  error_unit: int32;
+  error_at: int32;
+  raised: int32;
+  checking: bool;
+  failed: int32;
+  checks: Vec<Value>;
+  driver: Inst*;
+  driver_clo: int32;
+  call: NativeCall;
+  fuel: int64;
+  halt: string;
+  max_frames: int32;
+  result: Value;
+}
+
+fn grow_stack(vm: Vm*, needed: int32) -> bool {
+  if (needed >= MAX_STACK) {
+    return false;
+  }
+  var cap: int32 = vm->stack_cap;
+  while (cap <= needed) {
+    cap = cap * 2;
+  }
+  if (cap > MAX_STACK) {
+    cap = MAX_STACK;
+  }
+  var block: Value[] = new Value[cap];
+  mem_copy((cstring)block.data, (cstring)vm->stack, (int64)vm->stack_cap * sizeof(Value));
+  free(vm->stack);
+  vm->stack = block.data;
+  vm->stack_cap = cap;
+  return true;
+}
+
+fn push(vm: Vm*, v: Value) {
+  vm->stack[vm->sp] = v;
+  vm->sp = vm->sp + 1;
+}
+
+fn proto_of(vm: Vm*, frame: Frame*) -> Proto* {
+  return &vm->prog->protos.data[vm->heap.clos.data[frame->clo].proto];
+}
+
+fn frame_text(vm: Vm*, frame: Frame*, at: int32) -> string {
+  var proto: Proto* = proto_of(vm, frame);
+  var place: string = "{vm->prog->units.data[proto->unit].name}:{place_line(at)}";
+  if (proto->top) {
+    return "in top level ({place})";
+  }
+  if (proto->name >= 0) {
+    return "in {vm->prog->names.text(proto->name)} ({place})";
+  }
+  return "in fun of line {proto->line} ({place})";
+}
+
+// Makes the error value for a fault at `inst` and leaves it pending. Returns false.
+@noinline fn fail_with(vm: Vm*, inst: Inst*, msg: string, data: Value) -> bool {
+  var h = &vm->heap;
+  var trace: int32 = new_array(h, 0);
+  var i: int32 = vm->frames.len - 1;
+  var at: int32 = inst->at;
+  while (i >= 1 && vm->frames.len - i <= TRACE_FRAMES) {
+    var frame = &vm->frames.data[i];
+    if (i < vm->frames.len - 1) {
+      at = (frame->ip - 1)->at;
+    }
+    array_push(h, trace, str_new_text(h, frame_text(vm, frame, at)));
+    i = i - 1;
+  }
+  if (i >= 1) {
+    array_push(h, trace, str_new_text(h, "and {i} more"));
+  }
+  var unit = 0;
+  if (vm->frames.len > 1) {
+    unit = proto_of(vm, &vm->frames.data[vm->frames.len - 1])->unit;
+  }
+  var props: Value* = props_for(5);
+  props[0] = str_new_text(h, msg);
+  props[1] = str_new_text(h, vm->prog->units.data[unit].name);
+  props[2] = v_num((float64)place_line(inst->at));
+  props[3] = v_obj(trace);
+  props[4] = data;
+  vm->error = v_obj(new_obj(h, h->error_shape, -1, props));
+  vm->error_unit = unit;
+  vm->error_at = inst->at;
+  vm->raised = RAISE_FAULT;
+  return false;
+}
+
+fn fail(vm: Vm*, inst: Inst*, msg: string) -> bool = fail_with(vm, inst, msg, v_nil());
+
+// Ends the run because a limit was passed.
+fn stop_run(vm: Vm*, inst: Inst*) -> bool {
+  fail(vm, inst, vm->halt);
+  vm->raised = RAISE_LIMIT;
+  return false;
+}
+
+// Ends a check that cannot go on without the world outside the program.
+@noinline fn skip_run(vm: Vm*, inst: Inst*, why: string) -> bool {
+  fail(vm, inst, why);
+  vm->raised = RAISE_SKIP;
+  return false;
+}
+
+// A short text of a value for a message.
+fn brief(vm: Vm*, v: Value) -> string {
+  var out: Vec<uint8>;
+  show_into(&vm->heap, v, &out, 1);
+  if (out.len > 40) {
+    out.len = 37;
+    text_add(&out, "...");
+  }
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+@noinline fn late_fail(vm: Vm*, inst: Inst*) -> bool {
+  var name: string = vm->prog->names.text(vm->prog->global_names.data[inst->a]);
+  if (vm->checking) {
+    return skip_run(vm, inst, "'{name}' has no value during a check");
+  }
+  return fail(vm, inst, "'{name}' is used before its definition runs");
+}
+
+@noinline fn cond_fail(vm: Vm*, inst: Inst*, v: Value) -> bool {
+  return fail(vm, inst, "a condition must be true or false, not {brief(vm, v)}");
+}
+
+@noinline fn arity_fail(vm: Vm*, inst: Inst*, proto: Proto*) -> bool {
+  var name: string = if (proto->name >= 0) { vm->prog->names.text(proto->name) } else { "it" };
+  var takes: string = "{proto->arity}";
+  if (proto->required < proto->arity) {
+    takes = "{proto->required} to {proto->arity}";
+  }
+  return fail(vm, inst, "{name} takes {takes} arguments but got {inst->a}");
+}
+
+// Fails a guard. A bad argument is the fault of the call, so the error points there.
+@noinline fn guard_fail(vm: Vm*, inst: Inst*, v: Value) -> bool {
+  var names: Interner* = &vm->prog->names;
+  var proto: Proto* = proto_of(vm, &vm->frames.data[vm->frames.len - 1]);
+  var who: string = if (proto->name >= 0) { names->text(proto->name) } else { "this function" };
+  var want: string = guard_text(inst->b);
+  if (inst->op == Op.GuardTest) {
+    want = names->text(inst->b);
+  }
+  if (inst->a == 0) {
+    return fail(vm, inst, "the result of {who} must be {want}, not {brief(vm, v)}");
+  }
+  var msg: string = "'{names->text(proto->params[inst->a - 1])}' of {who} must be {want}, "
+    + "not {brief(vm, v)}";
+  if (vm->frames.len > 2) {
+    vm->frames.len = vm->frames.len - 1;
+    return fail(vm, vm->frames.data[vm->frames.len - 1].ip - 1, msg);
+  }
+  return fail(vm, inst, msg);
+}
+
+@noinline fn arg_fail(vm: Vm*, inst: Inst*, proto: Proto*, index: int32, v: Value) -> bool {
+  var names: Interner* = &vm->prog->names;
+  var who: string = if (proto->name >= 0) { names->text(proto->name) } else { "this function" };
+  var want: string = guard_text(proto->guards[index]);
+  return fail(vm, inst, "'{names->text(proto->params[index])}' of {who} must be {want}, "
+    + "not {brief(vm, v)}");
+}
+
+@noinline fn check_fail(vm: Vm*, inst: Inst*, left: Value, right: Value) -> bool {
+  return fail(vm, inst, "the left side is {brief(vm, left)}, the right side is {brief(vm, right)}");
+}
+
+fn collect(vm: Vm*) {
+  var h = &vm->heap;
+  for i in 0..vm->sp {
+    mark_value(h, vm->stack[i]);
+  }
+  for i in 0..vm->prog->global_count {
+    mark_value(h, vm->globals[i]);
+  }
+  for i in 0..vm->frames.len {
+    mark_closure(h, vm->frames.data[i].clo);
+  }
+  for i in 0..vm->open.len {
+    mark_upval(h, vm->open.data[i]);
+  }
+  for i in 0..vm->mods.len {
+    mark_value(h, vm->mods.data[i]);
+  }
+  mark_value(h, v_obj(h->array_trait));
+  mark_value(h, v_obj(h->string_trait));
+  mark_value(h, v_obj(h->map_trait));
+  for i in 0..vm->checks.len {
+    mark_value(h, vm->checks.data[i]);
+  }
+  mark_closure(h, vm->driver_clo);
+  mark_value(h, vm->error);
+  mark_value(h, vm->result);
+  trace_all(h, &vm->prog->shapes);
+  sweep(h);
+  for i in 0..vm->prog->caches.len {
+    vm->prog->caches.data[i] = ic_new();
+  }
+  if (heap_bytes(h) > h->max_bytes) {
+    vm->fuel = -1;
+    vm->halt = "out of memory";
+  }
+}
+
+@noinline fn maybe_collect(vm: Vm*) {
+  if (heap_wants_gc(&vm->heap)) {
+    collect(vm);
+  }
+}
+
+fn close_upvalues(vm: Vm*, from: int32) {
+  var i = 0;
+  while (i < vm->open.len) {
+    var id: int32 = vm->open.data[i];
+    var u = &vm->heap.ups.data[id];
+    if (u->slot >= from) {
+      u->value = vm->stack[u->slot];
+      u->open = false;
+      vm->open.len = vm->open.len - 1;
+      vm->open.data[i] = vm->open.data[vm->open.len];
+    } else {
+      i = i + 1;
+    }
+  }
+}
+
+// Never collects: the closure being built has no upvalue ids yet.
+fn capture(vm: Vm*, slot: int32) -> int32 {
+  for i in 0..vm->open.len {
+    var id: int32 = vm->open.data[i];
+    if (vm->heap.ups.data[id].slot == slot) {
+      return id;
+    }
+  }
+  var id: int32 = new_upval(&vm->heap, slot);
+  vm->open.push(id);
+  return id;
+}
+
+fn read_upvalue(vm: Vm*, clo: int32, index: int32) -> Value {
+  var u = &vm->heap.ups.data[vm->heap.clos.data[clo].ups[index]];
+  if (u->open) {
+    return vm->stack[u->slot];
+  }
+  return u->value;
+}
+
+fn write_upvalue(vm: Vm*, clo: int32, index: int32, v: Value) {
+  var u = &vm->heap.ups.data[vm->heap.clos.data[clo].ups[index]];
+  if (u->open) {
+    vm->stack[u->slot] = v;
+  } else {
+    u->value = v;
+  }
+}
+
+fn make_closure(vm: Vm*, inst: Inst*, frame: Frame*) {
+  var proto = &vm->prog->protos.data[inst->a];
+  maybe_collect(vm);
+  var cid: int32 = new_clo(&vm->heap, inst->a, proto->upval_count);
+  vm->stack[vm->sp] = v_fun(cid);
+  vm->sp = vm->sp + 1;
+  for i in 0..proto->upval_count {
+    var d: UpvalDesc = proto->upvals[i];
+    var up = 0;
+    if (d.from_local) {
+      up = capture(vm, frame->base + d.index);
+    } else {
+      up = vm->heap.clos.data[frame->clo].ups[d.index];
+    }
+    vm->heap.clos.data[cid].ups[i] = up;
+  }
+}
+
+fn make_array(vm: Vm*, count: int32) {
+  maybe_collect(vm);
+  var id: int32 = new_array(&vm->heap, count);
+  for i in 0..count {
+    array_push(&vm->heap, id, vm->stack[vm->sp - count + i]);
+  }
+  vm->sp = vm->sp - count;
+  vm->stack[vm->sp] = v_obj(id);
+  vm->sp = vm->sp + 1;
+}
+
+fn key_fail(vm: Vm*, inst: Inst*, key: Value) -> bool {
+  return fail(vm, inst, "a map key cannot be {if (is_nil(key)) { "nil" } else { "nan" }}");
+}
+
+fn make_map(vm: Vm*, inst: Inst*) -> bool {
+  maybe_collect(vm);
+  var made: Value = new_map(&vm->heap);
+  var first: int32 = vm->sp - inst->a * 2;
+  for i in 0..inst->a {
+    var key: Value = vm->stack[first + i * 2];
+    if (!is_map_key(key)) {
+      return key_fail(vm, inst, key);
+    }
+    map_set(&vm->heap, made, key, vm->stack[first + i * 2 + 1]);
+  }
+  vm->sp = first;
+  vm->stack[vm->sp] = made;
+  vm->sp = vm->sp + 1;
+  return true;
+}
+
+fn make_object(vm: Vm*, inst: Inst*) -> bool {
+  var n: int32 = vm->prog->shapes.count(inst->a);
+  var base: int32 = vm->sp - n - 1;
+  var parent: Value = vm->stack[base];
+  if (!is_nil(parent) && !is_obj(parent)) {
+    return fail(vm, inst, "a trait must be an object, not {type_of(&vm->heap, parent)}");
+  }
+  maybe_collect(vm);
+  var props: Value* = props_for(n);
+  for i in 0..n {
+    props[i] = vm->stack[base + 1 + i];
+  }
+  var proto: int32 = if (is_obj(parent)) { id_of(parent) } else { -1 };
+  var oid: int32 = new_obj(&vm->heap, inst->a, proto, props);
+  vm->sp = base;
+  vm->stack[vm->sp] = v_obj(oid);
+  vm->sp = vm->sp + 1;
+  return true;
+}
+
+// Finds the object that holds property `key` and its slot, going through the traits.
+fn find_property(
+  vm: Vm*,
+  oid: int32,
+  key: int32,
+  cache: int32,
+  holder: int32*,
+  slot: int32*
+) -> bool {
+  var ic = &vm->prog->caches.data[cache];
+  var recv = &vm->heap.objs.data[oid];
+  for i in 0..ic->count {
+    if (ic->shapes[i] == recv->shape && (ic->holders[i] < 0 || ic->traits[i] == recv->proto)) {
+      *holder = if (ic->holders[i] < 0) { oid } else { ic->holders[i] };
+      *slot = ic->slots[i];
+      return true;
+    }
+  }
+  var at: int32 = oid;
+  while (at >= 0) {
+    var o = &vm->heap.objs.data[at];
+    var s: int32 = vm->prog->shapes.slot(o->shape, key);
+    if (s >= 0) {
+      *holder = at;
+      *slot = s;
+      if (ic->count < 4) {
+        ic->shapes[ic->count] = recv->shape;
+        ic->traits[ic->count] = recv->proto;
+        ic->holders[ic->count] = if (at == oid) { -1 } else { at };
+        ic->slots[ic->count] = s;
+        ic->count = ic->count + 1;
+      }
+      return true;
+    }
+    at = o->proto;
+  }
+  return false;
+}
+
+// The object whose properties a value reads: itself, or the trait of strings or of maps.
+fn lookup_target(vm: Vm*, v: Value) -> int32 {
+  if (is_obj(v)) {
+    return id_of(v);
+  }
+  if (is_str(v)) {
+    return vm->heap.string_trait;
+  }
+  return if (is_map(v)) { vm->heap.map_trait } else { -1 };
+}
+
+fn get_prop(vm: Vm*, inst: Inst*) -> bool {
+  var recv: Value = vm->stack[vm->sp - 1];
+  var name: string = vm->prog->names.text(inst->a);
+  var oid: int32 = lookup_target(vm, recv);
+  var holder = 0;
+  var slot = 0;
+  if (oid < 0) {
+    return fail(vm, inst, "cannot read '{name}' of {type_of(&vm->heap, recv)}");
+  }
+  if (!find_property(vm, oid, inst->a, inst->b, &holder, &slot)) {
+    return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'");
+  }
+  vm->stack[vm->sp - 1] = vm->heap.objs.data[holder].props[slot];
+  return true;
+}
+
+fn set_prop(vm: Vm*, inst: Inst*) -> bool {
+  var recv: Value = vm->stack[vm->sp - 2];
+  var name: string = vm->prog->names.text(inst->a);
+  var holder = 0;
+  var slot = 0;
+  if (!is_obj(recv)) {
+    return fail(vm, inst, "cannot set '{name}' of {type_of(&vm->heap, recv)}");
+  }
+  if (!find_property(vm, id_of(recv), inst->a, inst->b, &holder, &slot)) {
+    return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'");
+  }
+  if (vm->heap.objs.data[holder].frozen) {
+    return fail(vm, inst, "cannot change the built in '{name}'");
+  }
+  if (holder != id_of(recv)) {
+    return fail(vm, inst, "cannot set '{name}': it belongs to a trait of this object");
+  }
+  var v: Value = vm->stack[vm->sp - 1];
+  vm->heap.objs.data[holder].props[slot] = v;
+  vm->stack[vm->sp - 2] = v;
+  vm->sp = vm->sp - 1;
+  return true;
+}
+
+// Checks an index into `count` items and gives it as an integer.
+fn index_in(vm: Vm*, inst: Inst*, key: Value, count: int32, out: int32*) -> bool {
+  if (!is_num(key) || !is_whole(as_num(key))) {
+    return fail(vm, inst, "an index must be a whole number, not {brief(vm, key)}");
+  }
+  var index: int32 = to_i32(key);
+  if (index < 0 || index >= count) {
+    if (count == 0) {
+      return fail(vm, inst, "index {index} is out of range (it is empty)");
+    }
+    return fail(vm, inst, "index {index} is out of range (0 to {count - 1})");
+  }
+  *out = index;
+  return true;
+}
+
+fn get_item(vm: Vm*, inst: Inst*) -> bool {
+  var h = &vm->heap;
+  var target: Value = vm->stack[vm->sp - 2];
+  var key: Value = vm->stack[vm->sp - 1];
+  var index = 0;
+  var found: Value = v_nil();
+  if (is_map(target)) {
+    found = map_get(h, target, key);
+  } else if (is_str(target)) {
+    var text: string = str_view(h, target);
+    if (!index_in(vm, inst, key, (int32)text.length, &index)) {
+      return false;
+    }
+    found = v_num((float64)text[index]);
+  } else if (is_array(h, target)) {
+    var o = &h->objs.data[id_of(target)];
+    if (!index_in(vm, inst, key, o->item_len, &index)) {
+      return false;
+    }
+    found = o->items[index];
+  } else {
+    return fail(vm, inst, "cannot index {type_of(h, target)}");
+  }
+  vm->stack[vm->sp - 2] = found;
+  vm->sp = vm->sp - 1;
+  return true;
+}
+
+fn set_item(vm: Vm*, inst: Inst*) -> bool {
+  var h = &vm->heap;
+  var target: Value = vm->stack[vm->sp - 3];
+  var key: Value = vm->stack[vm->sp - 2];
+  var v: Value = vm->stack[vm->sp - 1];
+  var index = 0;
+  if (is_map(target)) {
+    if (!is_map_key(key)) {
+      return key_fail(vm, inst, key);
+    }
+    map_set(h, target, key, v);
+  } else if (is_array(h, target)) {
+    var o = &h->objs.data[id_of(target)];
+    if (!index_in(vm, inst, key, o->item_len, &index)) {
+      return false;
+    }
+    o->items[index] = v;
+  } else {
+    return fail(vm, inst, "cannot change an item of {type_of(h, target)}");
+  }
+  vm->stack[vm->sp - 3] = v;
+  vm->sp = vm->sp - 2;
+  return true;
+}
+
+fn float_mod(x: float64, y: float64) -> float64 {
+  var limit = 2147483648.0;
+  if (x > -limit && x < limit && y > -limit && y < limit) {
+    var xi: int32 = (int32)x;
+    var yi: int32 = (int32)y;
+    if ((float64)xi == x && (float64)yi == y && yi != 0 && yi != -1) {
+      var r: int32 = xi % yi;
+      return if (r == 0 && x < 0.0) { -0.0 } else { (float64)r };
+    }
+  }
+  return fmod(x, y);
+}
+
+fn bitwise(op: Op, x: int32, y: int32) -> int32 = switch (op) {
+  case Op.BitAnd: x & y,
+  case Op.BitXor: x ^ y,
+  case Op.BitOr: x | y,
+  case Op.Shl: x << (y & 31),
+  default: x >> (y & 31),
+};
+
+fn verb_of(op: Op) -> string = switch (op) {
+  case Op.Add: "add",
+  case Op.AddInt: "add",
+  case Op.AddSet: "add",
+  case Op.LocalAddInt: "add",
+  case Op.Sub: "subtract",
+  case Op.SubInt: "subtract",
+  case Op.LocalSubInt: "subtract",
+  case Op.Mul: "multiply",
+  case Op.MulInt: "multiply",
+  case Op.ModInt: "take the remainder of",
+  case Op.Div: "divide",
+  case Op.Mod: "take the remainder of",
+  case Op.Lt: "compare",
+  case Op.Le: "compare",
+  case Op.Gt: "compare",
+  case Op.Ge: "compare",
+  case Op.LtInt: "compare",
+  case Op.JumpNotLt: "compare",
+  case Op.JumpNotLtInt: "compare",
+  case Op.JumpLocalNotLtInt: "compare",
+  case Op.LeInt: "compare",
+  case Op.GtInt: "compare",
+  case Op.GeInt: "compare",
+  default: "combine the bits of",
+};
+
+@noinline fn operand_fail(vm: Vm*, inst: Inst*, a: Value, b: Value) -> bool {
+  var h = &vm->heap;
+  return fail(vm, inst, "cannot {verb_of(inst->op)} {type_of(h, a)} and {type_of(h, b)}");
+}
+
+// Compares the two strings at `pair` for an ordering operator and leaves the result there.
+fn order_texts(vm: Vm*, inst: Inst*, pair: Value*) -> bool {
+  if (!is_str(pair[0]) || !is_str(pair[1])) {
+    return operand_fail(vm, inst, pair[0], pair[1]);
+  }
+  var side: int32 = str_order(&vm->heap, pair[0], pair[1]);
+  pair[0] = v_bool(switch (inst->op) {
+    case Op.Lt: side < 0,
+    case Op.Le: side <= 0,
+    case Op.Gt: side > 0,
+    default: side >= 0,
+  });
+  return true;
+}
+
+@noinline fn unary_fail(vm: Vm*, inst: Inst*, verb: string, v: Value) -> bool {
+  return fail(vm, inst, "cannot {verb} {type_of(&vm->heap, v)}");
+}
+
+@noinline fn range_fail(vm: Vm*, inst: Inst*, v: Value) -> bool {
+  return fail(vm, inst, "a range needs two numbers, not {type_of(&vm->heap, v)}");
+}
+
+@noinline fn overflow_fail(vm: Vm*, inst: Inst*) -> bool {
+  return fail(vm, inst, "stack overflow");
+}
+
+fn length_of(vm: Vm*, inst: Inst*) -> bool {
+  var h = &vm->heap;
+  var v: Value = vm->stack[vm->sp - 1];
+  var count = 0;
+  if (is_str(v)) {
+    count = str_len(h, v);
+  } else if (is_map(v)) {
+    count = map_size(h, v);
+  } else if (is_array(h, v)) {
+    count = h->objs.data[id_of(v)].item_len;
+  } else {
+    return fail(vm, inst, "cannot take the length of {type_of(h, v)}");
+  }
+  vm->stack[vm->sp - 1] = v_num((float64)count);
+  return true;
+}
+
+// One step of a `for` over a string or a map: writes the item, and the key for a loop over
+// pairs, into the loop's names. Returns 1 after a step, 0 at the end and -1 for a value that
+// cannot be looped over.
+fn for_step(vm: Vm*, inst: Inst*, base: int32) -> int32 {
+  var h = &vm->heap;
+  var seq: Value = vm->stack[base + inst->b];
+  var pos: int32 = to_i32(vm->stack[base + inst->b + 1]);
+  var key: Value = v_num((float64)pos);
+  var item: Value = v_nil();
+  var pairs: bool = inst->op == Op.ForPairs || inst->op == Op.NextPairs;
+  if (is_str(seq)) {
+    var text: string = str_view(h, seq);
+    if ((int64)pos >= (int64)text.length) {
+      return 0;
+    }
+    item = v_num((float64)text[pos]);
+  } else if (is_map(seq)) {
+    pos = map_next(h, seq, pos);
+    if (pos < 0) {
+      return 0;
+    }
+    key = map_key_at(h, seq, pos);
+    item = if (pairs) { map_value_at(h, seq, pos) } else { key };
+  } else {
+    fail(vm, inst, "cannot loop over {type_of(h, seq)}");
+    return -1;
+  }
+  vm->stack[base + inst->c] = item;
+  if (pairs) {
+    vm->stack[base + inst->c + 1] = key;
+  }
+  vm->stack[base + inst->b + 1] = v_num((float64)(pos + 1));
+  return 1;
+}
+
+// The object a native module is, with one property for each member that has a public name.
+fn module_object(vm: Vm*, module: int32) -> Value {
+  var m: ModuleDef = vm->prog->modules.data[module];
+  var names: Interner* = &vm->prog->names;
+  var keys: int32[] = new int32[m.count + 1];
+  var props: Value* = props_for(m.count + 1);
+  var n = 0;
+  for i in 0..m.count {
+    var member: MemberDef = vm->prog->members.data[m.first + i];
+    if (member.name[0] != '_') {
+      keys[n] = names->intern(member.name);
+      props[n] = member.value;
+      n = n + 1;
+    }
+  }
+  var shape: int32 = shape_direct(&vm->prog->shapes, keys.data, n);
+  var id: int32 = new_obj(&vm->heap, shape, -1, props);
+  vm->heap.objs.data[id].frozen = true;
+  return v_obj(id);
+}
+
+// Pushes a loaded module and returns true. For a module whose text has not run, pushes its
+// function and a nil self for the call that follows, and returns false.
+fn import_module(vm: Vm*, module: int32) -> bool {
+  var m: ModuleDef = vm->prog->modules.data[module];
+  var known: Value = vm->mods.data[module];
+  if (!is_tomb(known)) {
+    push(vm, known);
+    return true;
+  }
+  if (m.proto < 0) {
+    maybe_collect(vm);
+    var made: Value = trait_value(vm, m.name);
+    if (!m.is_trait) {
+      made = module_object(vm, module);
+    }
+    vm->mods.data[module] = made;
+    push(vm, made);
+    return true;
+  }
+  maybe_collect(vm);
+  push(vm, v_fun(new_clo(&vm->heap, m.proto, 0)));
+  push(vm, v_nil());
+  return false;
+}
+
+fn trait_value(vm: Vm*, name: string) -> Value {
+  if (name == "array") {
+    return v_obj(vm->heap.array_trait);
+  }
+  return v_obj(if (name == "string") { vm->heap.string_trait } else { vm->heap.map_trait });
+}
+
+// Records the value a module's text gave. The text of a trait gives more methods for it.
+fn set_module(vm: Vm*, inst: Inst*) -> bool {
+  var m: ModuleDef = vm->prog->modules.data[inst->a];
+  var v: Value = vm->stack[vm->sp - 1];
+  if (m.is_trait) {
+    var parent: Value = trait_value(vm, m.name);
+    if (!is_obj(v)) {
+      return fail(vm, inst, "the text of a trait must give an object");
+    }
+    vm->heap.objs.data[id_of(parent)].proto = id_of(v);
+    v = parent;
+    vm->stack[vm->sp - 1] = v;
+  }
+  vm->mods.data[inst->a] = v;
+  return true;
+}
+
+// Calls a native with the arguments on the stack. The call record lives in the machine: its
+// error fields are clear before each call and are cleared again after a call that fails.
+fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
+  if (!is_native(vm->stack[at])) {
+    return fail(vm, inst, "cannot call {type_of(&vm->heap, vm->stack[at])}");
+  }
+  var id: int32 = id_of(vm->stack[at]);
+  var def: NativeDef* = &vm->prog->natives.data[id];
+  var c: NativeCall* = &vm->call;
+  if (vm->checking && def->effect == EFFECT_WORLD) {
+    return skip_run(vm, inst, "{native_name(vm->prog, id)} needs the world outside the program");
+  }
+  c->args = &vm->stack[vm->sp - argc];
+  c->argc = argc;
+  c->self = vm->stack[at + 1];
+  c->out = v_nil();
+  var call: fn(NativeCall*) -> bool = def->call;
+  if ((vm->checking && def->effect == EFFECT_OUTPUT) || call(c)) {
+    vm->sp = at;
+    push(vm, c->out);
+    if (heap_wants_gc(&vm->heap)) {
+      collect(vm);
+    }
+    return true;
+  }
+  var failure: bool = c->failure;
+  if (is_obj(c->raise)) {
+    vm->error = c->raise;
+  } else {
+    if (c->kind.length > 0) {
+      var strings: Interner* = &vm->prog->strings;
+      c->data = v_str(strings->intern(c->kind));
+    }
+    if (c->plain) {
+      fail_with(vm, inst, c->error, c->data);
+    } else {
+      fail_with(vm, inst, "{native_name(vm->prog, id)}: {c->error}", c->data);
+    }
+  }
+  if (failure) {
+    vm->raised = RAISE_FAILURE;
+  }
+  c->error = "";
+  c->kind = "";
+  c->data = v_nil();
+  c->raise = v_nil();
+  c->plain = false;
+  c->failure = false;
+  return false;
+}
+
+// Runs until the first frame returns. Returns false with an error pending. The loop keeps
+// only the machine, the instruction, the stack top and the frame base in locals, which the
+// compiler then holds in registers. A case with an empty body would stop the switch from
+// becoming a jump table.
+fn run_loop(vm: Vm*) -> bool {
+  var frame = &vm->frames.data[vm->frames.len - 1];
+  var code: Inst* = frame->code;
+  var ip: Inst* = frame->ip;
+  var bp: Value* = vm->stack + frame->base;
+  var top: Value* = vm->stack + vm->sp;
+  while (true) {
+    var inst: Inst* = ip;
+    ip = ip + 1;
+    switch (inst->op) {
+      case Op.PushNil: {
+        top[0] = v_nil();
+        top = top + 1;
+      }
+      case Op.PushTrue: {
+        top[0] = v_bool(true);
+        top = top + 1;
+      }
+      case Op.PushFalse: {
+        top[0] = v_bool(false);
+        top = top + 1;
+      }
+      case Op.PushInt: {
+        top[0] = v_num((float64)inst->a);
+        top = top + 1;
+      }
+      case Op.PushConst: {
+        top[0] = vm->prog->consts.data[inst->a];
+        top = top + 1;
+      }
+      case Op.PushNative: {
+        top[0] = v_native(inst->a);
+        top = top + 1;
+      }
+      case Op.Pop: {
+        top = top - 1;
+      }
+      case Op.Dup: {
+        top[0] = top[-1];
+        top = top + 1;
+      }
+      case Op.Dup2: {
+        top[0] = top[-2];
+        top[1] = top[-1];
+        top = top + 2;
+      }
+      case Op.Swap: {
+        var held: Value = top[-1];
+        top[-1] = top[-2];
+        top[-2] = held;
+      }
+      case Op.LoadLocal: {
+        top[0] = bp[inst->a];
+        top = top + 1;
+      }
+      case Op.StoreLocal: {
+        bp[inst->a] = top[-1];
+      }
+      case Op.ClearLocal: {
+        bp[inst->a] = v_nil();
+      }
+      case Op.LoadUp: {
+        top[0] = read_upvalue(vm, frame->clo, inst->a);
+        top = top + 1;
+      }
+      case Op.StoreUp: {
+        write_upvalue(vm, frame->clo, inst->a, top[-1]);
+      }
+      case Op.LoadGlobal: {
+        var g: Value = vm->globals[inst->a];
+        if (is_tomb(g)) {
+          return late_fail(vm, inst);
+        }
+        top[0] = g;
+        top = top + 1;
+      }
+      case Op.Close: {
+        if (vm->open.len > 0) {
+          close_upvalues(vm, (int32)(bp - vm->stack) + inst->a);
+        }
+      }
+      case Op.StoreGlobal: {
+        vm->globals[inst->a] = top[-1];
+      }
+      case Op.SetGlobal: {
+        top = top - 1;
+        vm->globals[inst->a] = top[0];
+      }
+      case Op.Closure: {
+        vm->sp = (int32)(top - vm->stack);
+        make_closure(vm, inst, frame);
+        top = vm->stack + vm->sp;
+      }
+      case Op.MakeArray: {
+        vm->sp = (int32)(top - vm->stack);
+        make_array(vm, inst->a);
+        top = vm->stack + vm->sp;
+      }
+      case Op.MakeMap: {
+        vm->sp = (int32)(top - vm->stack);
+        if (!make_map(vm, inst)) {
+          return false;
+        }
+        top = vm->stack + vm->sp;
+      }
+      case Op.MakeObject: {
+        vm->sp = (int32)(top - vm->stack);
+        if (!make_object(vm, inst)) {
+          return false;
+        }
+        top = vm->stack + vm->sp;
+      }
+      case Op.GetProp:
+      case Op.GetMethod: {
+        var recv: Value = top[-1];
+        var hit = false;
+        if (is_obj(recv)) {
+          var o = &vm->heap.objs.data[id_of(recv)];
+          var ic = &vm->prog->caches.data[inst->b];
+          if (ic->shapes[0] == o->shape) {
+            if (ic->holders[0] < 0) {
+              top[-1] = o->props[ic->slots[0]];
+              hit = true;
+            } else if (ic->traits[0] == o->proto) {
+              top[-1] = vm->heap.objs.data[ic->holders[0]].props[ic->slots[0]];
+              hit = true;
+            }
+          }
+        }
+        if (!hit) {
+          vm->sp = (int32)(top - vm->stack);
+          if (!get_prop(vm, inst)) {
+            return false;
+          }
+        }
+        if (inst->op == Op.GetMethod) {
+          top[0] = recv;
+          top = top + 1;
+        }
+      }
+      case Op.SetProp: {
+        vm->sp = (int32)(top - vm->stack);
+        if (!set_prop(vm, inst)) {
+          return false;
+        }
+        top = vm->stack + vm->sp;
+      }
+      case Op.GetItem: {
+        var done = false;
+        if (is_obj(top[-2]) && is_num(top[-1])) {
+          var o = &vm->heap.objs.data[id_of(top[-2])];
+          var index: int32 = (int32)as_num(top[-1]);
+          if (index >= 0 && index < o->item_len && (float64)index == as_num(top[-1])) {
+            top[-2] = o->items[index];
+            top = top - 1;
+            done = true;
+          }
+        }
+        if (!done) {
+          vm->sp = (int32)(top - vm->stack);
+          if (!get_item(vm, inst)) {
+            return false;
+          }
+          top = vm->stack + vm->sp;
+        }
+      }
+      case Op.SetItem: {
+        var done = false;
+        if (is_obj(top[-3]) && is_num(top[-2])) {
+          var o = &vm->heap.objs.data[id_of(top[-3])];
+          var index: int32 = (int32)as_num(top[-2]);
+          if (index >= 0 && index < o->item_len && (float64)index == as_num(top[-2])) {
+            o->items[index] = top[-1];
+            top[-3] = top[-1];
+            top = top - 2;
+            done = true;
+          }
+        }
+        if (!done) {
+          vm->sp = (int32)(top - vm->stack);
+          if (!set_item(vm, inst)) {
+            return false;
+          }
+          top = vm->stack + vm->sp;
+        }
+      }
+      case Op.Neg: {
+        if (!is_num(top[-1])) {
+          return unary_fail(vm, inst, "negate", top[-1]);
+        }
+        top[-1] = v_num(-as_num(top[-1]));
+      }
+      case Op.BitNot: {
+        if (!is_num(top[-1])) {
+          return unary_fail(vm, inst, "flip the bits of", top[-1]);
+        }
+        top[-1] = v_num((float64)(~to_i32(top[-1])));
+      }
+      case Op.Len: {
+        vm->sp = (int32)(top - vm->stack);
+        if (!length_of(vm, inst)) {
+          return false;
+        }
+      }
+      case Op.IsNil: {
+        top[-1] = v_bool(is_nil(top[-1]));
+      }
+      case Op.Not: {
+        if (is_bool(top[-1])) {
+          top[-1] = v_bool(is_false(top[-1]));
+        } else {
+          return cond_fail(vm, inst, top[-1]);
+        }
+      }
+      case Op.Jump: {
+        if (inst->b != 0) {
+          vm->fuel = vm->fuel - 1;
+          if (vm->fuel < 0) {
+            return stop_run(vm, inst);
+          }
+        }
+        ip = &code[inst->a];
+      }
+      case Op.JumpIfFalse: {
+        top = top - 1;
+        if (is_false(top[0])) {
+          ip = &code[inst->a];
+        } else if (!is_true(top[0])) {
+          return cond_fail(vm, inst, top[0]);
+        }
+      }
+      case Op.AndJump: {
+        if (is_true(top[-1])) {
+          top = top - 1;
+        } else if (is_false(top[-1])) {
+          ip = &code[inst->a];
+        } else {
+          return cond_fail(vm, inst, top[-1]);
+        }
+      }
+      case Op.OrJump: {
+        if (is_false(top[-1])) {
+          top = top - 1;
+        } else if (is_true(top[-1])) {
+          ip = &code[inst->a];
+        } else {
+          return cond_fail(vm, inst, top[-1]);
+        }
+      }
+      case Op.Default: {
+        if (!is_tomb(bp[inst->b])) {
+          ip = &code[inst->a];
+        }
+      }
+      case Op.NoArm: {
+        return fail(vm, inst, "no arm of this cond is true");
+      }
+      case Op.Guard: {
+        var v: Value = if (inst->a == 0) { top[-1] } else { bp[inst->a] };
+        var plain: bool = (inst->b == GUARD_NUM && is_num(v))
+          || (inst->b == GUARD_INT && is_num(v) && is_whole(as_num(v)));
+        if (!plain && !kind_holds(&vm->heap, v, inst->b)) {
+          return guard_fail(vm, inst, v);
+        }
+      }
+      case Op.GuardTest: {
+        top = top - 1;
+        if (!is_true(top[0])) {
+          return guard_fail(vm, inst, if (inst->a == 0) { top[-1] } else { bp[inst->a] });
+        }
+      }
+      case Op.DryEnter: {
+        if (vm->checking) {
+          var h: Handler;
+          h.frames = vm->frames.len;
+          h.sp = (int32)(top - vm->stack);
+          h.target = &code[inst->a];
+          h.dry = true;
+          vm->handlers.push(h);
+        }
+      }
+      case Op.DryLeave: {
+        if (vm->checking) {
+          vm->handlers.len = vm->handlers.len - 1;
+        }
+      }
+      case Op.PhaseJump: {
+        if (vm->checking == (inst->b == 0)) {
+          ip = &code[inst->a];
+        }
+      }
+      case Op.AddCheck: {
+        top = top - 1;
+        vm->checks.push(top[0]);
+      }
+      case Op.CheckEq: {
+        top = top - 1;
+        if (!values_equal(&vm->heap, top[-1], top[0])) {
+          return check_fail(vm, inst, top[-1], top[0]);
+        }
+        top[-1] = v_bool(true);
+      }
+      case Op.Skip: {
+        return skip_run(vm, inst, "this module has no value during a check");
+      }
+      case Op.NilJump: {
+        if (!is_nil(top[-1])) {
+          ip = &code[inst->a];
+        } else {
+          top = top - 1;
+        }
+      }
+      case Op.ForEach:
+      case Op.ForPairs:
+      case Op.NextEach:
+      case Op.NextPairs: {
+        var seq: Value = bp[inst->b];
+        var back: bool = inst->op == Op.NextEach || inst->op == Op.NextPairs;
+        var more = false;
+        if (is_array(&vm->heap, seq)) {
+          var o = &vm->heap.objs.data[id_of(seq)];
+          var pos: int32 = (int32)as_num(bp[inst->b + 1]);
+          if (pos < o->item_len) {
+            bp[inst->c] = o->items[pos];
+            if (inst->op == Op.ForPairs || inst->op == Op.NextPairs) {
+              bp[inst->c + 1] = bp[inst->b + 1];
+            }
+            bp[inst->b + 1] = v_num((float64)(pos + 1));
+            more = true;
+          }
+        } else {
+          var step: int32 = for_step(vm, inst, (int32)(bp - vm->stack));
+          if (step < 0) {
+            return false;
+          }
+          more = step > 0;
+        }
+        if (more == back) {
+          ip = &code[inst->a];
+          if (back) {
+            vm->fuel = vm->fuel - 1;
+            if (vm->fuel < 0) {
+              return stop_run(vm, inst);
+            }
+          }
+        }
+      }
+      case Op.ForRange:
+      case Op.NextRange: {
+        var from: Value = bp[inst->b];
+        var to: Value = bp[inst->b + 1];
+        if (is_num(from) && is_num(to)) {
+          var more: bool = as_num(from) < as_num(to);
+          if (more) {
+            bp[inst->c] = from;
+            bp[inst->b] = v_num(as_num(from) + 1.0);
+          }
+          if (more == (inst->op == Op.NextRange)) {
+            ip = &code[inst->a];
+            if (more) {
+              vm->fuel = vm->fuel - 1;
+              if (vm->fuel < 0) {
+                return stop_run(vm, inst);
+              }
+            }
+          }
+        } else {
+          return range_fail(vm, inst, if (is_num(from)) { to } else { from });
+        }
+      }
+      case Op.TryEnter: {
+        var h: Handler;
+        h.frames = vm->frames.len;
+        h.sp = (int32)(top - vm->stack);
+        h.target = &code[inst->a];
+        h.dry = false;
+        vm->handlers.push(h);
+      }
+      case Op.TryLeave: {
+        vm->handlers.len = vm->handlers.len - 1;
+      }
+      case Op.Import: {
+        vm->sp = (int32)(top - vm->stack);
+        if (import_module(vm, inst->a)) {
+          ip = ip + 1;
+        }
+        top = vm->stack + vm->sp;
+      }
+      case Op.SetModule: {
+        vm->sp = (int32)(top - vm->stack);
+        if (!set_module(vm, inst)) {
+          return false;
+        }
+      }
+      case Op.CallFn: {
+        frame->ip = ip;
+        var callee: Value* = top - inst->a - 2;
+        if (is_fun(callee[0])) {
+          var cid: int32 = id_of(callee[0]);
+          var proto = &vm->prog->protos.data[vm->heap.clos.data[cid].proto];
+          var at: int32 = (int32)(callee - vm->stack);
+          if (inst->a > proto->arity || inst->a < proto->required) {
+            return arity_fail(vm, inst, proto);
+          }
+          if (proto->guarded) {
+            for i in 0..inst->a {
+              var want: int32 = proto->guards[i];
+              var v: Value = callee[2 + i];
+              var plain: bool = want <= GUARD_ANY || want >= GUARD_BY_NAME
+                || (want == GUARD_NUM && is_num(v))
+                || (want == GUARD_INT && is_num(v) && is_whole(as_num(v)));
+              if (!plain && !kind_holds(&vm->heap, v, want)) {
+                return arg_fail(vm, inst, proto, i, v);
+              }
+            }
+          }
+          var needed: int32 = at + 1 + proto->slots + proto->depth;
+          vm->fuel = vm->fuel - 1;
+          if (vm->fuel < 0) {
+            return stop_run(vm, inst);
+          }
+          if (vm->frames.len >= vm->max_frames || needed >= vm->stack_cap) {
+            if (vm->frames.len >= vm->max_frames || !grow_stack(vm, needed)) {
+              return overflow_fail(vm, inst);
+            }
+          }
+          bp = vm->stack + at + 1;
+          for i in 1 + inst->a..proto->slots {
+            bp[i] = v_nil();
+          }
+          for i in 1 + inst->a..1 + proto->arity {
+            bp[i] = v_tomb();
+          }
+          top = bp + proto->slots;
+          if (vm->frames.len == vm->frames.cap) {
+            var f: Frame;
+            f.clo = cid;
+            f.ip = proto->code;
+            f.base = at + 1;
+            f.code = proto->code;
+            vm->frames.push(f);
+            frame = &vm->frames.data[vm->frames.len - 1];
+          } else {
+            frame = &vm->frames.data[vm->frames.len];
+            frame->clo = cid;
+            frame->base = at + 1;
+            frame->code = proto->code;
+            vm->frames.len = vm->frames.len + 1;
+          }
+          code = proto->code;
+          ip = proto->code;
+        } else {
+          vm->sp = (int32)(top - vm->stack);
+          if (!call_native(vm, (int32)(callee - vm->stack), inst->a, inst)) {
+            return false;
+          }
+          top = vm->stack + vm->sp;
+        }
+      }
+      case Op.GuardReturn:
+      case Op.Return: {
+        var result: Value = top[-1];
+        if (inst->op == Op.GuardReturn) {
+          var plain: bool = is_num(result)
+            && (inst->b == GUARD_NUM || (inst->b == GUARD_INT && is_whole(as_num(result))));
+          if (!plain && !kind_holds(&vm->heap, result, inst->b)) {
+            return guard_fail(vm, inst, result);
+          }
+        }
+        if (vm->open.len > 0) {
+          close_upvalues(vm, (int32)(bp - vm->stack));
+        }
+        top = bp;
+        top[-1] = result;
+        vm->frames.len = vm->frames.len - 1;
+        if (vm->frames.len == 0) {
+          vm->sp = (int32)(top - vm->stack);
+          return true;
+        }
+        frame = &vm->frames.data[vm->frames.len - 1];
+        code = frame->code;
+        ip = frame->ip;
+        bp = vm->stack + frame->base;
+      }
+      case Op.SetLocal: {
+        top = top - 1;
+        bp[inst->a] = top[0];
+      }
+      case Op.SetUp: {
+        top = top - 1;
+        write_upvalue(vm, frame->clo, inst->a, top[0]);
+      }
+      case Op.AddInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_num(as_num(top[-1]) + (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.SubInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_num(as_num(top[-1]) - (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.LtInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_bool(as_num(top[-1]) < (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.LeInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_bool(as_num(top[-1]) <= (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.GtInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_bool(as_num(top[-1]) > (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.GeInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_bool(as_num(top[-1]) >= (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.LocalAddInt: {
+        if (is_num(bp[inst->a])) {
+          top[0] = v_num(as_num(bp[inst->a]) + (float64)inst->b);
+          top = top + 1;
+        } else {
+          return operand_fail(vm, inst, bp[inst->a], v_num(0.0));
+        }
+      }
+      case Op.LocalSubInt: {
+        if (is_num(bp[inst->a])) {
+          top[0] = v_num(as_num(bp[inst->a]) - (float64)inst->b);
+          top = top + 1;
+        } else {
+          return operand_fail(vm, inst, bp[inst->a], v_num(0.0));
+        }
+      }
+      case Op.ModInt: {
+        if (is_num(top[-1])) {
+          var x: float64 = as_num(top[-1]);
+          var whole: int64 = (int64)x;
+          if ((float64)whole == x && whole >= 0 && inst->a > 0) {
+            top[-1] = v_num((float64)(whole % (int64)inst->a));
+          } else {
+            top[-1] = v_num(float_mod(x, (float64)inst->a));
+          }
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.MulInt: {
+        if (is_num(top[-1])) {
+          top[-1] = v_num(as_num(top[-1]) * (float64)inst->a);
+        } else {
+          return operand_fail(vm, inst, top[-1], v_num(0.0));
+        }
+      }
+      case Op.JumpNotLtInt: {
+        top = top - 1;
+        if (is_num(top[0])) {
+          if (!(as_num(top[0]) < (float64)inst->b)) {
+            ip = &code[inst->a];
+          }
+        } else {
+          return operand_fail(vm, inst, top[0], v_num(0.0));
+        }
+      }
+      case Op.JumpNotLt: {
+        top = top - 2;
+        if (is_num(top[0]) && is_num(top[1])) {
+          if (!(as_num(top[0]) < as_num(top[1]))) {
+            ip = &code[inst->a];
+          }
+        } else if (!is_str(top[0]) || !is_str(top[1])) {
+          return operand_fail(vm, inst, top[0], top[1]);
+        } else if (str_order(&vm->heap, top[0], top[1]) >= 0) {
+          ip = &code[inst->a];
+        }
+      }
+      case Op.JumpLocalNotLtInt: {
+        if (is_num(bp[inst->c])) {
+          if (!(as_num(bp[inst->c]) < (float64)inst->b)) {
+            ip = &code[inst->a];
+          }
+        } else {
+          return operand_fail(vm, inst, bp[inst->c], v_num(0.0));
+        }
+      }
+      case Op.AddSet: {
+        top = top - 2;
+        if (is_num(top[0]) && is_num(top[1])) {
+          bp[inst->a] = v_num(as_num(top[0]) + as_num(top[1]));
+        } else if (is_str(top[0]) && is_str(top[1])) {
+          vm->sp = (int32)(top - vm->stack) + 2;
+          maybe_collect(vm);
+          bp[inst->a] = str_concat(&vm->heap, top[0], top[1]);
+        } else {
+          return operand_fail(vm, inst, top[0], top[1]);
+        }
+      }
+      case Op.LoadLocal2: {
+        top[0] = bp[inst->a];
+        top[1] = bp[inst->b];
+        top = top + 2;
+      }
+      case Op.LocalFn: {
+        top[0] = bp[inst->a];
+        top[1] = v_nil();
+        top = top + 2;
+      }
+      case Op.GlobalFn: {
+        var g: Value = vm->globals[inst->a];
+        if (is_tomb(g)) {
+          return late_fail(vm, inst);
+        }
+        top[0] = g;
+        top[1] = v_nil();
+        top = top + 2;
+      }
+      case Op.EqInt: {
+        top[-1] = v_bool(is_num(top[-1]) && as_num(top[-1]) == (float64)inst->a);
+      }
+      case Op.NeInt: {
+        top[-1] = v_bool(!is_num(top[-1]) || as_num(top[-1]) != (float64)inst->a);
+      }
+      case Op.Add: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_num(as_num(top[-1]) + as_num(top[0]));
+        } else if (is_str(top[-1]) && is_str(top[0])) {
+          vm->sp = (int32)(top - vm->stack) + 1;
+          maybe_collect(vm);
+          top[-1] = str_concat(&vm->heap, top[-1], top[0]);
+        } else {
+          return operand_fail(vm, inst, top[-1], top[0]);
+        }
+      }
+      case Op.Sub: {
+        top = top - 1;
+        if (!is_num(top[-1]) || !is_num(top[0])) {
+          return operand_fail(vm, inst, top[-1], top[0]);
+        }
+        top[-1] = v_num(as_num(top[-1]) - as_num(top[0]));
+      }
+      case Op.Mul: {
+        top = top - 1;
+        if (!is_num(top[-1]) || !is_num(top[0])) {
+          return operand_fail(vm, inst, top[-1], top[0]);
+        }
+        top[-1] = v_num(as_num(top[-1]) * as_num(top[0]));
+      }
+      case Op.Div: {
+        top = top - 1;
+        if (!is_num(top[-1]) || !is_num(top[0])) {
+          return operand_fail(vm, inst, top[-1], top[0]);
+        }
+        top[-1] = v_num(as_num(top[-1]) / as_num(top[0]));
+      }
+      case Op.Mod: {
+        top = top - 1;
+        if (!is_num(top[-1]) || !is_num(top[0])) {
+          return operand_fail(vm, inst, top[-1], top[0]);
+        }
+        top[-1] = v_num(float_mod(as_num(top[-1]), as_num(top[0])));
+      }
+      case Op.Lt: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_bool(as_num(top[-1]) < as_num(top[0]));
+        } else if (!order_texts(vm, inst, &top[-1])) {
+          return false;
+        }
+      }
+      case Op.Le: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_bool(as_num(top[-1]) <= as_num(top[0]));
+        } else if (!order_texts(vm, inst, &top[-1])) {
+          return false;
+        }
+      }
+      case Op.Gt: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_bool(as_num(top[-1]) > as_num(top[0]));
+        } else if (!order_texts(vm, inst, &top[-1])) {
+          return false;
+        }
+      }
+      case Op.Ge: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_bool(as_num(top[-1]) >= as_num(top[0]));
+        } else if (!order_texts(vm, inst, &top[-1])) {
+          return false;
+        }
+      }
+      case Op.Eq: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_bool(as_num(top[-1]) == as_num(top[0]));
+        } else {
+          top[-1] = v_bool(values_equal(&vm->heap, top[-1], top[0]));
+        }
+      }
+      case Op.Ne: {
+        top = top - 1;
+        if (is_num(top[-1]) && is_num(top[0])) {
+          top[-1] = v_bool(as_num(top[-1]) != as_num(top[0]));
+        } else {
+          top[-1] = v_bool(!values_equal(&vm->heap, top[-1], top[0]));
+        }
+      }
+      default: {
+        top = top - 1;
+        if (!is_num(top[-1]) || !is_num(top[0])) {
+          return operand_fail(vm, inst, top[-1], top[0]);
+        }
+        var bits: int32 = bitwise(inst->op, to_i32(top[-1]), to_i32(top[0]));
+        top[-1] = v_num((float64)bits);
+      }
+    }
+  }
+  return true;
+}
+
+// Moves a pending error to the innermost handler that takes it: a `try` takes failures and
+// a check pass takes everything. Returns false when no handler does.
+fn catch_error(vm: Vm*) -> bool {
+  while (vm->handlers.len > 0) {
+    vm->handlers.len = vm->handlers.len - 1;
+    var h: Handler = vm->handlers.data[vm->handlers.len];
+    if (h.dry || vm->raised == RAISE_FAILURE) {
+      if (h.frames < vm->frames.len) {
+        close_upvalues(vm, vm->frames.data[h.frames].base);
+      }
+      vm->frames.len = h.frames;
+      vm->frames.data[h.frames - 1].ip = h.target;
+      vm->sp = h.sp;
+      if (!h.dry) {
+        push(vm, vm->error);
+      } else if (vm->raised == RAISE_FAULT || vm->raised == RAISE_FAILURE) {
+        vm_report(vm);
+        vm->failed = vm->failed + 1;
+      }
+      vm->error = v_nil();
+      return true;
+    }
+  }
+  return false;
+}
+
+// Prints the pending error with its place and the calls that led to it. A call that repeats
+// the line before it is left out.
+export fn vm_report(vm: Vm*) {
+  var e = &vm->heap.objs.data[id_of(vm->error)];
+  var u: Unit = vm->prog->units.data[vm->error_unit];
+  var line: int32 = place_line(vm->error_at);
+  diag(u.name, u.src, line, place_col(vm->error_at), str_view(&vm->heap, e->props[0]));
+  if (is_array(&vm->heap, e->props[3])) {
+    var trace = &vm->heap.objs.data[id_of(e->props[3])];
+    for i in 0..trace->item_len {
+      var again: bool = i > 0 && values_equal(&vm->heap, trace->items[i], trace->items[i - 1]);
+      if (is_str(trace->items[i]) && !again) {
+        println_err("  {str_view(&vm->heap, trace->items[i])}");
+      }
+    }
+  }
+}
+
+fn sized(old: Value*, have: int32, want: int32, fill: Value) -> Value* {
+  var block: Value[] = new Value[want];
+  for i in 0..want {
+    block[i] = if (i < have) { old[i] } else { fill };
+  }
+  if (old != 0) {
+    free(old);
+  }
+  return block.data;
+}
+
+// Calls a function with the given arguments. Returns true with the value in `result`, or
+// false with the error pending and its kind in `raised`.
+export fn vm_call(vm: Vm*, callee: Value, args: Value*, argc: int32) -> bool {
+  var prog: Program* = vm->prog;
+  if (prog->global_count > vm->globals_cap) {
+    vm->globals = sized(vm->globals, vm->globals_cap, prog->global_count * 2, v_tomb());
+    vm->globals_cap = prog->global_count * 2;
+  }
+  while (vm->mods.len < prog->modules.len) {
+    vm->mods.push(v_tomb());
+  }
+  close_upvalues(vm, 0);
+  vm->sp = 0;
+  vm->frames.len = 0;
+  vm->handlers.len = 0;
+  push(vm, v_nil());
+  push(vm, v_nil());
+  push(vm, callee);
+  push(vm, v_nil());
+  for i in 0..argc {
+    push(vm, args[i]);
+  }
+  vm->driver[0].a = argc;
+  var f: Frame;
+  f.clo = vm->driver_clo;
+  f.ip = vm->driver;
+  f.base = 1;
+  f.code = vm->driver;
+  vm->frames.push(f);
+  while (!run_loop(vm)) {
+    if (!catch_error(vm)) {
+      return false;
+    }
+  }
+  vm->result = vm->stack[0];
+  return true;
+}
+
+// Takes the value from every top level name, as before the program first ran.
+export fn vm_forget(vm: Vm*) {
+  for i in 0..vm->globals_cap {
+    vm->globals[i] = v_tomb();
+  }
+}
+
+// Runs a compiled unit. Returns false after printing the error that ended it.
+export fn vm_run(vm: Vm*, proto: int32) -> bool {
+  if (vm_call(vm, v_fun(new_clo(&vm->heap, proto, 0)), 0, 0)) {
+    return true;
+  }
+  vm_report(vm);
+  vm->error = v_nil();
+  return false;
+}
+
+export fn vm_new(prog: Program*) -> Vm* {
+  var vm: Vm* = new Vm;
+  var h = &vm->heap;
+  vm->prog = prog;
+  vm->heap = heap_new();
+  h->literals = &prog->strings;
+  var block: Value[] = new Value[START_STACK];
+  vm->stack = block.data;
+  vm->stack_cap = START_STACK;
+  var driver: Inst[] = new Inst[2];
+  driver[0].op = Op.CallFn;
+  driver[1].op = Op.Return;
+  vm->driver = driver.data;
+  vm->driver_clo = new_clo(h, 0, 0);
+  vm->call.prog = prog;
+  vm->call.heap = h;
+  vm->call.data = v_nil();
+  vm->call.raise = v_nil();
+  vm->error = v_nil();
+  vm->result = v_nil();
+  vm->fuel = NO_LIMIT;
+  vm->halt = "out of fuel";
+  vm->max_frames = DEFAULT_DEPTH;
+  while (vm->mods.len < prog->modules.len) {
+    vm->mods.push(v_tomb());
+  }
+  for i in 0..prog->caches.len {
+    prog->caches.data[i] = ic_new();
+  }
+  var names: Interner* = &prog->names;
+  var keys: int32[] = new int32[5];
+  keys[0] = names->intern("message");
+  keys[1] = names->intern("file");
+  keys[2] = names->intern("line");
+  keys[3] = names->intern("trace");
+  keys[4] = names->intern("data");
+  h->error_shape = shape_direct(&prog->shapes, keys.data, 5);
+  h->array_trait = id_of(module_object(vm, module_find(prog, "array")));
+  h->string_trait = id_of(module_object(vm, module_find(prog, "string")));
+  h->map_trait = id_of(module_object(vm, module_find(prog, "map")));
+  return vm;
+}
+
+// Runs a compiled program on a fresh machine and returns the process exit status.
+export fn run(prog: Program*, proto: int32) -> int32 {
+  var vm: Vm* = vm_new(prog);
+  return if (vm_run(vm, proto)) { 0 } else { 1 };
+}
