@@ -1,16 +1,16 @@
 import "mbuild/api";
 
 fn program(name: string) {
-  mb_test_cmd("program_{name}", "assay tests/programs/{name}.assay");
+  mb_test_cmd("program_{name}", "assay tests/programs/{name}.as");
 }
 
 fn example(name: string) {
-  mb_test_cmd("example_{name}", "assay examples/{name}.assay");
+  mb_test_cmd("example_{name}", "assay examples/{name}.as");
   mb_test_set("example_{name}", "golden", "files,stdout");
 }
 
 fn failure(name: string, text: string) {
-  mb_test_cmd("error_{name}", "assay tests/errors/{name}.assay");
+  mb_test_cmd("error_{name}", "assay tests/errors/{name}.as");
   mb_test_set("error_{name}", "expect-status", "1");
   mb_test_set("error_{name}", "expect-output", text);
 }
@@ -35,12 +35,12 @@ fn cli_tests() {
     "0",
     "[\"one\", \"two\"]"
   );
-  cli("file_args", "assay tests/programs/args.assay -x 1", "0", "[\"-x\", \"1\"]");
-  cli("check", "assay -c tests/programs/checks.assay", "0", "checked 8 functions and 7 checks");
-  cli("check_only", "assay -c tests/errors/add_nil.assay", "0", "checked 0 functions");
-  cli("unchecked", "assay -u tests/errors/check_claim.assay", "0", "this line never runs");
-  cli("check_fail", "assay -c tests/errors/unknown_name.assay", "1", "unknown name 'total'");
-  cli("dump", "assay -d examples/fib.assay", "0", "CallFn");
+  cli("file_args", "assay tests/programs/args.as -x 1", "0", "[\"-x\", \"1\"]");
+  cli("check", "assay -c tests/programs/checks.as", "0", "checked 8 functions and 7 checks");
+  cli("check_only", "assay -c tests/errors/add_nil.as", "0", "checked 0 functions");
+  cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
+  cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
+  cli("dump", "assay -d examples/fib.as", "0", "CallFn");
   cli("fuel", "assay --fuel 1000 -e 'loop (nil; true; nil) {{ }'", "1", "out of fuel");
   cli(
     "fuel_not_caught",
@@ -58,13 +58,13 @@ fn cli_tests() {
   cli("exit", "assay -e '(import \"os\").exit(7);'", "7", "");
   cli("usage", "assay", "2", "no program was given");
   cli("bad_option", "assay --nope x", "2", "cannot use the option --nope");
-  cli("missing_file", "assay tests/none.assay", "2", "cannot read tests/none.assay");
+  cli("missing_file", "assay tests/none.as", "2", "cannot read tests/none.as");
   cli("version", "assay -v", "0", "assay 0.3.0");
   cli("prompt", "sh -c 'printf \"def x = 20;\\nx + 1\\n\" | {piped} -i'", "0", "21");
-  cli("docs", "sh -c '{piped} tests/docs.assay {piped}'", "0", "examples ran");
+  cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
   cli(
     "stdin",
-    "sh -c 'printf \"first\\n\\nrest\\nof it\" | {piped} tests/programs/stdin.assay'",
+    "sh -c 'printf \"first\\n\\nrest\\nof it\" | {piped} tests/programs/stdin.as'",
     "0",
     "stdin ok"
   );
@@ -125,7 +125,7 @@ fn project() {
   example("words");
   example("average");
 
-  failure("add_nil", "add_nil.assay:4:7: error: cannot add nil and number");
+  failure("add_nil", "add_nil.as:4:7: error: cannot add nil and number");
   failure("arity", "add takes 2 arguments but got 1");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
@@ -135,7 +135,7 @@ fn project() {
   failure("condition", "a condition must be true or false, not 3");
   failure("constant", "cannot assign to 'limit': define it with var to change it");
   failure("fault_not_caught", "index 2 is out of range (0 to 1)");
-  failure("guard_argument", "guard_argument.assay:4:5: error: 'h' of area must be num, not");
+  failure("guard_argument", "guard_argument.as:4:5: error: 'h' of area must be num, not");
   failure("guard_by_name", "'n' of root must be nat, not -4");
   failure("guard_result", "the result of describe must be str, not 1");
   failure("no_arm", "no arm of this cond is true");
@@ -148,7 +148,7 @@ fn project() {
   failure("compare_function", "cannot compare function and number");
   failure(
     "import_cycle",
-    "cycle_a.assay -> tests/modules/cycle_b.assay -> tests/modules/cycle_a.assay"
+    "cycle_a.as -> tests/modules/cycle_b.as -> tests/modules/cycle_a.as"
   );
   failure("import_missing", "cannot read the module '../modules/not_there'");
   failure("index_range", "index 5 is out of range (0 to 1)");
@@ -158,11 +158,11 @@ fn project() {
   failure("stack_overflow", "stack overflow");
   failure("string_index", "index 3 is out of range (0 to 2)");
   failure("suggest", "unknown name 'totl', did you mean 'total'?");
-  failure("syntax", "syntax.assay:3:10: error: expected ',' or ';' after this definition");
+  failure("syntax", "syntax.as:3:10: error: expected ',' or ';' after this definition");
   failure("trait_property", "cannot set 'sides': it belongs to a trait of this object");
-  failure("trace", "in boom (tests/errors/trace.assay:3)");
+  failure("trace", "in boom (tests/errors/trace.as:3)");
   failure("unclosed_string", "this string has no closing quote or a bad escape");
-  failure("uncaught", "uncaught.assay:3:45: error: negative input");
+  failure("uncaught", "uncaught.as:3:45: error: negative input");
   failure("unknown_name", "unknown name 'total'");
   cli_tests();
 }
@@ -176,6 +176,6 @@ fn cmd_bench(a: MbArgs*) -> int32 {
     return 1;
   }
   var c: MbCmd* = mb_cmd(mb_out("assay", mb_os(), "release"));
-  mb_cmd_arg(c, "bench/compare.assay");
+  mb_cmd_arg(c, "bench/compare.as");
   return mb_cmd_run(c);
 }

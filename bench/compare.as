@@ -10,7 +10,7 @@ def assay = "build/linux/release/assay";
 
 `each language: its name, the command that runs a file, the file ending, a command for its version`
 def languages = [
-    ["Assay", [assay], "assay", [assay, "-v"]],
+    ["Assay", [assay], "as", [assay, "-v"]],
     ["Lua", ["lua"], "lua", ["lua", "-v"]],
     ["Python", ["python3"], "py", ["python3", "--version"]],
     ["Ruby", ["ruby"], "rb", ["ruby", "--version"]],
@@ -58,7 +58,7 @@ check rounded(3.14159) == 3.14 && rounded(123.6) == 124;
 
 `the comment at the top of a benchmark: its topic, then what it does`
 def purpose = fun (task: str): array -> {
-    def comment = first_line(fs.read("bench/" + task + ".assay"));
+    def comment = first_line(fs.read("bench/" + task + ".as"));
     ret comment.slice(1, #comment - 1).split(": ");
 };
 
@@ -104,7 +104,7 @@ printf("The start program runs fifty times. Assay runs its check pass in every r
 printf("All times are in milliseconds.\n\n");
 printf("Node compiles the code it runs most to machine code. The other five interpret their\n");
 printf("programs.\n\n");
-printf("`assay bench/compare.assay > docs/benchmarks.md` writes this page from the project\n");
+printf("`assay bench/compare.as > docs/benchmarks.md` writes this page from the project\n");
 printf("folder. It leaves out a language whose command is not installed.\n\n");
 def processor = first_line(fs.read("/proc/cpuinfo").split("model name\t: ")[1]);
 printf("The processor is an ?.\n\n", processor);

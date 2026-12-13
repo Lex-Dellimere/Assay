@@ -6,8 +6,8 @@ import "math";
 import "sys";
 import "text";
 
-const ARRAY_TEXT: string = import_str "array.assay";
-const JSON_TEXT: string = import_str "json.assay";
+const ARRAY_TEXT: string = import_str "array.as";
+const JSON_TEXT: string = import_str "json.as";
 
 export fn natives_all(p: Program*) {
   program_init(p);

@@ -1501,7 +1501,7 @@ fn tidy_path(path: string) -> string {
 
 // Finds or loads the module a file names. A relative path starts at the importing file.
 fn file_module(c: Compiler*, id: int32, name: string) -> int32 {
-  var tail: string = if (str_ends_with(name, ".assay") != 0) { "" } else { ".assay" };
+  var tail: string = if (str_ends_with(name, ".as") != 0) { "" } else { ".as" };
   var from: string = if (name[0] == '/') { "" } else { dir_of(c->prog->units.data[c->unit].name) };
   var path: string = tidy_path("{from}{name}{tail}");
   var known: int32 = module_find(c->prog, path);

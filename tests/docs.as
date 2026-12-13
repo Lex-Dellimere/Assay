@@ -25,7 +25,7 @@ fs.make_dir(folder);
 var ran = 0;
 for (page in pages) {
     for (i, code in examples(fs.read(page))) {
-        def file = folder + "/example.assay";
+        def file = folder + "/example.as";
         fs.write(file, code);
         def result = os.run([assay, file], "one\ntwo\n");
         cond {
@@ -36,6 +36,6 @@ for (page in pages) {
         ran += 1;
     }
 }
-fs.remove(folder + "/example.assay");
+fs.remove(folder + "/example.as");
 fs.remove(folder);
 printf("? examples ran\n", ran);

@@ -184,13 +184,13 @@ printf("?\n", fact(10));
 With the guard `n: int` in place of `n: nat`, the same program does not start:
 
 ```text
-fact.assay:2:5: error: fact(-1) fails
+fact.as:2:5: error: fact(-1) fails
     def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
         ^
-fact.assay:2:65: error: stack overflow
+fact.as:2:65: error: stack overflow
     def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
                                                                     ^
-  in fact (fact.assay:2)
+  in fact (fact.as:2)
   and 989 more
 ```
 
@@ -313,7 +313,7 @@ with a caret under the column, and one line for each active call.
 
 `import "name"` gives a built in module when `name` is one of `string`, `array`, `map`, `math`,
 `io`, `fs`, `time`, `os` and `json`. Any other name is a path to a file, relative to the file
-that imports it, with `.assay` added when it is missing.
+that imports it, with `.as` added when it is missing.
 
 - A module file runs once, the first time a program reaches an import of it. Each later import
   gives the same value.
@@ -322,11 +322,11 @@ that imports it, with `.assay` added when it is missing.
 - Two files that import each other are a load error that names the cycle.
 
 ```text
-`shapes.assay`
+`shapes.as`
 def area = fun (w: num, h: num): num -> w * h;
 new nil { area: area, square: fun (w: num): num -> area(w, w) };
 
-`main.assay`
+`main.as`
 def shapes = import "shapes";
 printf("?\n", shapes.square(3));
 ```

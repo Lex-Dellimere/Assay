@@ -8,7 +8,7 @@ which such a call fails.
 
 ```bash
 mbuild build -r
-build/linux/release/assay examples/words.assay
+build/linux/release/assay examples/words.as
 ```
 
 `mbuild test` runs the tests in the debug and release profiles. `mbuild bench` runs the
@@ -29,13 +29,13 @@ printf("?\n", largest([3, 9, 4]));
 The program does not start. The loader tried `largest` on small arrays of numbers first:
 
 ```text
-largest.assay:3:5: error: largest([]) fails
+largest.as:3:5: error: largest([]) fails
     def largest = fun (xs: numbers): num -> xs.sort()[#xs - 1];
         ^
-largest.assay:3:50: error: index -1 is out of range (it is empty)
+largest.as:3:50: error: index -1 is out of range (it is empty)
     def largest = fun (xs: numbers): num -> xs.sort()[#xs - 1];
                                                      ^
-  in largest (largest.assay:3)
+  in largest (largest.as:3)
 ```
 
 A guard that keeps the empty array out makes the claim true, and the program prints 9.

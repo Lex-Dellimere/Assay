@@ -9,7 +9,7 @@ All times are in milliseconds.
 Node compiles the code it runs most to machine code. The other five interpret their
 programs.
 
-`assay bench/compare.assay > docs/benchmarks.md` writes this page from the project
+`assay bench/compare.as > docs/benchmarks.md` writes this page from the project
 folder. It leaves out a language whose command is not installed.
 
 The processor is an AMD Ryzen 7 8845HS w/ Radeon 780M Graphics.

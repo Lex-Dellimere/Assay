@@ -15,13 +15,13 @@ flowchart LR
   common["common/<br/>vec, interner, diag,<br/>files, numtext"]
 ```
 
-`lib/array.assay` and `lib/json.assay` are Assay text that the build embeds in the binary.
+`lib/array.as` and `lib/json.as` are Assay text that the build embeds in the binary.
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
-  source[".assay text"] ==> lexer ==> parser ==> ast["node arena"]
+  source[".as text"] ==> lexer ==> parser ==> ast["node arena"]
   ast ==> compiler ==> program["functions, constants,<br/>shapes, modules"]
   program ==> check["check pass"] ==> vm["run"]
 ```
@@ -121,10 +121,10 @@ other cells pass 20000 or held bytes pass 1 MB, and then waits until the live am
 ```mermaid
 flowchart LR
   unit["tests/*_test.mettle<br/>lexer, parser, compiler, runtime, vm"]
-  programs["tests/programs/*.assay<br/>assertions"]
-  examples["examples/*.assay<br/>expected output"]
-  errors["tests/errors/*.assay<br/>status and message"]
+  programs["tests/programs/*.as<br/>assertions"]
+  examples["examples/*.as<br/>expected output"]
+  errors["tests/errors/*.as<br/>status and message"]
   cli["command line runs"]
-  docs["tests/docs.assay<br/>every example in the documents"]
+  docs["tests/docs.as<br/>every example in the documents"]
   unit & programs & examples & errors & cli & docs ==> mbuild["mbuild test<br/>debug and release"]
 ```
