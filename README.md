@@ -52,14 +52,16 @@ printf("?\n", largest([3, 9, 4]));
 
 ## Benchmarks
 
-Ten programs in six languages on one machine. Each line gives the best of five runs in
-milliseconds, fastest first.
+Ten programs ran in six languages on one machine. The times are the best of five runs, in
+milliseconds.
 
-- Start: Lepton 0.34, Lua 0.52, Perl 0.96, Python 8.6, Node 17, Ruby 39.
-- Objects: Node 20, Lepton 91, Lua 177, Python 191, Ruby 221, Perl 561.
-- Sort: Lepton 65, Perl 70, Lua 86, Ruby 86, Python 97, Node 120.
-- Calls: Node 35, Lua 88, Lepton 107, Python 169, Ruby 197, Perl 604.
-- Maps: Node 31, Perl 40, Lua 46, Lepton 47, Python 54, Ruby 156.
+- Printing one line and exiting takes Lepton 0.34, Lua 0.52, Perl 0.96, Python 8.6, Node 17
+  and Ruby 39.
+- Making 1.5 million small objects takes Node 20, Lepton 91, Lua 177, Python 191, Ruby 221
+  and Perl 561.
+- Sorting 300000 numbers takes Lepton 65, Perl 70, Lua 86, Ruby 86, Python 97 and Node 120.
+- Seven million calls take Node 35, Lua 88, Lepton 107, Python 169, Ruby 197 and Perl 604.
+- Counting words in a map takes Node 31, Perl 40, Lua 46, Lepton 47, Python 54 and Ruby 156.
 
 Lepton is faster than Ruby in all ten programs, than Perl and Python in nine each, than Lua in
 seven and than Node in three. [docs/benchmarks.md](docs/benchmarks.md) has every program and

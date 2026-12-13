@@ -40,10 +40,8 @@ export const RAISE_FAULT: int32 = 1;
 export const RAISE_LIMIT: int32 = 2;
 export const RAISE_SKIP: int32 = 3;
 
-// `mods` holds the value of each loaded module and a tomb for the others. `fuel` counts
-// down on calls and backward jumps, and `halt` names why it was set to run out. While
-// `checking` is set the machine runs a check pass: `checks` collects the check statements
-// and `failed` counts the definitions that raised an error.
+// `mods` holds a tomb for each module that is not loaded. `fuel` counts down on calls and
+// backward jumps, and `halt` names why it was set to run out.
 export struct Vm {
   prog: Program*;
   heap: Heap;
@@ -642,9 +640,8 @@ fn length_of(vm: Vm*, inst: Inst*) -> bool {
   return true;
 }
 
-// One step of a `for` over a string or a map: writes the item, and the key for a loop over
-// pairs, into the loop's names. Returns 1 after a step, 0 at the end and -1 for a value that
-// cannot be looped over.
+// One step of a `for` over a string or a map. Returns 1 after a step, 0 at the end and -1 for
+// a value that cannot be looped over.
 fn for_step(vm: Vm*, inst: Inst*, base: int32) -> int32 {
   var h = &vm->heap;
   var seq: Value = vm->stack[base + inst->b];
@@ -798,10 +795,8 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
   return false;
 }
 
-// Runs until the first frame returns. Returns false with an error pending. The loop keeps
-// only the machine, the instruction, the stack top and the frame base in locals, which the
-// compiler then holds in registers. A case with an empty body would stop the switch from
-// becoming a jump table.
+// The loop keeps four locals so the compiler holds them in registers. A case with an empty
+// body would stop the switch from becoming a jump table.
 fn run_loop(vm: Vm*) -> bool {
   var frame = &vm->frames.data[vm->frames.len - 1];
   var code: Inst* = frame->code;

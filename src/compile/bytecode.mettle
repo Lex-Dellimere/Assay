@@ -54,9 +54,8 @@ export struct UpvalDesc {
 export const GUARD_BY_NAME: int32 = 65536;
 export const GUARD_OPAQUE: int32 = -1;
 
-// `required` counts the parameters without a default. `params` holds the parameter names and
-// `guards` a guard for each, then the guard of the result. `guarded` is set when a call has
-// to test the kind of an argument.
+// `guards` holds a guard for each parameter, then the guard of the result. `guarded` is set
+// when a call has to test the kind of an argument.
 export struct Proto {
   code: Inst*;
   code_len: int32;
@@ -97,10 +96,8 @@ export fn ic_new() -> Ic {
   return c;
 }
 
-// What a native sees of its call. When it returns false it sets `error`, and `kind` or `data`
-// for the data of the error value. `failure` marks an error the program may catch: any other
-// is a fault. `plain` keeps the native's name out of the message, and `raise` is an error
-// value to raise as it is.
+// A native that returns false sets `error`. `failure` marks an error the program may catch,
+// `plain` keeps the native's name out of the message and `raise` is an error value to raise.
 export struct NativeCall {
   prog: Program*;
   heap: Heap*;

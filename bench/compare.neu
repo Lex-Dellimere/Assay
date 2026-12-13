@@ -25,10 +25,15 @@ def first_line = fun (text: str): str -> {
 
 check first_line("  a b \nc") == "a b";
 
-`the version text of a language, or nil when its command is not installed`
+`the version number of a language, or nil when its command is not installed`
 def version_of = fun (lang: map) -> {
     def words = try first_line(os.run(lang["version"])["out"]).split() catch (e) [];
-    ret cond { #words == 0: nil, else: words.slice(0, 2).join(" ") };
+    def dotted = words.filter(fun (w) -> w.has("."));
+    ret cond {
+        #dotted == 0: nil,
+        dotted[0].starts("v"): dotted[0].slice(1),
+        else: dotted[0]
+    };
 };
 
 `the best wall time in milliseconds of some runs of a command`
@@ -103,9 +108,8 @@ printf("`lepton bench/compare.neu > docs/benchmarks.md` writes this page from th
 printf("folder. It leaves out a language whose command is not installed.\n\n");
 def processor = first_line(fs.read("/proc/cpuinfo").split("model name\t: ")[1]);
 printf("The processor is an ?.\n\n", processor);
-for (lang in installed) {
-    printf("- ?: `?`\n", lang["name"], version_of(lang));
-}
+def versions = installed.map(fun (lang) -> lang["name"] + " " + version_of(lang));
+printf("?\n", wrapped("The versions are " + listed(versions) + ".", 96, ""));
 
 for (task in tasks) {
     def times = installed.map(fun (lang) -> {

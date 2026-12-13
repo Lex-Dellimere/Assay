@@ -47,10 +47,10 @@ any line runs.
   that byte.
 - Strings are bytes that never change: `"text"`. The escapes are
   `\n \t \r \v \\ \" \xHH`. See [string](lib/string.md).
-- Arrays: `[1, 2]` and `[]`. See [array](lib/array.md).
-- Maps: `["a": 1]` and `[:]`. See [map](lib/map.md).
-- Objects: `new Trait { a: 1 }`.
-- Functions: `fun (a, b) -> a + b`.
+- An array is written `[1, 2]` and the empty one `[]`. See [array](lib/array.md).
+- A map is written `["a": 1]` and the empty one `[:]`. See [map](lib/map.md).
+- An object is written `new Trait { a: 1 }`.
+- A function is written `fun (a, b) -> a + b`.
 
 Two numbers are equal when their values are equal. Two strings are equal when their bytes are
 equal. Any other two values are equal only when they are the same value.

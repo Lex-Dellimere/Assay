@@ -20,10 +20,10 @@ A path is a string. A relative path starts at the directory the program was star
 Each function raises a failure when the system refuses. Its message names the function and the
 path, and its `data` says why:
 
-- `"not_found"`: the path, or a directory on the way to it, does not exist.
-- `"denied"`: the system does not allow it.
-- `"exists"`: something is in the way, such as a directory that is not empty.
-- `"io"`: any other error of the system.
+- `"not_found"` means the path, or a directory on the way to it, does not exist.
+- `"denied"` means the system does not allow it.
+- `"exists"` means something is in the way, such as a directory that is not empty.
+- `"io"` stands for any other error of the system.
 
 ## Example
 

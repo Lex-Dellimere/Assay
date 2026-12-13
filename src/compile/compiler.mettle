@@ -804,8 +804,7 @@ fn compile_loop(c: Compiler*, id: int32, lp: LoopNode) {
 }
 
 // The loop keeps its value, the sequence and a position in three temporary slots in a row.
-// The instruction at its head takes the first item or leaves the loop, and the one at its
-// end takes the next item and jumps back. Its names are new for each pass.
+// Its names are fresh for each pass.
 fn compile_for(c: Compiler*, id: int32, f: ForNode) {
   var at: int32 = place_of(c, id);
   var fs: FuncState* = cur(c);
@@ -1704,9 +1703,8 @@ fn compile_check(c: Compiler*, id: int32, claim: int32) {
   patch(c, skip);
 }
 
-// Compiles one statement of the top level. A check pass runs the definitions, each under a
-// guard that sets it aside when it needs the world outside, and skips the other statements.
-// The last statement gives the value of the unit.
+// A check pass runs only the definitions, each under a handler that sets it aside when it
+// needs the world outside. The last statement gives the value of the unit.
 fn compile_root(c: Compiler*, root: int32, last: bool) {
   var at: int32 = place_of(c, root);
   var node: Node = c->ast->nodes.data[root];

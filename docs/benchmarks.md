@@ -14,12 +14,8 @@ folder. It leaves out a language whose command is not installed.
 
 The processor is an AMD Ryzen 7 8845HS w/ Radeon 780M Graphics.
 
-- Lepton: `lepton 0.3.0`
-- Lua: `Lua 5.4.7`
-- Python: `Python 3.13.5`
-- Ruby: `ruby 3.3.14`
-- Perl: `perl 5.40.1`
-- Node: `v22.23.4`
+The versions are Lepton 0.3.0, Lua 5.4.7, Python 3.13.5, Ruby 3.3.14, Perl 5.40.1 and Node
+22.23.4.
 
 ## Start
 
