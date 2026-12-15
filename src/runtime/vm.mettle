@@ -397,7 +397,7 @@ fn policy_limit(vm: Vm*) -> int64 {
   return if (limit > 4.0e18) { NO_LIMIT } else if (limit < 0.0) { 0 } else { (int64)limit };
 }
 
-// a region ends when the function gc.region ran returns and the frame of gc.region holds its result
+// a region ends when its function returns and the frame of gc.region holds the result
 @noinline fn end_region(vm: Vm*, inst: Inst*) -> bool {
   var h = &vm->heap;
   var check: bool = h->region_end == 2;
@@ -415,6 +415,20 @@ fn policy_limit(vm: Vm*) -> int64 {
     return fail(vm, inst, "{one} {held} made in gc.region is still held after the region ends");
   }
   return true;
+}
+
+// false when joining two strings would pass the memory limit even after a collection
+@noinline fn text_room(vm: Vm*, a: Value, b: Value) -> bool {
+  var h = &vm->heap;
+  var n: int64 = str_view(h, a).length + str_view(h, b).length + 32;
+  if (heap_wants_gc(h) || heap_bytes(h) + n > h->max_bytes) {
+    collect(vm);
+  }
+  if (heap_bytes(h) + n > h->max_bytes) {
+    vm->fuel = -1;
+    vm->halt = "out of memory";
+  }
+  return vm->fuel >= 0;
 }
 
 @noinline fn maybe_collect(vm: Vm*) {
@@ -513,7 +527,7 @@ fn make_array(vm: Vm*, count: int32) {
     size = size + (if (is_str(parts[i])) { (int64)str_len(h, parts[i]) } else { 24 });
   }
   if (size > 0) {
-    out.data = malloc(size);
+    out.data = grab(size);
     out.cap = (int32)size;
   }
   for i in 0..count {
@@ -1050,6 +1064,10 @@ fn park(vm: Vm*, inst: Inst*) -> bool {
   if (failure) {
     vm->raised = RAISE_FAILURE;
   }
+  if (c->spent) {
+    vm->raised = RAISE_LIMIT;
+  }
+  c->spent = false;
   c->error = "";
   c->kind = "";
   c->data = v_nil();
@@ -1212,7 +1230,7 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
     if (heap_wants_gc(&vm->heap)) {
       collect(vm);
     }
-    return true;
+    return vm->fuel >= 0 || stop_run(vm, inst);
   }
   return native_fail(vm, inst, id);
 }
@@ -1965,7 +1983,9 @@ fn run_loop(vm: Vm*) -> bool {
           bp[inst->a] = v_num(as_num(top[0]) + as_num(top[1]));
         } else if (is_str(top[0]) && is_str(top[1])) {
           vm->sp = (int32)(top - vm->stack) + 2;
-          maybe_collect(vm);
+          if (!text_room(vm, top[0], top[1])) {
+            return stop_run(vm, inst);
+          }
           bp[inst->a] = str_concat(&vm->heap, top[0], top[1]);
         } else {
           return operand_fail(vm, inst, top[0], top[1]);
@@ -2002,7 +2022,9 @@ fn run_loop(vm: Vm*) -> bool {
           top[-1] = v_num(as_num(top[-1]) + as_num(top[0]));
         } else if (is_str(top[-1]) && is_str(top[0])) {
           vm->sp = (int32)(top - vm->stack) + 1;
-          maybe_collect(vm);
+          if (!text_room(vm, top[-1], top[0])) {
+            return stop_run(vm, inst);
+          }
           top[-1] = str_concat(&vm->heap, top[-1], top[0]);
         } else {
           return operand_fail(vm, inst, top[-1], top[0]);

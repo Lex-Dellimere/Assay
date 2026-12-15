@@ -87,6 +87,25 @@ fn cli_tests() {
     "out of memory"
   );
   cli(
+    "memory_straight",
+    "assay --memory 1 -e 'let a = \"x\".repeat(400000); let b = a + a; let c = b + b; print(1)'",
+    "1",
+    "out of memory"
+  );
+  cli("memory_fill", "assay --memory 1 -e 'print(len([].fill(20000000)))'", "1", "out of memory");
+  cli(
+    "memory_check",
+    "assay -c --memory 1 -e 'fn f(n: int) -> int {{ len(\"x\".repeat(2000000)) + n }'",
+    "0",
+    "f set aside, a call ran past the fuel, memory or depth of the check"
+  );
+  cli(
+    "task_fuel",
+    "assay --fuel 1000 -e 'fn f() -> int {{ var i = 0; for {{ i += 1 }; i }; spawn f().wait()'",
+    "1",
+    "out of fuel"
+  );
+  cli(
     "depth",
     "assay --depth 50 -e 'fn f(n: int) -> any {{ f(n + 1) }; f(0)'",
     "1",

@@ -77,7 +77,7 @@ fn apply_limits(vm: Vm*, o: Options*) {
     vm->native = false;
   }
   if (o->megabytes > 0) {
-    vm->heap.max_bytes = o->megabytes * 1048576;
+    vm->heap.max_bytes = if (o->megabytes > 8388608) { NO_LIMIT } else { o->megabytes * 1048576 };
   }
   if (o->depth > 0 && o->depth < (int64)DEFAULT_DEPTH) {
     vm->max_frames = (int32)o->depth;
@@ -95,6 +95,9 @@ fn run_text(prog: Program*, name: string, src: string, o: Options*) -> int32 {
     disassemble(prog);
   }
   var vm: Vm* = vm_new(prog);
+  apply_limits(vm, o);
+  vm->fuel = NO_LIMIT;
+  vm->native = true;
   if (!o->unchecked && !check_program(vm, proto, 0, o->check)) {
     return 1;
   }

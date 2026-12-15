@@ -262,7 +262,7 @@ fn repeat(p: Pattern*, from: int32, min: int32, max: int32, lazy: bool) {
     reject(p, "the pattern is too large");
     return;
   }
-  var body: Step* = malloc((int64)(size + 1) * sizeof(Step));
+  var body: Step* = grab((int64)(size + 1) * sizeof(Step));
   mem_copy((cstring)body, (cstring)(p->code.data + from), (int64)size * sizeof(Step));
   p->code.len = from;
   for i in 0..min {
@@ -559,7 +559,7 @@ fn compiled(c: NativeCall*) -> Regex* {
     return 0;
   }
   if (c->heap->regexes == 0) {
-    c->heap->regexes = calloc((int64)KEPT, sizeof(Regex*));
+    c->heap->regexes = grab_zero((int64)KEPT, sizeof(Regex*));
   }
   var kept: Regex** = (Regex**)c->heap->regexes;
   var at = 0;
@@ -580,11 +580,11 @@ fn compiled(c: NativeCall*) -> Regex* {
     }
     var size: int64 = (int64)p.code.len;
     var width: int64 = (int64)p.groups * 2 + 2;
-    var block: int32* = calloc(size * 3 + 4 + width + size * 2 * (width + 1), 4);
-    var copy: uint8* = malloc(source.length + 1);
+    var block: int32* = grab_zero(size * 3 + 4 + width + size * 2 * (width + 1), 4);
+    var copy: uint8* = grab(source.length + 1);
     mem_copy((cstring)copy, (cstring)source.chars, source.length);
     if (re == 0) {
-      re = calloc(1, sizeof(Regex));
+      re = grab_zero(1, sizeof(Regex));
     } else {
       free(re->source.chars);
       free(re->code);

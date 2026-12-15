@@ -21,7 +21,7 @@ fn bytes_hex(c: NativeCall*) -> bool {
     return false;
   }
   var cap: int64 = text.length * 2;
-  var buf: cstring = malloc(cap + 1);
+  var buf: cstring = grab(cap + 1);
   match (hex_encode(text, buf, cap)) {
     case Ok(done): {
       c->out = str_new_text(c->heap, done);
@@ -42,7 +42,7 @@ fn bytes_unhex(c: NativeCall*) -> bool {
   if (!str_arg(c, 0, &text)) {
     return false;
   }
-  var buf: cstring = malloc(text.length + 1);
+  var buf: cstring = grab(text.length + 1);
   match (hex_decode(text, buf, text.length)) {
     case Ok(done): {
       c->out = str_new_text(c->heap, done);
@@ -62,7 +62,7 @@ fn bytes_base64(c: NativeCall*) -> bool {
     return false;
   }
   var cap: int64 = (text.length + 2) / 3 * 4;
-  var buf: cstring = malloc(cap + 1);
+  var buf: cstring = grab(cap + 1);
   match (base64_encode(text, buf, cap)) {
     case Ok(done): {
       c->out = str_new_text(c->heap, done);
@@ -81,7 +81,7 @@ fn bytes_unbase64(c: NativeCall*) -> bool {
   if (!str_arg(c, 0, &text)) {
     return false;
   }
-  var buf: cstring = malloc(text.length + 1);
+  var buf: cstring = grab(text.length + 1);
   match (base64_decode(text, buf, text.length)) {
     case Ok(done): {
       c->out = str_new_text(c->heap, done);
@@ -221,13 +221,18 @@ fn bytes_pack(c: NativeCall*) -> bool {
   return true;
 }
 
+// every nan becomes the one quiet nan since the bits of other nans name values of the machine
+fn float_of(x: float64) -> float64 {
+  return if (x != x) { f64_from_bits(0x7FF8000000000000) } else { x };
+}
+
 fn number_of_bits(bits: uint64, word: int32) -> float64 {
   var size: int32 = SIZES[word];
   if (word == WORD_F32) {
-    return (float64)f32_from_bits((uint32)bits);
+    return float_of((float64)f32_from_bits((uint32)bits));
   }
   if (word == WORD_F32 + 1) {
-    return f64_from_bits((int64)bits);
+    return float_of(f64_from_bits((int64)bits));
   }
   if (is_unsigned(word)) {
     if (bits >= 0x8000000000000000) {

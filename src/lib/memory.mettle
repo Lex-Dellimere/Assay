@@ -1,6 +1,7 @@
 // the simulated memory of a machine and the pointers that read and write records in it
 import "std/conv";
 import "std/mem";
+import "../common/vec";
 import "../compile/bytecode";
 import "../runtime/heap";
 import "../runtime/holds";
@@ -28,7 +29,7 @@ fn page(h: Heap*, at: int64, make: bool) -> uint8* {
   if (!make) {
     return 0;
   }
-  var block: uint8* = (uint8*)malloc(PAGE);
+  var block: uint8* = (uint8*)grab(PAGE);
   for i in 0..PAGE {
     block[i] = 0;
   }
@@ -161,7 +162,7 @@ fn memory_read(c: NativeCall*) -> bool {
   if (!is_whole(n) || n < 0.0 || n > 1048576.0) {
     return bad(c, "memory.read reads 0 to 1048576 bytes");
   }
-  var buf: uint8* = (uint8*)malloc((int64)n + 1);
+  var buf: uint8* = (uint8*)grab((int64)n + 1);
   mem_read(c->heap, at, buf, (int32)n);
   c->out = adopt_str(c->heap, buf, (int32)n);
   return true;
@@ -182,7 +183,7 @@ fn memory_write(c: NativeCall*) -> bool {
 
 fn record_at(c: NativeCall*, index: int32, at: int64, out: Value*) -> bool {
   var lay: Layout = c->prog->layouts.data[c->prog->types.data[index].layout];
-  var buf: uint8* = (uint8*)malloc((int64)lay.size + 1);
+  var buf: uint8* = (uint8*)grab((int64)lay.size + 1);
   mem_read(c->heap, at, buf, lay.size);
   var next: int32 = 0;
   var status: int32 = wire_decode(c->prog, c->heap, lay, buf, lay.size, 0, out, &next);

@@ -187,7 +187,7 @@ fn net_accept(c: NativeCall*) -> bool {
 // Reads once into the buffer of the socket. Returns the byte count, 0 at the end of the stream
 // or a negative error code.
 fn fill(slot: Sock*, want: int64) -> int64 {
-  var block: uint8* = malloc(want);
+  var block: uint8* = grab(want);
   var got: int64 = sock_recv(slot->fd, block, want);
   while (got == -NET_EINTR) {
     got = sock_recv(slot->fd, block, want);

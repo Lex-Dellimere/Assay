@@ -296,7 +296,7 @@ export fn new_upval(h: Heap*, slot: int32) -> int32 {
   if (len == 0) {
     return v_str(EMPTY_STRING);
   }
-  var block: uint8* = malloc((int64)len);
+  var block: uint8* = grab((int64)len);
   mem_copy((cstring)block, (cstring)chars, (int64)len);
   return adopt_str(h, block, len);
 }
@@ -351,7 +351,7 @@ export fn str_concat(h: Heap*, a: Value, b: Value) -> Value {
   if (total == 0) {
     return v_str(EMPTY_STRING);
   }
-  var block: uint8* = malloc((int64)total);
+  var block: uint8* = grab((int64)total);
   mem_copy((cstring)block, (cstring)left.chars, left.length);
   mem_copy((cstring)block + left.length, (cstring)right.chars, right.length);
   return adopt_str(h, block, total);

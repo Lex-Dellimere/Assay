@@ -45,6 +45,7 @@ struct Pool {
   files: Vec<Source>;
   args: Vec<string>;
   session: bool;
+  interpret: bool;
   fuel: int64;
   max_bytes: int64;
   max_frames: int32;
@@ -88,6 +89,7 @@ fn machine_update(m: Machine*) {
     m->prog.modules.data[module].source = files.data[i].src;
   }
   m->files = m->files + files.len;
+  m->prog.kernels.off = g_pool.interpret;
   for i in 0..roots.len {
     var r: Source = roots.data[i];
     if (session) {
@@ -142,6 +144,7 @@ fn machine_start(m: Machine*, t: Task*, fault: Msg**) -> bool {
     vm->mods.data[k] = v_tomb();
   }
   vm->fuel = g_pool.fuel;
+  vm->native = g_pool.fuel == NO_LIMIT;
   vm->halt = "out of fuel";
   vm->max_frames = g_pool.max_frames;
   vm->call.random = 0;
@@ -336,6 +339,7 @@ export fn tasks_piece(prog: Program*, name: string, src: string, session: bool) 
   var s: Sched* = sched();
   sync_mutex_lock(&s->lock);
   g_pool.session = session;
+  g_pool.interpret = prog->kernels.off;
   g_pool.roots.push({ name: name, src: src });
   for k in prog->builtin_count + g_pool.files.len..prog->modules.len {
     g_pool.files.push({ name: prog->modules.data[k].name, src: prog->modules.data[k].source });

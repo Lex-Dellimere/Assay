@@ -199,6 +199,9 @@ fn list_fill(c: NativeCall*) -> bool {
   if (count < 0 || count > 134217728) {
     return bad(c, "cannot make an array of {count} items");
   }
+  if (!room(c, (int64)count * 8)) {
+    return false;
+  }
   var out: int32 = new_array(c->heap, count);
   var item: Value = if (c->argc > 1) { c->args[1] } else { v_nil() };
   for i in 0..count {

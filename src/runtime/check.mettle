@@ -26,11 +26,13 @@ const TRY_NO_VALUES: int32 = 0;
 const TRY_RAN: int32 = 1;
 const TRY_STOPPED: int32 = 2;
 const TRY_NO_PARAMS: int32 = 3;
+const TRY_SPENT: int32 = 4;
 
 const MAX_TOTAL: int64 = 1000000000000;
 
 // `lit_first` and `lit_count` are the literals of the function being tried.
 struct Checker {
+  depth: int32;
   vm: Vm*;
   lit_first: int32;
   lit_count: int32;
@@ -515,6 +517,7 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
   var h = &vm->heap;
   var proto: Proto* = proto_of_fun(vm, f);
   var argc: int32 = proto->arity;
+  vm->max_frames = if (must_hold) { ck->depth } else { CHECK_DEPTH };
   var lists: int32[16];
   var args: Value[16];
   if (argc > 16) {
@@ -546,7 +549,10 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
       ck->calls = ck->calls - 1;
       continue;
     }
-    if (!ok && (vm->raised == RAISE_LIMIT || vm->raised == RAISE_SKIP)) {
+    if (!ok && vm->raised == RAISE_LIMIT) {
+      return TRY_SPENT;
+    }
+    if (!ok && vm->raised == RAISE_SKIP) {
       return TRY_STOPPED;
     }
     if (!ok && (vm->raised == RAISE_FAULT || must_hold)) {
@@ -757,7 +763,7 @@ fn hostile_length(n: int32, s: Step, at: int32, len: int32) -> float64 {
 fn poked_cases(ck: Checker*, index: int32, from: uint8*, len: int32, s: Step, at: int32) -> bool {
   var ok = true;
   for n in 0..4 {
-    var copy: uint8* = malloc((int64)len + 1);
+    var copy: uint8* = grab((int64)len + 1);
     mem_copy((cstring)copy, (cstring)from, (int64)len);
     wire_poke(copy + (at - s.offset), s, hostile_length(n, s, at, len));
     ok = ok && survives(ck, index, copy, len);
@@ -873,6 +879,9 @@ fn function_line(ck: Checker*, i: int32, got: int32, calls: int32) -> string {
   if (got == TRY_STOPPED) {
     return "{name} set aside, it needs the world outside the program";
   }
+  if (got == TRY_SPENT) {
+    return "{name} set aside, a call ran past the fuel, memory or depth of the check";
+  }
   if (got == TRY_NO_PARAMS) {
     return "{name} not tried, it has no parameters";
   }
@@ -919,6 +928,7 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
   }
   vm->native = native && !vm->prog->coverage;
   ck.vm = vm;
+  ck.depth = depth;
   ck.functions = 0;
   ck.claims = 0;
   ck.calls = 0;

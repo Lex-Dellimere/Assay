@@ -157,6 +157,16 @@ export fn show_value(h: Heap*, v: Value) -> Value {
 }
 
 // Fails a native with a fault: the caller passed something the native does not take.
+// false with the fault out of memory when n more bytes would pass the memory limit
+export fn room(c: NativeCall*, n: int64) -> bool {
+  if (heap_bytes(c->heap) + n <= c->heap->max_bytes) {
+    return true;
+  }
+  c->spent = true;
+  c->plain = true;
+  return bad(c, "out of memory");
+}
+
 @noinline export fn bad(c: NativeCall*, reason: string) -> bool {
   c->error = reason;
   return false;

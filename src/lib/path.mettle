@@ -1,5 +1,6 @@
 // The path module.
 import "std/mem";
+import "../common/vec";
 import "std/path";
 import "../compile/bytecode";
 import "../runtime/heap";
@@ -28,7 +29,7 @@ fn path_join_(c: NativeCall*) -> bool {
       return false;
     }
     var cap: int64 = cur.length + next.length + 3;
-    var buf: uint8* = malloc(cap);
+    var buf: uint8* = grab(cap);
     var n: int64 = path_join(cur, next, buf, cap);
     if (i > 0) {
       free(cur.chars);
@@ -49,7 +50,7 @@ fn path_clean_(c: NativeCall*) -> bool {
     return false;
   }
   var cap: int64 = text.length + 3;
-  var buf: uint8* = malloc(cap);
+  var buf: uint8* = grab(cap);
   var out = "";
   out.chars = buf;
   out.length = path_clean(text, buf, cap);

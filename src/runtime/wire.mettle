@@ -2,6 +2,7 @@
 // steps of the layout.
 import "std/math";
 import "std/mem";
+import "../common/vec";
 import "../compile/bytecode";
 import "calc";
 import "heap";
@@ -77,7 +78,7 @@ struct Encoder {
 fn reserve(e: Encoder*, end: int32) {
   if (end > e->cap) {
     var cap: int32 = if (end > e->cap * 2) { end } else { e->cap * 2 };
-    e->buf = realloc(e->buf, (int64)cap);
+    e->buf = regrab(e->buf, (int64)cap);
     mem_zero((cstring)e->buf + e->cap, (int64)(cap - e->cap));
     e->cap = cap;
   }

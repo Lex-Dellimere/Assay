@@ -110,3 +110,9 @@ assert(
     "Expected a short string to fail"
 )
 assert(try bytes.unpack("", "a") catch e { e.data } == "syntax", "Expected a long string to fail")
+
+let odd = bytes.unpack("f64", "\xff\xff\xff\xff\x00\x00\xfc\xff")[0]
+assert(odd != odd, "Expected the bits of a nan to give a plain nan")
+assert(str(odd) == "nan", "Expected a nan to print as nan")
+let thin = bytes.unpack("f32", "\xff\xff\xff\xff")[0]
+assert(thin != thin, "Expected the bits of a short nan to give a plain nan")
