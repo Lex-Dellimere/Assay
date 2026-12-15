@@ -78,6 +78,11 @@ The value of a function is the last expression of its body, and `return value` l
 A call passes exactly the arguments the function names, less those with a default. A function
 without a name is a value you can pass.
 
+A function with a name at the top level of a file gives a type to each parameter and to its
+result. `-> nil` is the result of a function that is called for what it does, and `any` lets
+every value through. A function without a name, or inside another function, may leave its
+types out.
+
 ## Choosing and repeating
 
 `when` gives the value of the first arm whose test is `true`.
@@ -108,8 +113,10 @@ up to `b` and stops before it. `for test { }` repeats while the test holds.
 ## Saying what a function takes
 
 A type after a parameter says what the function accepts, and a type after `->` says what it
-gives back. The kinds are `num`, `int`, `str`, `bool`, `array`, `map`, `fn` and `any`, and
-`int?` also lets `nil` through. `type` gives a name to a kind with a condition on it.
+gives back. The kinds are `num`, `int`, `str`, `bool`, `array`, `map`, `fn`, `object` and
+`any`, and `int?` also lets `nil` through. `[num]` is an array whose items are all numbers,
+and `[str: int]` is a map with string keys and whole number values. `type` gives a name to a
+type with a condition on it.
 
 ```assay
 type nat = int where it >= 0
@@ -121,20 +128,68 @@ fn fact(n: nat) -> nat {
     }
 }
 
+fn total(prices: [str: nat]) -> nat {
+    var sum = 0
+    for name in prices { sum += prices[name] }
+    return sum
+}
+
 check fact(5) == 120
 check all n: nat -> fact(n + 1) == (n + 1) * fact(n)
 
-print(fact(10))
+print(fact(10), total(["tea": 4, "rice": 12]))
 ```
 
 `check` states a fact about the program. `check all` states one for every small value of its
 types.
 
+A choice names the alternatives of a type. Each alternative is a constant that holds its own
+name, so `locked` prints as `locked`. `when s, e { }` reads two subjects, and each arm gives a
+pattern for each. When the subjects are choices or booleans and the arms have no `else`, the
+arms must answer every combination, or the program does not start.
+
+```assay
+type state = locked | unlocked
+type event = coin | push
+
+fn step(s: state, e: event) -> state {
+    when s, e {
+        locked, coin -> unlocked
+        unlocked, coin -> unlocked
+        any, push -> locked
+    }
+}
+
+print(step(locked, coin), step(unlocked, push))
+```
+
+With the arm `unlocked, coin` left out the loader stops with the combination that nothing
+answers:
+
+```text
+turnstile.as:5:5: error: step does not answer unlocked, coin
+```
+
+A function may say what it needs and what it gives. `where` is a test on the parameters, and
+`gives r:` names the result and tests it. A call that breaks the `where` is a fault at the
+call, and a result that breaks the `gives` is a fault in the function.
+
+```assay
+fn clamp(x: num, lo: num, hi: num) -> num
+    where lo <= hi
+    gives r: lo <= r and r <= hi
+{
+    when { x < lo -> lo, x > hi -> hi, else -> x }
+}
+
+print(clamp(15, 0, 10), clamp(-4, 0, 10), clamp(7, 0, 10))
+```
+
 ## What happens before the program runs
 
 ```mermaid
 flowchart LR
-  load["load<br/>syntax, names, kinds"]
+  load["load<br/>syntax, names, types, cases"]
   check["check<br/>each function on small values,<br/>each check"]
   load ==> check ==> run["run"]
   load -. error .-> stop["the program does not start"]
@@ -143,8 +198,10 @@ flowchart LR
 
 The loader calls every function whose parameters all have types, with small values of those
 types: 0, 1, -1, 2, 3 and 10 for `int`, the empty array and a few short ones for `array`, and
-so on. A call that ends in a fault stops the program from starting, and the error shows the
-call.
+so on. Each number and string that the function writes in its body joins them, so that a
+branch for `n == 4041` is tried with 4041. A call that ends in a fault stops the program from
+starting, and the error shows the call. A call that breaks the `where` of the function is
+left out.
 
 This program is wrong for the empty array:
 
@@ -167,16 +224,25 @@ half.as:1:31: error: index 0 is out of range (it is empty)
 It never printed 4. The fix is to say what the function needs:
 
 ```assay
-type filled = array where len(it) > 0 and it.all(fn (x) { type(x) == "number" })
+type filled = [num] where len(it) > 0
 
 fn half(xs: filled) -> num { xs[0] / 2 }
 
 print(half([8, 2]))
 ```
 
-A function with no types on its parameters is not tried, so its mistakes show only when that
-line runs. `assay -c file.as` runs the load and the check and prints how many functions it
-tried.
+A function with a parameter of type `any`, `fn` or `object` is not tried, so its mistakes show
+only when that line runs. `assay -c file.as` runs the load and the check and prints what became
+of each function: checked with a number of calls, not tried and why, or set aside because it
+needs the world outside the program. It also names each `when` arm that no call reached, so a
+branch that the small values never take is visible.
+
+```text
+sign checked with 6 calls
+answer not tried, it has no parameters
+coverage.as:7:9: no call reached this when arm
+checked 3 functions and 0 checks with 24 calls
+```
 
 ## Describing data
 

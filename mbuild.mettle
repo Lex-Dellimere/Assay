@@ -204,6 +204,7 @@ fn project() {
   example("sort");
   example("words");
   example("average");
+  example("clamp");
   example("packet");
   example("frame");
 

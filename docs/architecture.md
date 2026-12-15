@@ -10,7 +10,7 @@ flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
   lib["lib/<br/>core modules, which need no system,<br/>and world modules, which reach it"]
   lib ==> runtime
-  compile["compile/<br/>bytecode, compiler, disasm"] ==> frontend & runtime
+  compile["compile/<br/>typing, layout, sizes, infer, cover,<br/>bytecode, compiler, disasm"] ==> frontend & runtime
   frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common
   runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common
   common["common/<br/>vec, interner, diag,<br/>files, numtext, near"]
@@ -24,7 +24,8 @@ text that the build embeds in the binary.
 ```mermaid
 flowchart LR
   source[".as text"] ==> lexer ==> parser ==> ast["node arena"]
-  ast ==> compiler ==> program["functions, constants,<br/>shapes, modules"]
+  ast ==> typing["typing<br/>types, tests, layouts"] ==> infer["infer<br/>kinds, cases"]
+  infer ==> compiler ==> program["functions, constants,<br/>shapes, modules"]
   program ==> check["check pass"] ==> vm["run"]
 ```
 
@@ -32,6 +33,13 @@ The lexer marks each token that starts a line. The parser ends a statement at su
 unless the rules of [lines](reference.md#lines) say that the line goes on. It reads a `when`
 that starts a statement with a statement in each arm, and makes it give a value when it ends
 a block whose value is used.
+
+A `when a, b` becomes one `when` whose arm tests compare each subject with its pattern, and
+the arm keeps its patterns for the case check. A subject that is no name is read once into a
+hidden `let`. `where` and `gives` on a function become `Needs` statements in the body: one
+before it for the `where`, and for the `gives` a hidden `let` of the result, its `Needs` and
+the return, at each `return` and at the end of the body. The parser records the first node of
+each function, so that the nodes between it and the function node are the text of its body.
 
 The parser stores every node in one arena. A node refers to its children by index, and a list
 of children is a span of a shared array. The compiler compiles a module the first time an
@@ -71,6 +79,22 @@ operands and the source line and column.
   both, under a handler that sets it aside when a check cannot finish it. Any other statement
   is jumped over in the check pass, and a `check` is jumped over in the run.
 
+## Types
+
+`typing` runs between the parser and the kind pass. It gives each guard a code that the
+machine reads: a kind, or a type of the program's table. A table entry is a named type, a
+record, a layout leaf, the sized `bytes(n)` and `[T; n]`, a `[T]` list or a `[K: V]` dict. A
+type with a `where`, a record with a field that has a test, and a list or dict of such types
+get a hidden function that runs the tests, which the compiler places in front of the unit's own
+statements. The machine tests kinds itself and calls that function for the rest. A choice
+adds a constant for each alternative and keeps its alternatives in the table of the program.
+
+`infer` walks each unit and works out what each expression can be. It reports only what is
+certain. For a `when` with subjects it asks `cover` whether some combination of the
+alternatives of the choices and booleans that the subjects have is answered by no arm. A
+function with a name at the top level that lacks a type for a parameter or its result is an
+error of `typing`.
+
 ## Values
 
 A value is one 64 bit word. A float64 is stored as it is. Every other kind is a quiet NaN with
@@ -109,8 +133,17 @@ call gets 200000 units of fuel and 1000 frames.
 
 After the definitions have run, the checker reads the guards the compiler stored with each
 function, builds the small values of each guard in the heap, and calls the function through
-the same call path a program uses. It then runs each `check`, clears the globals and the
-modules the pass loaded, and hands the machine to the run.
+the same call path a program uses. The numbers and strings in the text of the function, which
+the compiler kept with it, join the small values of the parameters that take them. The
+combinations are visited with a stride that has no factor of their count, so that each
+parameter changes from call to call. A call whose arguments break the `where` of the function
+ends with its own kind of error, and the checker leaves that call out. It then runs each
+`check`, clears the globals and the modules the pass loaded, and hands the machine to the run.
+
+With `-c` the compiler adds a `Reach` instruction at the start of each `when` arm of a
+function of the top level, and the pass runs without machine code, so that every call goes
+through those instructions. The checker prints what became of each function and the arms that
+no call reached.
 
 ## Objects and maps
 

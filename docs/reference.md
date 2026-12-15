@@ -15,7 +15,8 @@ program through [`os.args`](lib/os.md).
 
 - `-e CODE` runs the code given on the command line.
 - `-i` reads lines and runs each one. A line that leaves a bracket open goes on with the next.
-- `-c` runs the check pass, prints what it checked and does not run the program.
+- `-c` runs the check pass, prints what it did with each function and which `when` arms no
+  call reached, and does not run the program.
 - `-u` runs the program without the check pass.
 - `-d` prints the bytecode and does not run the program. `-r` runs it as well.
 - `--no-native` runs every function in the interpreter.
@@ -34,7 +35,7 @@ The exit status is 0 when the program ends, 1 when it has an error, the number g
 ```mermaid
 flowchart LR
   text["source text"] ==> load["load<br/>syntax, names, imports"]
-  load ==> check["check pass<br/>guards on small values,<br/>check statements"]
+  load ==> check["check pass<br/>functions on small values,<br/>check statements"]
   check ==> run["run"]
   load -. error .-> stop["print the error, status 1"]
   check -. error .-> stop
@@ -44,10 +45,12 @@ Loading reads the file and every module it imports. An unknown name, a name defi
 name that is never used, an assignment to a constant and an import that leads back to its own
 file are errors here, before any line runs.
 
-Loading also works out the kind of each value it can, from literals and guards. An operation
+Loading also works out the kind of each value it can, from literals and types. An operation
 that is a fault for those kinds is a load error: `"a" + 1`, a call with the wrong number of
-arguments, or a string passed to a parameter guarded `int`. A guard that loading has shown
-to hold is not tested again when the program runs.
+arguments, or a string passed to a parameter of type `int`. A type that loading has shown
+to hold is not tested again when the program runs. A `when` over choices or booleans that
+leaves a combination unanswered, and a function at the top level with no type for a parameter
+or its result, are load errors as well.
 
 The error for an unknown name or type ends with the closest visible name, as in
 `unknown name 'totl', did you mean 'total'?`. The fault for a missing property, method or
@@ -185,6 +188,11 @@ parameters before it. Parameters with a default come last.
 
 `o.f(x)` calls `f` with `self` set to `o`. In any other call `self` is `nil`.
 
+A function with a name at the top level of a file gives a [type](#types) to every parameter
+and to its result. `-> nil` is the result type of a function called for what it does, and
+`any` lets every value through. A function without a name, or inside another function, may
+leave its types out. A missing type is an error before the program starts.
+
 ```assay
 fn greet(name: str, mark: str = "!") -> str { "hello " + name + mark }
 
@@ -198,10 +206,10 @@ next()
 print(greet("ann"), greet("bob", "?"), next())
 ```
 
-## Guards
+## Types
 
-A guard says what a parameter or a result must be. It follows the name of a parameter after
-`:`, and the closing parenthesis after `->` for the result.
+A type says what a parameter, a result or a field must be. It follows the name of a parameter
+after `:`, and the closing parenthesis after `->` for the result.
 
 ```assay
 type nat = int where it >= 0
@@ -209,22 +217,66 @@ type nat = int where it >= 0
 fn half(n: num) -> num { n / 2 }
 fn repeat(text: str, times: nat = 2) -> str { text.repeat(times) }
 fn size(text: str?) -> int { when { text == nil -> 0, else -> len(text) } }
+fn total(prices: [str: nat]) -> nat {
+    var sum = 0
+    for name in prices { sum += prices[name] }
+    return sum
+}
+fn longest(words: [str]) -> int {
+    var best = 0
+    for w in words { when { len(w) > best -> { best = len(w) } } }
+    return best
+}
 
-print(half(5), repeat("ab"), size(nil))
+print(half(5), repeat("ab"), size(nil), total(["tea": 4, "rice": 12]), longest(["a", "abc"]))
 ```
 
-A guard is one of these kinds, or the name of a type:
+A type is one of these, or the name of a type:
 
 - `num` is a number and `int` a number without a fraction.
 - `str`, `bool`, `array`, `map`, `object`, `fn` and `nil` name the other kinds of value.
 - `any` lets every value through.
-- `type name = guard where test` at the top level of a file names a type. A value passes
-  when it passes the guard and the test gives `true` for it. The test names the value `it`,
-  and `where test` may be left out. `nat` above is one.
-- `?` after a guard also lets `nil` through, as in `str?`.
+- `[T]` is an array whose items are all of the type `T`, and `[K: V]` is a map whose keys are
+  of the type `K` and whose values are of the type `V`. `T` may be any type, so `[[int]]` is
+  an array of arrays of whole numbers.
+- `type name = T where test` at the top level of a file names a type. A value passes when it
+  passes `T` and the test gives `true` for it. The test names the value `it`, and `where test`
+  may be left out. A narrowed type may be narrowed again, and a value of the narrower type is
+  a value of the wider one.
+- `type state = locked | unlocked` is a [choice](#choices).
+- `?` after a type also lets `nil` through, as in `str?`.
 
-A call with an argument that fails its guard is a fault at the call. A result that fails its
-guard is a fault in the function.
+A call with an argument that fails its type is a fault at the call. A result that fails its
+type is a fault in the function. The type of every item of an array or map is tested when the
+array or map passes a parameter or a result, so a value that someone changes later is tested
+again at the next call.
+
+## Conditions of a function
+
+`where` after the result type is a test on the parameters, and `gives` is a test on the
+result. Each may be left out, and each may stand on a line of its own before the body.
+
+```assay
+fn clamp(x: num, lo: num, hi: num) -> num
+    where lo <= hi
+    gives r: lo <= r and r <= hi
+{
+    when { x < lo -> lo, x > hi -> hi, else -> x }
+}
+
+print(clamp(15, 0, 10), clamp(-4, 0, 10))
+```
+
+- A call that breaks the `where` is a fault at the call, as in `clamp needs lo <= hi`. The
+  check pass skips the combinations of small values that break it.
+- `gives r: test` names the result `r`. A result that breaks the test is a fault in the
+  function, as in `the result of clamp breaks lo <= r and r <= hi`. The test runs at each
+  `return` and at the end of the body, and may read the parameters. The name `r` follows the
+  rules of every name: no name that is already visible may be used for it.
+- A test must be `true` or `false`.
+- A function with these tests still runs as machine code when its tests pass the test for
+  [native code](#native-code). Machine code that breaks a test gives up, and the interpreter
+  runs the call again and raises the fault.
 
 ## The check pass
 
@@ -233,7 +285,7 @@ Before a program runs, the loader runs its definitions and checks them.
 ```mermaid
 flowchart TB
   defs["run each let and fn of the top level<br/>of the file and of its modules"] ==> funs
-  funs["for each function with a guard on every parameter:<br/>call it with small values"]
+  funs["for each function with a type on every parameter:<br/>call it with small values"]
   funs ==> checks
   checks["run each check statement"] ==> verdict{"any fault?"}
   verdict == no ==> start["start the program from a clean state"]
@@ -243,21 +295,43 @@ flowchart TB
 - A `let` and an `fn` of the top level run. A `var` and any other statement of the top level
   wait for the run, and a `var` of the top level has no value during the pass.
 - A function is tried when a `let` or an `fn` of the top level defines it, it has a parameter,
-  and each parameter has a guard other than `any`, `fn` and `object`.
+  and each parameter has a type other than `any`, `fn` and `object`.
 - The small values of `bool` are `false` and `true`. Of `int`: 0, 1, -1, 2, 3 and 10. Of
   `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
   `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
-  `["a": 1, "b": "x"]`. A named type takes the small values of its guard and keeps those its
-  test gives `true` for. The small values of an integer type with a layout also hold the least
-  and the greatest number of its range.
-- A function runs on every combination of its small values, up to 240 calls spread evenly
-  over the combinations.
+  `["a": 1, "b": "x"]`.
+- The small values of `[T]` are the empty array and the arrays of one and of two small values
+  of `T`. Those of `[K: V]` are the empty map and the maps of one and of two keys, each with
+  a small value of `V`.
+- The small values of a record type are the combinations of the small values of its fields,
+  up to 240 spread evenly. Those of a choice are its alternatives. A named type takes the
+  small values of its type and keeps those its test gives `true` for. The small values of an
+  integer type with a layout also hold the least and the greatest number of its range.
+- Each number that a function writes in its body joins the small values of its `int` and
+  `num` parameters, with the number one below it and the number one above it. An `int`
+  takes whole numbers only. Each string that a function writes joins the small values of its
+  `str` parameters. So `n == 4041` in a body makes the pass try 4040, 4041 and 4042.
+- A function runs on up to 240 combinations of its small values, spread evenly over all of
+  them, so that each parameter takes many of its values.
 - A call that ends in a fault fails the check. A call that raises a failure with `error`
-  passes, since a failure is an answer a caller can catch.
+  passes, since a failure is an answer a caller can catch. A call whose arguments break the
+  `where` of the function is left out.
 - A call that needs the world outside the program is set aside: reading input, a file, the
   clock, the environment, a random number, or a `var` of the top level. So is a call that
   takes more than 200000 calls and loop passes. `print` and the output functions of `io`
   print nothing during the pass.
+
+`assay -c` lists each function of the file and what became of it, then each `when` arm and
+each `else` of a checked function that no call reached, then the totals.
+
+```text
+sign checked with 6 calls
+answer not tried, it has no parameters
+same not tried, the parameter 'x' is any
+load set aside, it needs the world outside the program
+coverage.as:7:9: no call reached this when arm
+checked 3 functions and 0 checks with 24 calls
+```
 
 `check` states a fact about the program. It stands at the top level and is skipped when the
 program runs.
@@ -274,10 +348,10 @@ print(fact(10))
 
 - `check expression` fails unless the expression gives `true`. When the expression is an
   `==`, the error prints both sides.
-- `check all a: guard, b: guard -> expression` fails unless the expression gives `true` for
-  every combination of the small values of the guards.
+- `check all a: type, b: type -> expression` fails unless the expression gives `true` for
+  every combination of the small values of the types.
 
-With the guard `n: int` in place of `n: nat`, the same program does not start:
+With the type `n: int` in place of `n: nat`, the same program does not start:
 
 ```text
 fact.as:2:4: error: fact(-1) fails
@@ -317,7 +391,7 @@ print(p, u.name, p == point { x: 5, y: 2 })
 - Two records are equal when they have the same type and equal fields. A record prints as
   `point { x: 5, y: 2 }`, with strings quoted.
 - A record is an object with a shape of its own and no trait. A name of a record type is a
-  guard like any other, and a record is a value of the kind `object`.
+  type like any other, and a record is a value of the kind `object`.
 - A record type may have a `where` test after its braces or after `big` and `little`. The
   test names the record `it`. It runs when a record is made, decoded or passed to a parameter
   of that type.
@@ -326,7 +400,39 @@ print(p, u.name, p == point { x: 5, y: 2 })
 
 ## Choices
 
-A choice gives a number to each alternative and names the type that holds the numbers.
+A choice names the alternatives of a type. Without numbers, each alternative is a constant of
+the file that holds the string of its name.
+
+```assay
+type state = locked | unlocked
+type event = coin | push
+
+fn step(s: state, e: event) -> state {
+    when s, e {
+        locked, coin -> unlocked
+        unlocked, coin -> unlocked
+        any, push -> locked
+    }
+}
+
+print(locked, step(locked, coin), step(unlocked, push))
+```
+
+- `locked` prints as `locked`, and the type `state` holds exactly the strings `"locked"` and
+  `"unlocked"`. No name may be an alternative of two choices in one file.
+- `when a, b { p, q -> value }` tests each arm against the subjects in order. A pattern is a
+  literal or the name of a constant, which is compared with `==`, or `any`, which matches
+  everything. `else` stands for `any` for every subject. Each arm gives one pattern for each
+  subject, and a subject that is no name is read once.
+- When every subject has a choice or `bool` for its type, and the arms have no `else`, the
+  arms must answer every combination. A combination that no arm answers is an error before
+  the program starts that names it, as in `step does not answer unlocked, push`. The type of a
+  subject is known when it is a parameter, a field of a record, a call of a function with a
+  result type, or a `let` of one of these. With a subject of any other type the arms are
+  not counted, and a `when` with no true arm is the fault it is for any `when`.
+
+A choice with numbers gives a number to each alternative and names the type that holds the
+numbers.
 
 ```assay
 type kind = ping: 1 | pong: 2 | data: 3 as u8
@@ -343,8 +449,8 @@ print(try head.decode("\x04\x00\x09") catch e { e.data })
   test that `it` is the number of an alternative, so it has the layout of that type and may
   be a field of a record.
 - Decoding bytes that hold no alternative fails with the data `"range"`.
-- The items of an array cannot have a type with a test of its own, so a choice is not an
-  item type.
+- The items of an array with a size, as in `[T; n]`, cannot have a type with a test of its
+  own, so a choice is not such an item type.
 
 ## Types that have a layout
 
@@ -563,6 +669,8 @@ Each of these gives a value and can stand where a value is expected.
   whose test is `true`, or of the `else` arm, which stands last. A test must be a boolean, and
   a value is an expression or a block. The arms stand one on a line or with commas between
   them. A `when` with no true arm and no `else` is a fault.
+- `when a, b { p, q -> value }` reads the subjects `a` and `b` and tests the patterns of each
+  arm against them in order, as [choices](#choices) describe.
 - `for x in seq { }` runs the body for each item of an array, each byte of a string or each
   key of a map. `for i, x in seq { }` also gives the index, or the key with its value for a
   map. `for i in a..b { }` counts from `a` up to `b`, and never reaches `b`.
@@ -597,7 +705,7 @@ print(grade(72), steps, first)
 
 - `let a = 1, b = 2` and `var a = 1` define names. A [pattern](#patterns) can stand in the
   place of a name.
-- `fn name(a, b) { }` defines a function under its name.
+- `fn name(a: type, b: type) -> type { }` defines a function under its name.
 - `return expr` leaves the function and `break expr` leaves the loop with a value for it.
   Each gives `nil` when the expression is left out. `continue` starts the next pass.
 - `check expr` states a fact for the check pass.
@@ -616,7 +724,7 @@ An error is one of two kinds.
 ```mermaid
 flowchart LR
   failure["failure<br/>error(...), a missing file,<br/>text that is not JSON"]
-  fault["fault<br/>a bad index, a wrong kind,<br/>a broken guard, assert"]
+  fault["fault<br/>a bad index, a wrong kind,<br/>a broken type, assert"]
   failure ==> caught["try catches it"]
   fault ==> ends["the program ends"]
 ```
@@ -650,10 +758,10 @@ with a caret under the column, and one line for each active call.
 
 ## Native code
 
-A function that only computes with numbers runs as machine code on x86-64 Linux. The guards
-say that it does, so a function with guards runs faster than one without.
+A function that only computes with numbers runs as machine code on x86-64 Linux. The types
+say that it does, so a function with types runs faster than one without.
 
-- The function is bound by a `let` or an `fn` of the top level, each parameter has the guard
+- The function is bound by a `let` or an `fn` of the top level, each parameter has the type
   `num` or `int`, and its body uses number literals, its parameters, its own `let` and `var`
   names, arithmetic, comparisons, `and or not`, `when`, blocks, `return`, `for` over a range,
   `for` with a test, `break`, `continue` and calls to functions of the same kind.
@@ -753,7 +861,7 @@ every comment and every line break, so each line holds what its author put on it
   `->`. One space stands inside `{ }`, also when the braces are empty.
 - No space stands inside `( )` and `[ ]`, around `.` and `..`, between a function and the
   `(` of its call, between a value and the `[` of its index, after a unary `-` or `~`, or
-  before the `?` of a guard. `- -a` keeps its space.
+  before the `?` of a type. `- -a` keeps its space.
 - No line ends with a space, no two blank lines follow each other, no blank line starts or
   ends the file, and the file ends with one line break.
 - A comment keeps its text. One space parts it from the code on its line.

@@ -13,7 +13,7 @@ collector and provides the same luxuries as [mettle](https://github.com/The-Mett
 a programmable AST, reflection and so on. The language there for does not depend on libc or any other component other than mettle, and mettle has no dependencies. What I write with assay are system scripts, rule sets (firewalls, config...), program verifications, and general netcode. Once the basic implementation is complete I will be orienting this language towards the general embedded space as an addition to mettle and using it as a protocol to be executed by mettle. This means the how i use Assay will be with it embedded within mettle code much like Lua to C.
 
 # Coming Soon
-A few things are left implement. Types `[T]`, choices without numbers (`type state = locked | unlocked`), `when` over subjects with every case required, `where` and `gives` on functions, required types, and a more intelligent check pass. `Namespaces`, `lazy`, `static`, and the collector module, macros, and replacing `objects` with `records`. Then a fixed tier that allocates nothing, with types defined from bits, regions and `once` for cleanup, description and implementation files, pointers into simulated memory, and `assay build`
+A few things are left implement. `Namespaces`, `lazy`, `static`, and the collector module, macros, and replacing `objects` with `records`. Then a fixed tier that allocates nothing, with types defined from bits, regions and `once` for cleanup, description and implementation files, pointers into simulated memory, and `assay build`
 
 ## Build
 

@@ -2,10 +2,12 @@
 
 Run one with `assay examples/NAME.as`.
 
-## Checks and guards
+## Checks and types
 
-- [average.as](average.as) keeps the empty list out with a guard.
-- [turnstile.as](turnstile.as) is a state machine with checks that hold for every state.
+- [average.as](average.as) keeps the empty list out with a type.
+- [clamp.as](clamp.as) holds a test on the arguments and one on the result of a function.
+- [turnstile.as](turnstile.as) is a state machine over choices, with every case answered and
+  checks that hold for every state.
 - [mandelbrot.as](mandelbrot.as) draws the Mandelbrot set with a function that runs as
   machine code.
 

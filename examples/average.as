@@ -1,6 +1,6 @@
-# a guard keeps the empty list out, so the division is always by a count above zero
+# a type keeps the empty list out, so the division is always by a count above zero
 
-type numbers = array where len(it) > 0 and it.all(fn (x) { type(x) == "number" })
+type numbers = [num] where len(it) > 0
 
 fn average(xs: numbers) -> num { xs.fold(fn (sum, x) { sum + x }, 0) / len(xs) }
 
