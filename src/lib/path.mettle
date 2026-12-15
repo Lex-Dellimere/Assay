@@ -1,0 +1,151 @@
+// The path module.
+import "std/mem";
+import "std/path";
+import "../compile/bytecode";
+import "../runtime/heap";
+import "../runtime/natives";
+import "../runtime/value";
+
+fn view(text: string, from: int64, to: int64) -> string {
+  var out: string;
+  out.chars = text.chars + from;
+  out.length = to - from;
+  return out;
+}
+
+fn give(c: NativeCall*, text: string) {
+  c->out = str_new_text(c->heap, text);
+}
+
+fn path_join_(c: NativeCall*) -> bool {
+  var cur = "";
+  for i in 0..c->argc {
+    var next = "";
+    if (!str_arg(c, i, &next)) {
+      if (i > 0) {
+        free(cur.chars);
+      }
+      return false;
+    }
+    var cap: int64 = cur.length + next.length + 3;
+    var buf: uint8* = malloc(cap);
+    var n: int64 = path_join(cur, next, buf, cap);
+    if (i > 0) {
+      free(cur.chars);
+    }
+    cur.chars = buf;
+    cur.length = n;
+  }
+  give(c, cur);
+  if (c->argc > 0) {
+    free(cur.chars);
+  }
+  return true;
+}
+
+fn path_clean_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  var cap: int64 = text.length + 3;
+  var buf: uint8* = malloc(cap);
+  var out = "";
+  out.chars = buf;
+  out.length = path_clean(text, buf, cap);
+  give(c, out);
+  free(buf);
+  return true;
+}
+
+fn path_is_abs_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  c->out = v_bool(path_is_abs(text));
+  return true;
+}
+
+fn path_dir_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  give(c, path_dir(text));
+  return true;
+}
+
+fn has_name(text: string) -> bool {
+  for i in 0..text.length {
+    if (text[i] != '/') {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn path_name_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  if (has_name(text)) {
+    give(c, path_base(text));
+  } else {
+    give(c, "");
+  }
+  return true;
+}
+
+fn path_stem_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  give(c, path_stem(text));
+  return true;
+}
+
+fn path_ext_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  give(c, path_ext(text));
+  return true;
+}
+
+fn path_parts(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  var out: int32 = new_array(c->heap, 0);
+  c->out = v_obj(out);
+  if (path_is_abs(text)) {
+    array_push(c->heap, out, str_new_text(c->heap, "/"));
+  }
+  var start: int64 = 0;
+  for i in 0..text.length + 1 {
+    if (i == text.length || text[i] == '/') {
+      if (i > start) {
+        array_push(c->heap, out, str_new_text(c->heap, view(text, start, i)));
+      }
+      start = i + 1;
+    }
+  }
+  return true;
+}
+
+export fn natives_path(p: Program*) {
+  module_add(p, "path");
+  member_fn(p, "join", &path_join_);
+  member_fn(p, "dir", &path_dir_);
+  member_fn(p, "name", &path_name_);
+  member_fn(p, "stem", &path_stem_);
+  member_fn(p, "ext", &path_ext_);
+  member_fn(p, "parts", &path_parts);
+  member_fn(p, "clean", &path_clean_);
+  member_fn(p, "is_abs", &path_is_abs_);
+}

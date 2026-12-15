@@ -1,0 +1,245 @@
+// The sys module: facts about the machine and the process.
+import "std/conv";
+import "std/fs";
+import "std/mem";
+import "std/process";
+import "../compile/bytecode";
+import "../common/files";
+import "../runtime/heap";
+import "../runtime/maps";
+import "../runtime/natives";
+import "../runtime/value";
+import "sys";
+import "sysnum_x86_64" if x86_64;
+import "sysnum_aarch64" if aarch64;
+
+// Reads a small file. A true result means `out` is a block that the caller frees.
+fn slurp(path: string, out: string*) -> bool {
+  match (read_file(path)) {
+    case Ok(text): {
+      *out = text;
+      return true;
+    }
+    case Err(code): {
+      return false;
+    }
+  }
+}
+
+@noinline fn unreadable(c: NativeCall*, path: string) -> bool {
+  return refuse(c, "io", "cannot read {path}");
+}
+
+fn give_file(c: NativeCall*, path: string) -> bool {
+  var text = "";
+  if (!slurp(path, &text)) {
+    return unreadable(c, path);
+  }
+  c->out = str_new_text(c->heap, str_trim(text));
+  free(text.chars);
+  return true;
+}
+
+fn mach_host(c: NativeCall*) -> bool = give_file(c, "/proc/sys/kernel/hostname");
+
+fn mach_kernel(c: NativeCall*) -> bool = give_file(c, "/proc/sys/kernel/osrelease");
+
+fn mach_os(c: NativeCall*) -> bool {
+  c->out = str_new_text(c->heap, "linux");
+  return true;
+}
+
+fn mach_arch(c: NativeCall*) -> bool {
+  c->out = str_new_text(c->heap, SYS_ARCH);
+  return true;
+}
+
+fn mach_pid(c: NativeCall*) -> bool {
+  c->out = v_num((float64)proc_pid());
+  return true;
+}
+
+fn mach_cpus(c: NativeCall*) -> bool {
+  var text = "";
+  if (!slurp("/proc/cpuinfo", &text)) {
+    return unreadable(c, "/proc/cpuinfo");
+  }
+  var count = 0;
+  var line = true;
+  for i in 0..text.length {
+    if (line && str_eq_at(text, i, "processor") != 0) {
+      count = count + 1;
+    }
+    line = text[i] == '\n';
+  }
+  free(text.chars);
+  c->out = v_num((float64)(if (count > 0) { count } else { 1 }));
+  return true;
+}
+
+// The number that follows `key` in meminfo text, in kilobytes, or -1.
+fn field_kb(text: string, key: string) -> int64 {
+  var at: int64 = 0;
+  var line = true;
+  for i in 0..text.length {
+    if (line && str_eq_at(text, i, key) != 0) {
+      at = i + key.length;
+      while (at < text.length && text[at] == ' ') {
+        at = at + 1;
+      }
+      var end: int64 = at;
+      while (end < text.length && text[end] != ' ' && text[end] != '\n') {
+        end = end + 1;
+      }
+      return str_to_i64_or(str_slice(text, at, end - at), -1);
+    }
+    line = text[i] == '\n';
+  }
+  return -1;
+}
+
+fn put_num(c: NativeCall*, name: string, value: float64) {
+  map_set(c->heap, c->out, str_new_text(c->heap, name), v_num(value));
+}
+
+fn mach_memory(c: NativeCall*) -> bool {
+  var text = "";
+  if (!slurp("/proc/meminfo", &text)) {
+    return unreadable(c, "/proc/meminfo");
+  }
+  var total: int64 = field_kb(text, "MemTotal:");
+  var free_kb: int64 = field_kb(text, "MemAvailable:");
+  if (free_kb < 0) {
+    free_kb = field_kb(text, "MemFree:");
+  }
+  free(text.chars);
+  if (total < 0 || free_kb < 0) {
+    return unreadable(c, "/proc/meminfo");
+  }
+  c->out = new_map(c->heap);
+  put_num(c, "total", (float64)total * 1024.0);
+  put_num(c, "free", (float64)free_kb * 1024.0);
+  return true;
+}
+
+// The first `count` numbers of a file of space separated words, as an array.
+fn numbers_of(c: NativeCall*, path: string, count: int32) -> bool {
+  var text = "";
+  if (!slurp(path, &text)) {
+    return unreadable(c, path);
+  }
+  var out: int32 = new_array(c->heap, count);
+  var start: int64 = 0;
+  var found = 0;
+  for i in 0..text.length + 1 {
+    if (i == text.length || text[i] == ' ' || text[i] == '\n') {
+      if (i > start && found < count) {
+        var word: string = str_slice(text, start, i - start);
+        array_push(c->heap, out, v_num(str_to_f64_or(word, 0.0)));
+        found = found + 1;
+      }
+      start = i + 1;
+    }
+  }
+  free(text.chars);
+  c->out = v_obj(out);
+  return true;
+}
+
+fn mach_uptime(c: NativeCall*) -> bool {
+  if (!numbers_of(c, "/proc/uptime", 1)) {
+    return false;
+  }
+  c->out = c->heap->objs.data[id_of(c->out)].items[0];
+  return true;
+}
+
+fn mach_load(c: NativeCall*) -> bool = numbers_of(c, "/proc/loadavg", 3);
+
+// The name of a user id in the text of /etc/passwd, or "".
+fn passwd_name(text: string, uid: int64) -> string {
+  var start: int64 = 0;
+  for i in 0..text.length + 1 {
+    if (i == text.length || text[i] == '\n') {
+      var line: string = str_slice(text, start, i - start);
+      var fields: string[4];
+      var n = 0;
+      var from: int64 = 0;
+      for k in 0..line.length + 1 {
+        if ((k == line.length || line[k] == ':') && n < 4) {
+          fields[n] = str_slice(line, from, k - from);
+          n = n + 1;
+          from = k + 1;
+        }
+      }
+      if (n == 4 && str_to_i64_or(fields[2], -1) == uid) {
+        return fields[0];
+      }
+      start = i + 1;
+    }
+  }
+  return "";
+}
+
+fn mach_user(c: NativeCall*) -> bool {
+  var uid: int64 = syscall(SYS_GETEUID);
+  var text = "";
+  if (slurp("/etc/passwd", &text)) {
+    var name: string = passwd_name(text, uid);
+    c->out = str_new_text(c->heap, if (name.length > 0) { name } else { "{uid}" });
+    free(text.chars);
+  } else {
+    c->out = str_new_text(c->heap, "{uid}");
+  }
+  return true;
+}
+
+fn mach_disk(c: NativeCall*) -> bool {
+  var path = "";
+  if (!str_arg(c, 0, &path)) {
+    return false;
+  }
+  var cpath: uint8[4096];
+  if (path.length >= 4096) {
+    return fs_fail(c, 36, path);
+  }
+  for i in 0..path.length {
+    cpath[i] = path[i];
+  }
+  cpath[path.length] = 0;
+  var info: int64[16];
+  var done: int64 = syscall(SYS_STATFS, &cpath[0], &info[0]);
+  if (done < 0) {
+    return fs_fail(c, -done, path);
+  }
+  c->out = new_map(c->heap);
+  put_num(c, "total", (float64)info[2] * (float64)info[1]);
+  put_num(c, "free", (float64)info[4] * (float64)info[1]);
+  return true;
+}
+
+fn mach_exe(c: NativeCall*) -> bool {
+  var buf: uint8[4096];
+  var n: int64 = fs_readlink("/proc/self/exe", &buf[0], 4096);
+  if (n < 0) {
+    return fs_fail(c, -n, "/proc/self/exe");
+  }
+  c->out = new_str(c->heap, &buf[0], (int32)n);
+  return true;
+}
+
+export fn natives_machine(p: Program*) {
+  module_add(p, "sys");
+  member_io(p, "cpus", &mach_cpus);
+  member_io(p, "memory", &mach_memory);
+  member_io(p, "host", &mach_host);
+  member_io(p, "os", &mach_os);
+  member_io(p, "kernel", &mach_kernel);
+  member_io(p, "arch", &mach_arch);
+  member_io(p, "uptime", &mach_uptime);
+  member_io(p, "load", &mach_load);
+  member_io(p, "pid", &mach_pid);
+  member_io(p, "user", &mach_user);
+  member_io(p, "disk", &mach_disk);
+  member_io(p, "exe", &mach_exe);
+}

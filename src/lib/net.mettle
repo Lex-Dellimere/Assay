@@ -1,0 +1,351 @@
+// The net module: TCP connections and listeners.
+import "std/dns";
+import "std/math";
+import "std/mem";
+import "std/netaddr";
+import "std/socket";
+import "std/socket_os";
+import "../compile/bytecode";
+import "../common/vec";
+import "../runtime/heap";
+import "../runtime/natives";
+import "../runtime/value";
+
+const SLOTS: int64 = 1048576;
+const CONNECT_MS: int64 = 30000;
+const LOOKUP_MS: int64 = 10000;
+const MAX_LINE: int32 = 16777216;
+const CHUNK: int32 = 65536;
+
+struct Sock {
+  fd: int64;
+  gen: int32;
+  open: bool;
+  listener: bool;
+  wait_ms: int64;
+  buf: Vec<uint8>;
+  pos: int32;
+}
+
+var g_socks: Vec<Sock>;
+var g_free: Vec<int32>;
+
+// A handle is a number that holds the slot of a socket and how often the slot was used.
+fn sock_add(fd: int64, listener: bool) -> float64 {
+  var at: int32 = 0;
+  if (g_free.len > 0) {
+    g_free.len = g_free.len - 1;
+    at = g_free.data[g_free.len];
+  } else {
+    var fresh: Sock;
+    at = g_socks.push(fresh);
+  }
+  var slot: Sock* = &g_socks.data[at];
+  slot->fd = fd;
+  slot->gen = slot->gen + 1;
+  slot->open = true;
+  slot->listener = listener;
+  slot->wait_ms = 0;
+  slot->pos = 0;
+  slot->buf.len = 0;
+  return (float64)slot->gen * (float64)SLOTS + (float64)at;
+}
+
+// Finds the socket that argument `i` names. `kind` is 0 for a connection, 1 for a listener
+// and 2 for either.
+fn sock_of(c: NativeCall*, i: int32, kind: int32, out: Sock**) -> bool {
+  var x = 0.0;
+  if (!num_arg(c, i, &x)) {
+    return false;
+  }
+  var id: int64 = (int64)x;
+  var at: int32 = (int32)(id % SLOTS);
+  var gen: int32 = (int32)(id / SLOTS);
+  if (x < 0.0 || x >= 9.0e15 || floor(x) != x || at >= g_socks.len || g_socks.data[at].gen != gen) {
+    return bad(c, "argument {i + 1} is not a connection or a listener");
+  }
+  var slot: Sock* = &g_socks.data[at];
+  if (!slot->open) {
+    var what: string = if (slot->listener) { "listener" } else { "connection" };
+    return bad(c, "the {what} is closed");
+  }
+  if (kind == 0 && slot->listener) {
+    return bad(c, "argument {i + 1} is a listener, not a connection");
+  }
+  if (kind == 1 && !slot->listener) {
+    return bad(c, "argument {i + 1} is a connection, not a listener");
+  }
+  *out = slot;
+  return true;
+}
+
+@noinline fn net_fail(c: NativeCall*, code: int64) -> bool {
+  var kind = "io";
+  if (code == NET_ECONNREFUSED) {
+    kind = "refused";
+  } else if (code == NET_ETIMEDOUT || code == NET_EAGAIN) {
+    kind = "timeout";
+  } else if (code == NET_EPIPE || code == NET_ECONNRESET || code == NET_ENOTCONN) {
+    kind = "closed";
+  }
+  return refuse(c, kind, net_error_text(code));
+}
+
+@noinline fn lookup_fail(c: NativeCall*, e: DnsError) -> bool {
+  var kind = "io";
+  if (e.code == DNS_ERR_NOT_FOUND || e.code == DNS_ERR_BAD_NAME) {
+    kind = "not_found";
+  } else if (e.code == DNS_ERR_TIMEOUT) {
+    kind = "timeout";
+  }
+  return refuse(c, kind, e.message);
+}
+
+fn port_arg(c: NativeCall*, i: int32, low: int32, out: int32*) -> bool {
+  if (!int_arg(c, i, false, 0, out)) {
+    return false;
+  }
+  if (*out < low || *out > 65535) {
+    return bad(c, "a port is a whole number from {low} to 65535");
+  }
+  return true;
+}
+
+fn net_connect(c: NativeCall*) -> bool {
+  var host = "";
+  var port = 0;
+  if (!str_arg(c, 0, &host) || !port_arg(c, 1, 1, &port)) {
+    return false;
+  }
+  var addrs: NetAddr[16];
+  var count = 0;
+  match (net_resolve(host, port, DNS_WANT_V4, &addrs[0], 16, LOOKUP_MS)) {
+    case Ok(n): {
+      count = n;
+    }
+    case Err(e): {
+      return lookup_fail(c, e);
+    }
+  }
+  var last: int64 = -NET_ECONNREFUSED;
+  for i in 0..count {
+    var fd: int64 = tcp_connect_addr(&addrs[i], CONNECT_MS);
+    if (fd >= 0) {
+      c->out = v_num(sock_add(fd, false));
+      return true;
+    }
+    last = fd;
+  }
+  return net_fail(c, -last);
+}
+
+fn net_listen(c: NativeCall*) -> bool {
+  var host = "127.0.0.1";
+  var port = 0;
+  if (!port_arg(c, 0, 0, &port) || (has_arg(c, 1) && !str_arg(c, 1, &host))) {
+    return false;
+  }
+  var addrs: NetAddr[16];
+  match (net_resolve(host, port, DNS_WANT_V4, &addrs[0], 16, LOOKUP_MS)) {
+    case Ok(n): { }
+    case Err(e): {
+      return lookup_fail(c, e);
+    }
+  }
+  match (tcp_listen(&addrs[0], 128)) {
+    case Ok(fd): {
+      c->out = v_num(sock_add(fd, true));
+      return true;
+    }
+    case Err(e): {
+      return net_fail(c, e.code);
+    }
+  }
+}
+
+fn net_accept(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  if (!sock_of(c, 0, 1, &slot)) {
+    return false;
+  }
+  var fd: int64 = slot->fd;
+  var wait_ms: int64 = slot->wait_ms;
+  if (wait_ms > 0 && sock_wait(fd, NET_POLL_IN, wait_ms) == 0) {
+    return net_fail(c, NET_ETIMEDOUT);
+  }
+  var got: int64 = sock_accept(fd, 0);
+  while (got == -NET_EINTR) {
+    got = sock_accept(fd, 0);
+  }
+  if (got < 0) {
+    return net_fail(c, -got);
+  }
+  c->out = v_num(sock_add(got, false));
+  return true;
+}
+
+// Reads once into the buffer of the socket. Returns the byte count, 0 at the end of the stream
+// or a negative error code.
+fn fill(slot: Sock*, want: int64) -> int64 {
+  var block: uint8* = malloc(want);
+  var got: int64 = sock_recv(slot->fd, block, want);
+  while (got == -NET_EINTR) {
+    got = sock_recv(slot->fd, block, want);
+  }
+  if (got > 0) {
+    bytes_add(&slot->buf, block, got);
+  }
+  free(block);
+  return got;
+}
+
+fn net_read(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  var max = 0;
+  if (!sock_of(c, 0, 0, &slot) || !int_arg(c, 1, true, CHUNK, &max)) {
+    return false;
+  }
+  if (max < 1) {
+    return bad(c, "argument 2 must be at least 1");
+  }
+  if (slot->pos >= slot->buf.len) {
+    slot->pos = 0;
+    slot->buf.len = 0;
+    var want: int64 = if (max > 1048576) { 1048576 } else { (int64)max };
+    var got: int64 = fill(slot, want);
+    if (got < 0) {
+      return net_fail(c, -got);
+    }
+  }
+  var have: int32 = slot->buf.len - slot->pos;
+  var take: int32 = if (have < max) { have } else { max };
+  c->out = new_str(c->heap, slot->buf.data + slot->pos, take);
+  slot->pos = slot->pos + take;
+  return true;
+}
+
+fn find_break(slot: Sock*, from: int32) -> int32 {
+  for i in from..slot->buf.len {
+    if (slot->buf.data[i] == '\n') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn net_read_line(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  if (!sock_of(c, 0, 0, &slot)) {
+    return false;
+  }
+  var scanned: int32 = slot->pos;
+  var at: int32 = find_break(slot, scanned);
+  while (at < 0) {
+    scanned = slot->buf.len;
+    if (scanned - slot->pos > MAX_LINE) {
+      return refuse(c, "io", "a line is longer than {MAX_LINE} bytes");
+    }
+    var got: int64 = fill(slot, (int64)CHUNK);
+    if (got < 0) {
+      return net_fail(c, -got);
+    }
+    if (got == 0) {
+      break;
+    }
+    at = find_break(slot, scanned);
+  }
+  var stop: int32 = if (at < 0) { slot->buf.len } else { at };
+  if (at < 0 && stop == slot->pos) {
+    return true;
+  }
+  var end: int32 = stop;
+  if (end > slot->pos && slot->buf.data[end - 1] == '\r') {
+    end = end - 1;
+  }
+  c->out = new_str(c->heap, slot->buf.data + slot->pos, end - slot->pos);
+  slot->pos = if (at < 0) { stop } else { stop + 1 };
+  if (slot->pos >= slot->buf.len) {
+    slot->pos = 0;
+    slot->buf.len = 0;
+  }
+  return true;
+}
+
+fn net_write(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  var text = "";
+  if (!sock_of(c, 0, 0, &slot) || !str_arg(c, 1, &text)) {
+    return false;
+  }
+  var done: int64 = 0;
+  while (done < text.length) {
+    var sent: int64 = sock_send(slot->fd, text.chars + done, text.length - done);
+    if (sent == -NET_EINTR) {
+      continue;
+    }
+    if (sent < 0) {
+      return net_fail(c, -sent);
+    }
+    done = done + sent;
+  }
+  return true;
+}
+
+fn net_timeout(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  var seconds = 0.0;
+  if (!sock_of(c, 0, 2, &slot) || !num_arg(c, 1, &seconds)) {
+    return false;
+  }
+  if (!(seconds >= 0.0 && seconds < 4000000.0)) {
+    return bad(c, "argument 2 must be a number of seconds from 0");
+  }
+  var ms: int64 = (int64)(seconds * 1000.0);
+  slot->wait_ms = ms;
+  if (!slot->listener) {
+    var set: int64 = sock_set_timeout(slot->fd, ms, ms);
+    if (set < 0) {
+      return net_fail(c, -set);
+    }
+  }
+  return true;
+}
+
+fn net_close(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  if (!sock_of(c, 0, 2, &slot)) {
+    return false;
+  }
+  sock_close(slot->fd);
+  slot->open = false;
+  slot->buf.release();
+  g_free.push((int32)(slot - g_socks.data));
+  return true;
+}
+
+fn net_port(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  if (!sock_of(c, 0, 2, &slot)) {
+    return false;
+  }
+  var local: NetAddr;
+  var got: int64 = sock_local_addr(slot->fd, &local);
+  if (got < 0) {
+    return net_fail(c, -got);
+  }
+  c->out = v_num((float64)local.port);
+  return true;
+}
+
+export fn natives_net(p: Program*) {
+  module_add(p, "net");
+  member_io(p, "connect", &net_connect);
+  member_io(p, "listen", &net_listen);
+  member_io(p, "accept", &net_accept);
+  member_io(p, "read", &net_read);
+  member_io(p, "read_line", &net_read_line);
+  member_io(p, "write", &net_write);
+  member_io(p, "timeout", &net_timeout);
+  member_io(p, "close", &net_close);
+  member_io(p, "port", &net_port);
+}

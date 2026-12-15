@@ -2,14 +2,30 @@
 import "../compile/bytecode";
 import "../runtime/natives";
 import "../task/channel";
+import "bytes";
+import "hash";
 import "list";
+import "machine";
 import "math";
 import "regex";
+import "net";
+import "path";
 import "sys";
+import "term";
 import "text";
+import "utf8";
 
 const ARRAY_TEXT: string = import_str "array.as";
+const CLI_TEXT: string = import_str "cli.as";
+const CSV_TEXT: string = import_str "csv.as";
+const HTTP_TEXT: string = import_str "http.as";
 const JSON_TEXT: string = import_str "json.as";
+const URL_TEXT: string = import_str "url.as";
+
+fn text_module(p: Program*, name: string, source: string) {
+  var id: int32 = module_add(p, name);
+  p->modules.data[id].source = source;
+}
 
 export fn natives_all(p: Program*) {
   program_init(p);
@@ -26,7 +42,18 @@ export fn natives_all(p: Program*) {
   natives_math(p);
   natives_regex(p);
   natives_sys(p);
+  natives_machine(p);
+  natives_path(p);
+  natives_bytes(p);
+  natives_hash(p);
+  natives_utf8(p);
+  natives_term(p);
+  natives_net(p);
+  text_module(p, "cli", CLI_TEXT);
+  text_module(p, "csv", CSV_TEXT);
   var json: int32 = natives_json(p);
   p->modules.data[json].source = JSON_TEXT;
+  text_module(p, "http", HTTP_TEXT);
+  text_module(p, "url", URL_TEXT);
   p->builtin_count = p->modules.len;
 }

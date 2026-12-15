@@ -101,8 +101,11 @@ fn project() {
   program("base_literals");
   program("bindings");
   program("bit_ops");
+  program("bytes");
   program("char_literals");
   program("checks");
+  program("csv");
+  program("cli");
   program("closures");
   program("conds");
   program("esc_strings");
@@ -113,7 +116,9 @@ fn project() {
   program("gc_stress");
   program("gc_strings");
   program("globals");
+  program("hash");
   program("guards");
+  program("http");
   program("interp");
   program("json");
   program("library");
@@ -123,11 +128,13 @@ fn project() {
   program("loops");
   program("maps");
   program("modules");
+  program("net");
   program("numbers");
   program("numbers64");
   program("obj_proto");
   program("obj_simple");
   program("objects");
+  program("path");
   program("patterns");
   program("precedence");
   program("regex");
@@ -135,8 +142,12 @@ fn project() {
   program("channels");
   program("strings");
   program("syntax");
+  program("sys");
+  program("term");
   program("text");
+  program("url");
   program("used_names");
+  program("utf8");
 
   example("counter");
   example("fib");
@@ -162,6 +173,10 @@ fn project() {
   failure("guard_argument", "guard_argument.as:4:5: error: 'h' of area must be num, not");
   failure("guard_by_name", "'n' of root must be nat, not -4");
   failure("guard_result", "the result of describe must be str, not 1");
+  failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
+  failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
+  failure("style_word", "term.style: 'sparkly' is not a word of a look");
+  failure("net_closed", "net.write: the connection is closed");
   failure("no_arm", "no arm of this cond is true");
   failure("pattern_count", "pattern_count.as:4:5: error: expected 2 items, got 3");
   failure("pattern_key", "pattern_key.as:4:13: error: map has no key \"y\"");

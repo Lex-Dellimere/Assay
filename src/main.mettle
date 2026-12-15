@@ -10,6 +10,7 @@ import "compile/compiler";
 import "compile/disasm";
 import "frontend/format";
 import "lib/all";
+import "lib/term";
 import "runtime/check";
 import "runtime/heap";
 import "runtime/natives";
@@ -220,7 +221,7 @@ fn limit_value(text: string, out: int64*) -> bool {
   return *out > 0;
 }
 
-fn main() -> int32 {
+fn run_main() -> int32 {
   var args: string[256];
   var n: int32 = env_args(&args[0], MAX_ARGS);
   var o: Options;
@@ -304,4 +305,10 @@ fn main() -> int32 {
       return usage_error("cannot read {args[i]}");
     }
   }
+}
+
+fn main() -> int32 {
+  var status: int32 = run_main();
+  term_restore();
+  return status;
 }

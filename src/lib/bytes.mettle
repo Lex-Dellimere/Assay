@@ -1,0 +1,289 @@
+// The bytes module: hex, base64, pack and unpack.
+import "std/encoding";
+import "std/math";
+import "std/mem";
+import "../compile/bytecode";
+import "../common/vec";
+import "../runtime/heap";
+import "../runtime/natives";
+import "../runtime/value";
+
+const WORDS: string[10] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "f32", "f64"];
+const SIZES: int32[10] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
+const WORD_F32: int32 = 8;
+const WORD_U64: int32 = 6;
+const TWO_63: float64 = 9223372036854775808.0;
+const TWO_64: float64 = 18446744073709551616.0;
+
+fn bytes_hex(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  var cap: int64 = text.length * 2;
+  var buf: cstring = malloc(cap + 1);
+  match (hex_encode(text, buf, cap)) {
+    case Ok(done): {
+      c->out = str_new_text(c->heap, done);
+      free(buf);
+      return true;
+    }
+    case Err(why): {
+      free(buf);
+      return bad(c, why);
+    }
+  }
+}
+
+@noinline fn decode_fail(c: NativeCall*, why: string) -> bool = refuse(c, "syntax", why);
+
+fn bytes_unhex(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  var buf: cstring = malloc(text.length + 1);
+  match (hex_decode(text, buf, text.length)) {
+    case Ok(done): {
+      c->out = str_new_text(c->heap, done);
+      free(buf);
+      return true;
+    }
+    case Err(why): {
+      free(buf);
+      return decode_fail(c, why);
+    }
+  }
+}
+
+fn bytes_base64(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  var cap: int64 = (text.length + 2) / 3 * 4;
+  var buf: cstring = malloc(cap + 1);
+  match (base64_encode(text, buf, cap)) {
+    case Ok(done): {
+      c->out = str_new_text(c->heap, done);
+      free(buf);
+      return true;
+    }
+    case Err(why): {
+      free(buf);
+      return bad(c, why);
+    }
+  }
+}
+
+fn bytes_unbase64(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  var buf: cstring = malloc(text.length + 1);
+  match (base64_decode(text, buf, text.length)) {
+    case Ok(done): {
+      c->out = str_new_text(c->heap, done);
+      free(buf);
+      return true;
+    }
+    case Err(why): {
+      free(buf);
+      return decode_fail(c, why);
+    }
+  }
+}
+
+fn is_unsigned(word: int32) -> bool = word < WORD_F32 && word % 2 == 0;
+
+// Finds the word `from..to` of a format. Sets its index and whether it is big endian.
+fn find_word(format: string, from: int64, to: int64, word: int32*, big: bool*) -> bool {
+  var len: int64 = to - from;
+  var stem: int64 = len;
+  *big = false;
+  if (len > 3 && format[to - 2] == 'b' && format[to - 1] == 'e') {
+    *big = true;
+    stem = len - 2;
+  }
+  for i in 0..10 {
+    var name: string = WORDS[i];
+    if (name.length == stem && memcmp(name.chars, format.chars + from, stem) == 0) {
+      *word = i;
+      return !*big || SIZES[i] > 1;
+    }
+  }
+  return false;
+}
+
+// Finds the next word of a format at or after `at`, and moves `at` to its end.
+fn next_word(format: string, at: int64*, from: int64*) -> bool {
+  var i: int64 = *at;
+  while (i < format.length && format[i] == ' ') {
+    i = i + 1;
+  }
+  *from = i;
+  while (i < format.length && format[i] != ' ') {
+    i = i + 1;
+  }
+  *at = i;
+  return i > *from;
+}
+
+@noinline fn bad_word(c: NativeCall*, format: string, from: int64, to: int64) -> bool {
+  var word: string = str_slice(format, from, to - from);
+  return bad(c, "'{word}' is not a word of a format");
+}
+
+fn put_bytes(out: Vec<uint8>*, bits: uint64, size: int32, big: bool) {
+  for k in 0..size {
+    var shift: int32 = if (big) { 8 * (size - 1 - k) } else { 8 * k };
+    out->push((uint8)((bits >> (uint64)shift) & 255));
+  }
+}
+
+fn bits_of_number(x: float64, word: int32, bits: uint64*) -> bool {
+  var size: int32 = SIZES[word];
+  if (word == WORD_F32) {
+    *bits = (uint64)bits_from_f32((float32)x);
+    return true;
+  }
+  if (word == WORD_F32 + 1) {
+    *bits = (uint64)f64_bits(x);
+    return true;
+  }
+  if (floor(x) != x) {
+    return false;
+  }
+  if (word == WORD_U64) {
+    if (!(x >= 0.0 && x < TWO_64)) {
+      return false;
+    }
+    if (x >= TWO_63) {
+      *bits = (uint64)(int64)(x - TWO_63) + 0x8000000000000000;
+    } else {
+      *bits = (uint64)(int64)x;
+    }
+    return true;
+  }
+  var high: float64 = TWO_63;
+  var low: float64 = -TWO_63;
+  if (size < 8) {
+    high = (float64)((int64)1 << (int64)(8 * size - (if (is_unsigned(word)) { 0 } else { 1 })));
+    low = if (is_unsigned(word)) { 0.0 } else { -high };
+  }
+  if (!(x >= low && x < high)) {
+    return false;
+  }
+  *bits = (uint64)(int64)x;
+  return true;
+}
+
+fn bytes_pack(c: NativeCall*) -> bool {
+  var format = "";
+  if (!str_arg(c, 0, &format)) {
+    return false;
+  }
+  var out: Vec<uint8>;
+  var at: int64 = 0;
+  var from: int64 = 0;
+  var arg = 1;
+  while (next_word(format, &at, &from)) {
+    var word = 0;
+    var big = false;
+    if (!find_word(format, from, at, &word, &big)) {
+      out.release();
+      return bad_word(c, format, from, at);
+    }
+    var x = 0.0;
+    if (arg >= c->argc) {
+      out.release();
+      return bad(c, "the format needs more numbers");
+    }
+    var bits: uint64 = 0;
+    if (!num_arg(c, arg, &x)) {
+      out.release();
+      return false;
+    }
+    if (!bits_of_number(x, word, &bits)) {
+      out.release();
+      var word_text: string = str_slice(format, from, at - from);
+      return bad(c, "{word_text} cannot hold argument {arg + 1}");
+    }
+    put_bytes(&out, bits, SIZES[word], big);
+    arg = arg + 1;
+  }
+  if (arg != c->argc) {
+    out.release();
+    return bad(c, "the format needs {arg - 1} numbers, not {c->argc - 1}");
+  }
+  c->out = text_done(c->heap, &out);
+  return true;
+}
+
+fn number_of_bits(bits: uint64, word: int32) -> float64 {
+  var size: int32 = SIZES[word];
+  if (word == WORD_F32) {
+    return (float64)f32_from_bits((uint32)bits);
+  }
+  if (word == WORD_F32 + 1) {
+    return f64_from_bits((int64)bits);
+  }
+  if (is_unsigned(word)) {
+    if (bits >= 0x8000000000000000) {
+      return (float64)(int64)(bits - 0x8000000000000000) + TWO_63;
+    }
+    return (float64)(int64)bits;
+  }
+  var shift: int64 = (int64)(64 - 8 * size);
+  var wide: int64 = (int64)(bits << (uint64)shift);
+  return (float64)(wide >> shift);
+}
+
+fn bytes_unpack(c: NativeCall*) -> bool {
+  var format = "";
+  var data = "";
+  if (!str_arg(c, 0, &format) || !str_arg(c, 1, &data)) {
+    return false;
+  }
+  var out: int32 = new_array(c->heap, 0);
+  var at: int64 = 0;
+  var from: int64 = 0;
+  var pos: int64 = 0;
+  var need: int64 = 0;
+  while (next_word(format, &at, &from)) {
+    var word = 0;
+    var big = false;
+    if (!find_word(format, from, at, &word, &big)) {
+      return bad_word(c, format, from, at);
+    }
+    var size: int32 = SIZES[word];
+    need = need + size;
+    if (need <= data.length) {
+      var bits: uint64 = 0;
+      for k in 0..size {
+        var b: uint64 = (uint64)data[pos + k];
+        var shift: int32 = if (big) { 8 * (size - 1 - k) } else { 8 * k };
+        bits = bits | (b << (uint64)shift);
+      }
+      array_push(c->heap, out, v_num(number_of_bits(bits, word)));
+      pos = pos + size;
+    }
+  }
+  if (need != data.length) {
+    var why = "the format takes {need} bytes and the string has {data.length}";
+    return decode_fail(c, why);
+  }
+  c->out = v_obj(out);
+  return true;
+}
+
+export fn natives_bytes(p: Program*) {
+  module_add(p, "bytes");
+  member_fn(p, "hex", &bytes_hex);
+  member_fn(p, "unhex", &bytes_unhex);
+  member_fn(p, "base64", &bytes_base64);
+  member_fn(p, "unbase64", &bytes_unbase64);
+  member_fn(p, "pack", &bytes_pack);
+  member_fn(p, "unpack", &bytes_unpack);
+}

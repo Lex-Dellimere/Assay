@@ -1,6 +1,6 @@
 # Architecture
 
-The interpreter is written in Mettle. It builds to one static file of about 430 KB with no
+The interpreter is written in Mettle. It builds to one static file of about 600 KB with no
 dependency on a C library.
 
 ## Source layout
@@ -8,14 +8,16 @@ dependency on a C library.
 ```mermaid
 flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
-  lib["lib/<br/>string, array, map, math,<br/>io, fs, time, os, json, regex"] ==> runtime
+  lib["lib/<br/>core modules, which need no system,<br/>and world modules, which reach it"]
+  lib ==> runtime
   compile["compile/<br/>bytecode, compiler, disasm"] ==> frontend & runtime
   frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common
   runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common
   common["common/<br/>vec, interner, diag,<br/>files, numtext, near"]
 ```
 
-`lib/array.as` and `lib/json.as` are Assay text that the build embeds in the binary.
+`lib/array.as`, `lib/json.as`, `lib/url.as`, `lib/csv.as`, `lib/cli.as` and `lib/http.as` are Assay
+text that the build embeds in the binary.
 
 ## Pipeline
 

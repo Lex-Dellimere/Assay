@@ -16,6 +16,7 @@ import "../common/files";
 import "../common/output";
 import "../common/vec";
 import "list";
+import "term";
 import "../runtime/heap";
 import "../runtime/maps";
 import "../runtime/natives";
@@ -85,7 +86,7 @@ fn io_read_all(c: NativeCall*) -> bool {
 }
 
 // Fails a call with the kind and words for an error code of the system.
-fn fs_fail(c: NativeCall*, code: int64, path: string) -> bool {
+export fn fs_fail(c: NativeCall*, code: int64, path: string) -> bool {
   if (code == 2 || code == 20) {
     return refuse(c, "not_found", "'{path}' was not found");
   }
@@ -379,6 +380,7 @@ fn os_exit(c: NativeCall*) -> bool {
     return false;
   }
   fflush(get_stdout());
+  term_restore();
   sys_exit(code);
   return true;
 }

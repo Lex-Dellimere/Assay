@@ -9,6 +9,8 @@ flowchart LR
   always["always visible"] ==> builtins
   always ==> methods["methods<br/>string, array, map"]
   import["import \"name\""] ==> math & io & fs & time & os & json & regex
+  import ==> path & url & csv & cli & bytes & hash
+  import ==> utf8 & sys & term & net & http
 ```
 
 - [Built in functions](builtins.md)
@@ -22,12 +24,24 @@ flowchart LR
 - [os](os.md)
 - [json](json.md)
 - [regex](regex.md)
+- [path](path.md)
+- [url](url.md)
+- [csv](csv.md)
+- [cli](cli.md)
+- [bytes](bytes.md)
+- [hash](hash.md)
+- [utf8](utf8.md)
+- [sys](sys.md)
+- [term](term.md)
+- [net](net.md)
+- [http](http.md)
 
 A library function that gets an argument of the wrong kind raises a fault, which ends the
 program. A function that depends on the world outside the program raises a failure when that
-world says no, and `try` catches it. The `data` of such a failure is one of `"not_found"`,
-`"denied"`, `"exists"` and `"io"`.
+world says no, and `try` catches it. The `data` of such a failure for `fs`, `os` and `sys` is
+one of `"not_found"`, `"denied"`, `"exists"` and `"io"`. The page of each other module lists its
+own.
 
 During the check pass `printf`, `io.write` and `io.warn` print nothing, and a call to any
-function of `io`, `fs`, `time` or `os` that reads or changes the outside world, or to
-`math.random` or `math.seed`, sets the function under check aside.
+function of `io`, `fs`, `time`, `os`, `sys`, `term`, `net` or `http` that reads or changes the
+outside world, or to `math.random` or `math.seed`, sets the function under check aside.
