@@ -32,12 +32,12 @@ fn spaces() {
   gives("brackets", "let a = [ 1, [ ] ]", "let a = [1, []]\n");
   gives(
     "braces",
-    "let o = new nil {{a:1}; {{f()} {{}",
-    "let o = new nil {{ a: 1 }; {{ f() } {{ }\n"
+    "let o = point {{a:1}; {{f()} {{}",
+    "let o = point {{ a: 1 }; {{ f() } {{ }\n"
   );
   gives("when", "x = when{{a->1,else->2}", "x = when {{ a -> 1, else -> 2 }\n");
   gives("dots", "a . b . c ( ) ; for i in 0 .. n {{ }", "a.b.c(); for i in 0..n {{ }\n");
-  gives("words", "let   a = new   nil {{ }; return  a", "let a = new nil {{ }; return a\n");
+  gives("words", "let   a = not   b; return  a", "let a = not b; return a\n");
   gives("strings stay", "let s = \"a  b\\\"\\{{ (\" ", "let s = \"a  b\\\"\\{{ (\"\n");
   gives("values in strings stay", "let s = \"a {{ 1+2 } b\"", "let s = \"a {{ 1+2 } b\"\n");
   gives("characters stay", "let c = ' ' ", "let c = ' '\n");
@@ -103,8 +103,8 @@ fn indents() {
   );
   gives(
     "field after a comma",
-    "new nil {{\na: 1,\nb: 2\n}",
-    "new nil {{\n    a: 1,\n    b: 2\n}\n"
+    "point {{\na: 1,\nb: 2\n}",
+    "point {{\n    a: 1,\n    b: 2\n}\n"
   );
   gives("bracket on a line that goes on", "a =\nf(\nb\n)", "a =\n    f(\n        b\n    )\n");
   gives(

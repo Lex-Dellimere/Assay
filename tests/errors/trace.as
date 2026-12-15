@@ -1,8 +1,10 @@
 # a runtime error lists the calls that led to it
 
-fn boom(x: object) -> any { x.missing }
-fn outer(x: object) -> any { boom(x) + 1 }
-let holder = new nil { run: fn (v) { outer(v) } }
+type holder = { a: int }
+
+fn boom(x: record) -> any { x.missing }
+fn outer(x: record) -> any { boom(x) + 1 }
+fn run(h: holder, v: any) -> any { outer(v) }
 
 print("start")
-holder.run(new nil { a: 1 })
+holder { a: 0 }.run(holder { a: 1 })

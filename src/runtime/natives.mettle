@@ -127,7 +127,7 @@ export fn show_into(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
   } else if (record_of(h, v) > 0) {
     show_record(h, v, out, depth);
   } else if (is_obj(v) && h->objs.data[id_of(v)].kind == KIND_PLAIN) {
-    text_add(out, "object({id_of(v)})");
+    text_add(out, "description");
   } else if (is_obj(v)) {
     text_add(out, type_of(h, v));
   } else {

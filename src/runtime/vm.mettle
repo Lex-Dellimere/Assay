@@ -587,11 +587,16 @@ fn lookup_target(vm: Vm*, v: Value) -> int32 {
       near_words(&near, m->triggers);
     }
   }
+  var record: int32 = record_of(&vm->heap, recv);
+  if (record > 0) {
+    var type_name: string = vm->prog->names.text(vm->prog->types.data[record - 1].name);
+    return fail(vm, inst, "{type_name} has no field '{name}'{near_hint(&near)}");
+  }
   return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'{near_hint(&near)}");
 }
 
-// The function that a call on a record of the type `record` runs for the name `name`, or nil.
-fn behaviour_of(vm: Vm*, record: int32, name: int32) -> Value {
+// the global slot of the method that a call on a value of record runs for name or -1
+fn behaviour_slot(vm: Vm*, record: int32, name: int32) -> int32 {
   var unit = -1;
   if (vm->frames.len > 0) {
     unit = proto_of(vm, &vm->frames.data[vm->frames.len - 1])->unit;
@@ -600,10 +605,50 @@ fn behaviour_of(vm: Vm*, record: int32, name: int32) -> Value {
     var m: Behaviour = vm->prog->behaviours.data[i];
     var seen: bool = m.pub || m.unit == unit;
     if (m.record == record && m.name == name && m.slot >= 0 && seen) {
-      return vm->globals[m.slot];
+      return m.slot;
     }
   }
-  return v_nil();
+  return -1;
+}
+
+// a cache entry whose trait is IC_METHOD holds the global slot of a method of a record
+const IC_METHOD: int32 = -2;
+
+fn cached_method(vm: Vm*, ic: Ic*, shape: int32) -> int32 {
+  for i in 0..ic->count {
+    if (ic->shapes[i] == shape && ic->traits[i] == IC_METHOD) {
+      return ic->holders[i];
+    }
+  }
+  return -1;
+}
+
+fn cache_method(ic: Ic*, shape: int32, slot: int32) {
+  if (ic->count < 4) {
+    ic->shapes[ic->count] = shape;
+    ic->traits[ic->count] = IC_METHOD;
+    ic->holders[ic->count] = slot;
+    ic->slots[ic->count] = 0;
+    ic->count = ic->count + 1;
+  }
+}
+
+// a method of a record or of an array for the name the instruction reads
+fn method_of(vm: Vm*, inst: Inst*, recv: Value) -> int32 {
+  var record: int32 = record_of(&vm->heap, recv);
+  var ic = &vm->prog->caches.data[inst->b];
+  if (record > 0) {
+    var shape: int32 = vm->heap.objs.data[id_of(recv)].shape;
+    var slot: int32 = cached_method(vm, ic, shape);
+    if (slot < 0) {
+      slot = behaviour_slot(vm, record - 1, inst->a);
+    }
+    if (slot >= 0) {
+      cache_method(ic, shape, slot);
+    }
+    return slot;
+  }
+  return if (is_array(&vm->heap, recv)) { behaviour_slot(vm, BEHAVE_ARRAY, inst->a) } else { -1 };
 }
 
 fn get_prop(vm: Vm*, inst: Inst*) -> bool {
@@ -616,11 +661,11 @@ fn get_prop(vm: Vm*, inst: Inst*) -> bool {
     return fail(vm, inst, "cannot read '{name}' of {type_of(&vm->heap, recv)}");
   }
   if (!find_property(vm, oid, inst->a, inst->b, &holder, &slot)) {
-    var found: Value = behaviour_of(vm, record_of(&vm->heap, recv) - 1, inst->a);
-    if (is_nil(found)) {
+    var found: int32 = method_of(vm, inst, recv);
+    if (found < 0) {
       return prop_fail(vm, inst, recv, oid);
     }
-    vm->stack[vm->sp - 1] = found;
+    vm->stack[vm->sp - 1] = vm->globals[found];
     return true;
   }
   vm->stack[vm->sp - 1] = vm->heap.objs.data[holder].props[slot];
@@ -1057,15 +1102,6 @@ fn trait_value(vm: Vm*, name: string) -> Value {
 fn set_module(vm: Vm*, inst: Inst*) -> bool {
   var m: ModuleDef = vm->prog->modules.data[inst->a];
   var v: Value = vm->stack[vm->sp - 1];
-  if (m.is_trait) {
-    var parent: Value = trait_value(vm, m.name);
-    if (!is_obj(v)) {
-      return fail(vm, inst, "the text of a trait must give an object");
-    }
-    vm->heap.objs.data[id_of(parent)].proto = id_of(v);
-    v = parent;
-    vm->stack[vm->sp - 1] = v;
-  }
   vm->mods.data[inst->a] = v;
   return true;
 }
@@ -1307,6 +1343,9 @@ fn run_loop(vm: Vm*) -> bool {
               hit = true;
             } else if (ic->traits[0] == o->proto) {
               top[-1] = vm->heap.objs.data[ic->holders[0]].props[ic->slots[0]];
+              hit = true;
+            } else if (ic->traits[0] == IC_METHOD) {
+              top[-1] = vm->globals[ic->holders[0]];
               hit = true;
             }
           }
@@ -2123,14 +2162,12 @@ export fn vm_new(prog: Program*) -> Vm* {
   for i in 0..prog->caches.len {
     prog->caches.data[i] = ic_new();
   }
-  var names: Interner* = &prog->names;
-  var keys: int32[] = new int32[5];
-  keys[0] = names->intern("message");
-  keys[1] = names->intern("file");
-  keys[2] = names->intern("line");
-  keys[3] = names->intern("trace");
-  keys[4] = names->intern("data");
-  h->error_shape = shape_direct(&prog->shapes, keys.data, 5);
+  var error_name: int32 = prog->names.intern("error");
+  for i in 0..prog->builtin_types {
+    if (prog->types.data[i].name == error_name) {
+      h->error_shape = prog->types.data[i].shape;
+    }
+  }
   h->array_trait = id_of(module_object(vm, module_find(prog, "array")));
   h->string_trait = id_of(module_object(vm, module_find(prog, "string")));
   h->map_trait = id_of(module_object(vm, module_find(prog, "map")));

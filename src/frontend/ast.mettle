@@ -51,11 +51,6 @@ export struct CallNode {
   args: Span;
 }
 
-export struct ObjectNode {
-  proto: int32;
-  fields: Span;
-}
-
 // `point { x: 1 }`: `guard` is the guard in `Ast.guards` that names the record type.
 export struct RecordNode {
   guard: int32;
@@ -231,7 +226,6 @@ export enum Node {
   Name(int32),
   ArrayLit(Span),
   MapLit(Span),
-  ObjectLit(ObjectNode),
   RecordLit(RecordNode),
   FunLit(FunNode),
   Member(MemberNode),

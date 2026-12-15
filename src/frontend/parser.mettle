@@ -447,9 +447,6 @@ fn literal_node(p: Parser*, t: Token) -> int32 {
     case Tk.TKwFalse: {
       node = Node.FalseLit;
     }
-    case Tk.TKwSelf: {
-      node = Node.SelfRef;
-    }
     case Tk.TIdent: {
       node = Node.Name(name_id(p, t));
       note_word(p, t);
@@ -477,7 +474,6 @@ fn is_literal_token(kind: Tk) -> bool = switch (kind) {
   case Tk.TKwNil: true,
   case Tk.TKwTrue: true,
   case Tk.TKwFalse: true,
-  case Tk.TKwSelf: true,
   case Tk.TIdent: true,
   case Tk.TInt: true,
   case Tk.TNum: true,
@@ -609,9 +605,6 @@ fn parse_literal(p: Parser*) -> int32 {
     case Tk.TKwTry: {
       return parse_try(p, true);
     }
-    case Tk.TKwNew: {
-      return parse_new_table(p);
-    }
     case Tk.TKwSpawn: {
       return parse_spawn(p);
     }
@@ -716,53 +709,6 @@ fn parse_field(p: Parser*, out: Vec<FieldNode>*) -> bool {
   return true;
 }
 
-// The trait after `new`: -1 for nil, the name, or -2 after an error.
-fn parse_trait(p: Parser*) -> int32 {
-  if (accept(p, Tk.TKwNil)) {
-    return -1;
-  }
-  if (accept(p, Tk.TIdent)) {
-    return name_id(p, p->prev);
-  }
-  report_here(p, "expected nil or the name of a trait after 'new'");
-  return -2;
-}
-
-fn parse_fields(p: Parser*, items: Vec<FieldNode>*) -> bool {
-  var ok: bool = at(p, Tk.TRBrace) || parse_field(p, items);
-  while (ok && accept(p, Tk.TComma)) {
-    ok = parse_field(p, items);
-  }
-  if (ok && !accept(p, Tk.TRBrace)) {
-    report_here(p, "expected ',' or '}' in this object");
-    return false;
-  }
-  return ok;
-}
-
-fn parse_new_table(p: Parser*) -> int32 {
-  var open: Token = p->cur;
-  bump(p);
-  var node: ObjectNode;
-  node.proto = parse_trait(p);
-  if (node.proto == -2) {
-    return -1;
-  }
-  if (!accept(p, Tk.TLBrace)) {
-    report_here(p, "expected '{{' to start the properties of this object");
-    return -1;
-  }
-  var items: Vec<FieldNode>;
-  p->soft = p->soft + 1;
-  var ok: bool = parse_fields(p, &items);
-  p->soft = p->soft - 1;
-  node.fields = keep_fields(p, &items);
-  if (!ok) {
-    return -1;
-  }
-  return add(p, Node.ObjectLit(node), open.line, open.col);
-}
-
 // True at `name {` followed by a property and a colon, which starts a record. A block that
 // follows a name begins with a statement, which never has that shape.
 fn at_record(p: Parser*) -> bool {
@@ -833,7 +779,7 @@ fn parse_record(p: Parser*) -> int32 {
   return add(p, Node.RecordLit(node), name.line, name.col);
 }
 
-const GUARD_WORDS: string[8] = ["any", "bool", "num", "int", "str", "array", "map", "object"];
+const GUARD_WORDS: string[8] = ["any", "bool", "num", "int", "str", "array", "map", "record"];
 
 fn guard_kind(text: string) -> int32 {
   for i in 0..GUARD_WORDS.length {

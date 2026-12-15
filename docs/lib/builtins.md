@@ -13,7 +13,7 @@ These names are visible in every file. No definition may reuse them.
   reads a decimal with an optional sign, fraction and exponent, `0x` hex and `0b` binary, and
   it ignores white space around the number.
 - `type(x)` returns `"number"`, `"string"`, `"boolean"`, `"nil"`, `"array"`, `"map"`,
-  `"object"` or `"function"`.
+  `"record"`, `"task"`, `"channel"` or `"function"`.
 - `error(message, data)` raises a failure with a message and any value as its data. `data` may
   be left out. `error(e)` raises a caught failure `e` again with its first place and trace.
 - `channel(capacity)` makes a channel that tasks send values through. See
@@ -25,7 +25,8 @@ These names are visible in every file. No definition may reuse them.
 - `nil`, `true` and `false` print as written.
 - A string prints as it is. Inside an array or a map it prints in quotes.
 - An array prints as `[1, "a"]` and a map as `["a": 1]`. The empty map prints as `[:]`.
-- An object prints as `object(N)` and a function as `function`.
+- A record prints as `point { x: 1, y: 2 }`, a description of a type as `description` and a
+  function as `function`.
 
 ## Example
 

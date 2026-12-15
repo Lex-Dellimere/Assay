@@ -44,7 +44,7 @@ const SMALL_STEP: float64 = 511.0;
 
 // The word of the machine for each kind bit.
 const WORDS: string[9] = [
-  "nil", "boolean", "number", "number", "string", "array", "map", "object", "function"
+  "nil", "boolean", "number", "number", "string", "array", "map", "record", "function"
 ];
 const VERBS: string[5] = ["add", "subtract", "multiply", "divide", "take the remainder of"];
 
@@ -771,12 +771,6 @@ struct Infer {
     case MapLit(items): {
       walk_all(s, items);
       kind = MAY_MAP;
-    }
-    case ObjectLit(o): {
-      for i in 0..o.fields.count {
-        walk(s, s->ast->fields.data[o.fields.first + i].value);
-      }
-      kind = MAY_OBJECT;
     }
     case RecordLit(r): {
       for i in 0..r.fields.count {

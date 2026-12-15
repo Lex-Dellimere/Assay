@@ -23,8 +23,10 @@ assert(
     "Expected a function to see the names of the function and of the file around it"
 )
 
-let box = new nil { value: 1 }
+type cell = { value: num }
+
+let box = cell { value: 1 }
 fn bump() -> nil { box.value = box.value + 1 }
 bump()
 bump()
-assert(box.value == 3, "Expected shared objects to change through a function")
+assert(box.value == 3, "Expected a shared record to change through a function")

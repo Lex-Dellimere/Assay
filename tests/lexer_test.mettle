@@ -28,7 +28,7 @@ fn main() -> int32 {
   kind_is("when", "when", Tk.TKwWhen);
   kind_is("else", "else", Tk.TKwElse);
   kind_is("return", "return", Tk.TKwReturn);
-  kind_is("self", "self", Tk.TKwSelf);
+  kind_is("self", "self", Tk.TIdent);
   kind_is("var", "var", Tk.TKwVar);
   kind_is("check", "check", Tk.TKwCheck);
   kind_is("spawn", "spawn", Tk.TKwSpawn);
@@ -47,7 +47,7 @@ fn main() -> int32 {
   kind_is("nil", "nil", Tk.TKwNil);
   kind_is("true", "true", Tk.TKwTrue);
   kind_is("false", "false", Tk.TKwFalse);
-  kind_is("new", "new", Tk.TKwNew);
+  kind_is("new", "new", Tk.TIdent);
   kind_is("for", "for", Tk.TKwFor);
   kind_is("in", "in", Tk.TKwIn);
   kind_is("try", "try", Tk.TKwTry);

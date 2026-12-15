@@ -34,38 +34,42 @@ fn sort_by(items: array, less: fn) -> array {
     return items
 }
 
-new nil {
-    sort: fn (less = nil) {
-        when {
-            less == nil -> _sort(self)
-            else -> sort_by(self, less)
-        }
-    },
-    map: fn (f) {
-        let out = []
-        for x in self { out.push(f(x)) }
-        return out
-    },
-    filter: fn (f) {
-        let out = []
-        for x in self { when { f(x) -> { out.push(x) } } }
-        return out
-    },
-    fold: fn (f, start) {
-        var acc = start
-        for x in self { acc = f(acc, x) }
-        return acc
-    },
-    each: fn (f) {
-        for x in self { f(x) }
-        return self
-    },
-    any: fn (f) {
-        for x in self { when { f(x) -> { return true } } }
-        return false
-    },
-    all: fn (f) {
-        for x in self { when { not f(x) -> { return false } } }
-        return true
+pub fn sort(items: array, less: fn? = nil) -> array {
+    when {
+        less == nil -> _sort(items)
+        else -> sort_by(items, less)
     }
+}
+
+pub fn map(items: array, f: fn) -> array {
+    let out = []
+    for x in items { out.push(f(x)) }
+    return out
+}
+
+pub fn filter(items: array, f: fn) -> array {
+    let out = []
+    for x in items { when { f(x) -> { out.push(x) } } }
+    return out
+}
+
+pub fn fold(items: array, f: fn, start: any) -> any {
+    var acc = start
+    for x in items { acc = f(acc, x) }
+    return acc
+}
+
+pub fn each(items: array, f: fn) -> array {
+    for x in items { f(x) }
+    return items
+}
+
+pub fn any(items: array, f: fn) -> bool {
+    for x in items { when { f(x) -> { return true } } }
+    return false
+}
+
+pub fn all(items: array, f: fn) -> bool {
+    for x in items { when { not f(x) -> { return false } } }
+    return true
 }

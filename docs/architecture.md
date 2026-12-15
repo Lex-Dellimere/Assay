@@ -69,7 +69,7 @@ operands and the source line and column.
 - A string with `{expr}` parts compiles to its parts in order and one instruction that joins
   their texts in one block.
 - A pattern compiles to one instruction that puts the items of an array on the stack, or one
-  instruction for each name it reads from an object or a map, and a store for each name.
+  instruction for each name it reads from a record or a map, and a store for each name.
 - A `for` loop has one instruction at its head that takes the first item or leaves, and one at
   its end that takes the next item and jumps back.
 - Three passes merge pairs of instructions that no jump lands between. A local and a constant
@@ -145,11 +145,11 @@ function of the top level, and the pass runs without machine code, so that every
 through those instructions. The checker prints what became of each function and the arms that
 no call reached.
 
-## Objects and maps
+## Records and maps
 
-An object has a shape, a trait id and a property array. A shape lists property names in slot
-order, and shapes form a tree: adding a property moves to a child shape. An array is an object
-with an item array.
+A record is an object of the heap with a shape and a property array. The shape of a record
+type lists its field names in slot order and holds the type, so a test of a record type reads
+one number. An array is an object with an item array.
 
 A map keeps its entries in arrays in insertion order, with an open addressing index of entry
 numbers over them. Removing an entry leaves a marker, and the map rebuilds when the markers
@@ -158,7 +158,9 @@ pile up. A map remembers the key and the entry of its last find until the next c
 
 Strings, arrays and maps find their methods through three trait objects built from native
 functions when the machine starts. The array methods that take a function are Assay text,
-compiled only for a program that names one of them.
+compiled only for a program that names one of them. A function of a record's file whose first
+parameter has the record type is a method of it, and so is each function of the array text for
+arrays: `v.f(a)` calls `f(v, a)`.
 
 ## Memory
 

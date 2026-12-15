@@ -8,8 +8,10 @@ fn nth(items: array, at: int) -> any {
 }
 assert(nth([7, 8], 1) == 8, "Expected an array and an int to pass")
 
-fn label(name: str, on: bool, extra: map, f: fn, o: object, z: nil, x: any) -> str { name }
-assert(label("a", true, [:], half, new nil { }, nil, 5) == "a", "Expected each kind to pass")
+type spot = { at: int }
+
+fn label(name: str, on: bool, extra: map, f: fn, o: record, z: nil, x: any) -> str { name }
+assert(label("a", true, [:], half, spot { at: 1 }, nil, 5) == "a", "Expected each kind to pass")
 
 fn size(text: str?) -> int { when { text == nil -> 0, else -> len(text) } }
 assert(size(nil) == 0 and size("abc") == 3, "Expected ? to let nil through")
@@ -35,11 +37,10 @@ assert(
     "Expected a default that reads a parameter"
 )
 
-let method_holder = new nil {
-    scale: fn (k: num) -> num { self.base * k },
-    base: 3
-}
-assert(method_holder.scale(2) == 6, "Expected guards on a method")
+type holder = { base: num }
+
+fn scale(h: holder, k: num) -> num { h.base * k }
+assert(holder { base: 3 }.scale(2) == 6, "Expected guards on a method")
 
 type small = int where it < limit
 let limit = 10

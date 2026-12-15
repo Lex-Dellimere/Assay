@@ -385,7 +385,7 @@ export fn kind_holds(h: Heap*, v: Value, mask: int32) -> bool {
   };
 }
 
-const OBJECT_KINDS: string[4] = ["object", "array", "task", "channel"];
+const OBJECT_KINDS: string[4] = ["record", "array", "task", "channel"];
 
 export fn type_of(h: Heap*, v: Value) -> string {
   return if (is_obj(v)) { OBJECT_KINDS[h->objs.data[id_of(v)].kind] } else { type_name(v) };

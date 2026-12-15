@@ -20,11 +20,13 @@ fn bump() -> num { n += 1 }
 bump()
 assert(n == 3, "Expected += on a top level name inside a function")
 
-let o = new nil { hits: 1, name: "o" }
+type tally = { hits: num, name: str }
+
+let o = tally { hits: 1, name: "o" }
 o.hits += 4
 o.hits *= 3
 o.name += "k"
-assert(o.hits == 15 and o.name == "ok", "Expected compound assignment on a property")
+assert(o.hits == 15 and o.name == "ok", "Expected compound assignment on a field")
 
 let a = [1, 2, 3], i = 0
 a[1] += 10

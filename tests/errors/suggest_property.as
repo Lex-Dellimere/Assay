@@ -1,5 +1,6 @@
-# a property close to one of a trait gets a hint
+# a field close to one of the record gets a hint
 
-let shape = new nil { sides: 0 }
-let square = new shape { name: "square" }
+type shape = { sides: int, name: str }
+
+let square = shape { sides: 4, name: "square" }
 square.side

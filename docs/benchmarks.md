@@ -59,7 +59,7 @@ Assay 11, Lua 52, Python 288, Ruby 179, Perl 370, Node 30.
 
 ## Method calls
 
-Six million calls that read a property through self.
+Six million calls that read a field through a method of a record.
 
 ```mermaid
 xychart-beta

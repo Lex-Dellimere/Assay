@@ -1,9 +1,13 @@
 # calls, indexes and properties chain, unary operators nest and functions go where values go
 
+type grid = { rows: [[num]] }
+
+fn get(t: grid, row: int) -> [num] where row >= 0 and row < len(t.rows) { t.rows[row] }
+
 fn twice(f: fn) -> fn { fn (v) { f(f(v)) } }
 assert(twice(fn (k) { k + 1 })(5) == 7, "Expected a call on the result of a call")
 
-let table = new nil { rows: [[1, 2], [3, 4]], get: fn (row) { self.rows[row] } }
+let table = grid { rows: [[1, 2], [3, 4]] }
 assert(table.get(1)[0] == 3, "Expected an index on the result of a method")
 assert(table.rows[0].concat([9]).reverse()[0] == 9, "Expected methods to chain")
 assert((fn (a, b) { a * b })(6, 7) == 42, "Expected a call on a function in parentheses")
@@ -28,10 +32,6 @@ for { n += 1; when { n > 2 -> { break } } }
 assert(n == 3, "Expected break alone to leave the loop")
 
 assert(0xff == 255 and 0xFF == 255 and "\x41\x6a" == "Aj", "Expected hex digits in either case")
-
-let empty = new nil { }
-let child = new empty { own: 1 }
-assert(child.own == 1, "Expected an object with no properties as a trait")
 
 let r = for i in 0..3 { when { i == 1 -> { break i * 10 } } } ?? -1
 assert(r == 10, "Expected a for loop inside an expression")

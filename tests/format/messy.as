@@ -5,8 +5,8 @@
 let x=-1, y=1-x
 assert(x==-1 and y==2,"Expected symbols written without spaces to split")
 fn   add(a:num,b:num)->num{a+b}   
-let shape=new nil{sides:0,area:fn(){0}}
-let square = new shape {name : "square" , sides : 4} 
+type shape={sides:int,name:str}
+let square = shape {name : "square" , sides : 4} 
 let table=["one":1,"two":2] , empty=[:] , list=[ 1,2 , 3 ]
 var total = 0 ;
 for i,item in list{total+=item*i}

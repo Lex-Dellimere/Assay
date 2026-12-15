@@ -1,4 +1,7 @@
-# let and var take arrays, maps and objects apart
+# let and var take arrays, maps and records apart
+
+type spot = { x: num, y: num }
+type person = { name: str, tags: [str] }
 
 let pair = [1, 2]
 let [a, b] = pair
@@ -13,19 +16,15 @@ copy.push(3)
 assert(len(copy) == 3 and len(pair) == 2, "Expected the others as an array of their own")
 let [] = []
 
-let point = new nil { x: 3, y: 4 }
+let point = spot { x: 3, y: 4 }
 let { x, y } = point
-assert(x == 3 and y == 4, "Expected the properties of an object")
+assert(x == 3 and y == 4, "Expected the fields of a record")
 let { x: px, y: py } = ["x": 5, "y": 6, "z": 7]
 assert(px == 5 and py == 6, "Expected the keys of a map under other names")
 let { gone } = ["gone": nil]
 assert(gone == nil, "Expected a key that holds nil to count as there")
 
-let shape = new nil { sides: 0, name: "shape" }
-let { sides, name: kind } = new shape { sides: 4 }
-assert(sides == 4 and kind == "shape", "Expected a property of a trait")
-
-let row = [7, new nil { name: "ann", tags: ["a", "b"] }, ["at": [8, 9]]]
+let row = [7, person { name: "ann", tags: ["a", "b"] }, ["at": [8, 9]]]
 let [first, { name, tags: [tag, ...more] }, { at: [col, line] }] = row
 assert(first == 7 and name == "ann" and tag == "a", "Expected patterns to nest")
 assert(str(more) == "[\"b\"]" and col == 8 and line == 9, "Expected patterns to nest in a map")

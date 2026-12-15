@@ -76,7 +76,7 @@ A word or a symbol that other languages use is a load error that says what to wr
   [string](lib/string.md).
 - An array is written `[1, 2]` and the empty one `[]`. See [array](lib/array.md).
 - A map is written `["a": 1]` and the empty one `[:]`. See [map](lib/map.md).
-- An object is written `new Trait { a: 1 }`.
+- A record is written `point { x: 1, y: 2 }` with the name of its type. See [records](#records).
 - A function is written `fn (a, b) { a + b }`.
 
 Two numbers are equal when their values are equal, and two strings when their bytes are. Two
@@ -98,7 +98,7 @@ let text = [a, b]
 print(sum, text) # prints 3 and the text 2 4
 ```
 
-- A line goes on when it ends inside `( )` or `[ ]`, or inside the `{ }` of an object, of a
+- A line goes on when it ends inside `( )` or `[ ]`, or inside the `{ }` of a record, of a
   pattern or of a value in a string.
 - A line goes on when it ends with a binary operator, a comma, `->` or `=`.
 - A line goes on when the next line starts with `.`, with `catch` or with a binary operator
@@ -154,13 +154,13 @@ print("{count} of {limit}")
 
 ## Patterns
 
-A `let` or `var` can take an array, a map or an object apart and define a name for each part.
+A `let` or `var` can take an array, a map or a record apart and define a name for each part.
 
 ```assay
 let [width, height] = [4, 3]
 let [first, ...others] = ["a", "b", "c"]
 let { name, port: at } = ["name": "db", "port": 5432]
-var [low, { size }] = [0, new nil { size: 9 }]
+var [low, { size }] = [0, ["size": 9]]
 low += size
 print(width * height, first, others, name, at, low)
 ```
@@ -169,7 +169,7 @@ print(width * height, first, others, name, at, low)
   `expected 2 items, got 3`.
 - `[head, ...rest]` needs at least one item, and `rest` is an array of the others. `...name`
   stands only at the end.
-- `{ x, y }` reads the properties `x` and `y` of an object, or the keys `"x"` and `"y"` of a map.
+- `{ x, y }` reads the fields `x` and `y` of a record, or the keys `"x"` and `"y"` of a map.
   A missing one is a fault. `{ x: px }` reads `x` and defines `px`.
 - A part of a pattern can be a pattern, as in `let [id, { name }] = row`.
 - The value is evaluated once, before the names are defined. Each name obeys the rules of
@@ -234,7 +234,8 @@ print(half(5), repeat("ab"), size(nil), total(["tea": 4, "rice": 12]), longest([
 A type is one of these, or the name of a type:
 
 - `num` is a number and `int` a number without a fraction.
-- `str`, `bool`, `array`, `map`, `object`, `fn` and `nil` name the other kinds of value.
+- `str`, `bool`, `array`, `map`, `record`, `fn` and `nil` name the other kinds of value.
+  `record` lets every record through, whatever its type.
 - `any` lets every value through.
 - `[T]` is an array whose items are all of the type `T`, and `[K: V]` is a map whose keys are
   of the type `K` and whose values are of the type `V`. `T` may be any type, so `[[int]]` is
@@ -295,7 +296,7 @@ flowchart TB
 - A `let` and an `fn` of the top level run. A `var` and any other statement of the top level
   wait for the run, and a `var` of the top level has no value during the pass.
 - A function is tried when a `let` or an `fn` of the top level defines it, it has a parameter,
-  and each parameter has a type other than `any`, `fn` and `object`.
+  and each parameter has a type other than `any`, `fn` and `record`.
 - The small values of `bool` are `false` and `true`. Of `int`: 0, 1, -1, 2, 3 and 10. Of
   `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
   `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
@@ -390,8 +391,9 @@ print(p, u.name, p == point { x: 5, y: 2 })
   field, including its `where` test.
 - Two records are equal when they have the same type and equal fields. A record prints as
   `point { x: 5, y: 2 }`, with strings quoted.
-- A record is an object with a shape of its own and no trait. A name of a record type is a
-  type like any other, and a record is a value of the kind `object`.
+- A name of a record type is a type like any other, and a record is a value of the kind
+  `record`. A failure that `try` catches is a record of the built in type `error`, with the
+  fields `message`, `file`, `line`, `trace` and `data`.
 - A record type may have a `where` test after its braces or after `big` and `little`. The
   test names the record `it`. It runs when a record is made, decoded or passed to a parameter
   of that type.
@@ -527,7 +529,8 @@ print(bytes.hex(shape.encode(s)), shape.decode(shape.encode(s)) == s)
 
 ## Descriptions
 
-The name of a type in an expression gives its description, an object with six properties.
+The name of a type in an expression gives its description, a record with six fields that
+cannot change.
 
 - `T.size` is the number of bytes of the layout, or `nil` for a type without a layout of its
   own or with sizes that come from fields.
@@ -610,28 +613,6 @@ fn norm(v: point, scale: num = 1) -> num { (v.x * v.x + v.y * v.y) * scale }
 
 let a = point { x: 3, y: 4 }
 print(a.norm(), a.norm(2), norm(a))
-```
-
-## Objects
-
-An object has named properties, fixed when it is made, and a trait.
-
-- `new Trait { a: 1, b: 2 }` makes an object with the properties `a` and `b`. `Trait` is a
-  name that holds the trait object, or `nil` for none. `new Trait { }` has no properties of
-  its own.
-- `o.name` reads `name` from `o`, then from its trait, then from the trait of that trait. A
-  missing name is a fault.
-- `o.name = v` writes a property that `o` holds itself. A property found only in a trait
-  cannot be set through `o`.
-
-```assay
-let shape = new nil {
-    sides: 0,
-    describe: fn () { "{self.name} with {self.sides} sides" }
-}
-let square = new shape { name: "square", sides: 4 }
-square.sides += 0
-print(square.describe())
 ```
 
 ## Operators
@@ -788,7 +769,7 @@ flowchart LR
 
 - A task has its own values. Arguments, results and messages are copied, so no value is
   visible to two tasks. Numbers, strings, booleans, nil, arrays, maps, channels and task
-  values can cross. Sending a function or an object is a fault.
+  values and records can cross. Sending a function or a description of a type is a fault.
 - A task sees every `let` and `fn` of the top level and no `var` of it. Reading a top level
   `var` in a task is a fault.
 - `t.wait()` gives the result of the call, and `t.done()` says whether it has ended. A failure

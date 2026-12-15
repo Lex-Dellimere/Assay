@@ -113,7 +113,7 @@ up to `b` and stops before it. `for test { }` repeats while the test holds.
 ## Saying what a function takes
 
 A type after a parameter says what the function accepts, and a type after `->` says what it
-gives back. The kinds are `num`, `int`, `str`, `bool`, `array`, `map`, `fn`, `object` and
+gives back. The kinds are `num`, `int`, `str`, `bool`, `array`, `map`, `fn`, `record` and
 `any`, and `int?` also lets `nil` through. `[num]` is an array whose items are all numbers,
 and `[str: int]` is a map with string keys and whole number values. `type` gives a name to a
 type with a condition on it.
@@ -231,7 +231,7 @@ fn half(xs: filled) -> num { xs[0] / 2 }
 print(half([8, 2]))
 ```
 
-A function with a parameter of type `any`, `fn` or `object` is not tried, so its mistakes show
+A function with a parameter of type `any`, `fn` or `record` is not tried, so its mistakes show
 only when that line runs. `assay -c file.as` runs the load and the check and prints what became
 of each function: checked with a number of calls, not tried and why, or set aside because it
 needs the world outside the program. It also names each `when` arm that no call reached, so a

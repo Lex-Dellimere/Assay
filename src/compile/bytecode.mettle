@@ -189,6 +189,8 @@ export struct CalcOp {
 // A function of the top level whose first parameter is a record type. `v.name(...)` on a
 // record of that type calls the hidden function `wrapper`, in the global slot `slot`, which
 // calls the function with `v` in front.
+export const BEHAVE_ARRAY: int32 = -2;
+
 export struct Behaviour {
   record: int32;
   name: int32;

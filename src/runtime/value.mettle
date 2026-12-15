@@ -113,7 +113,7 @@ export fn type_name(v: Value) -> string {
     return "string";
   }
   if (is_obj(v)) {
-    return "object";
+    return "record";
   }
   if (is_map(v)) {
     return "map";
@@ -133,7 +133,7 @@ export fn floor_to_i32(f: float64) -> int32 {
 export fn to_i32(v: Value) -> int32 = if (is_num(v)) { floor_to_i32(as_num(v)) } else { 0 };
 
 const GUARD_NAMES: string[11] = [
-  "anything", "any", "bool", "num", "int", "str", "array", "map", "object", "nil", "fn"
+  "anything", "any", "bool", "num", "int", "str", "array", "map", "record", "nil", "fn"
 ];
 
 // The word for a guard mask in messages: "num", or "nil or num".

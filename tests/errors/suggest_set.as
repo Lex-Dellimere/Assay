@@ -1,4 +1,6 @@
-# a write to a property close to one the object holds gets a hint
+# a write to a field close to one the record holds gets a hint
 
-let square = new nil { name: "square" }
+type shape = { name: str }
+
+let square = shape { name: "square" }
 square.nmae = "box"

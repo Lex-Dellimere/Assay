@@ -810,28 +810,6 @@ fn name_function(c: Compiler*, id: int32, name: int32) {
   }
 }
 
-fn compile_object(c: Compiler*, id: int32, o: ObjectNode) {
-  var at: int32 = place_of(c, id);
-  if (o.proto < 0) {
-    emit(c, Op.PushNil, 0, 0, at);
-  } else {
-    var p: Place = find_place(c, at, o.proto);
-    if (p.slot < 0) {
-      unresolved(c, id, o.proto);
-      return;
-    }
-    emit(c, p.load, p.slot, 0, at);
-  }
-  var shape = 0;
-  for i in 0..o.fields.count {
-    var f: FieldNode = c->ast->fields.data[o.fields.first + i];
-    shape = shape_extend(&c->prog->shapes, shape, f.name);
-    name_function(c, f.value, f.name);
-    expr(c, f.value);
-  }
-  emit(c, Op.MakeObject, shape, 0, at);
-}
-
 // The record type that a record literal names, or -1 after an error.
 fn record_type(c: Compiler*, id: int32, lit: RecordNode) -> int32 {
   var ref: int32 = c->ast->guards.data[lit.guard].ref;
@@ -1279,14 +1257,6 @@ fn is_inert(c: Compiler*, id: int32) -> bool {
     case MapLit(items): {
       for i in 0..items.count {
         if (!is_inert(c, c->ast->links.data[items.first + i])) {
-          return false;
-        }
-      }
-      return true;
-    }
-    case ObjectLit(o): {
-      for i in 0..o.fields.count {
-        if (!is_inert(c, c->ast->fields.data[o.fields.first + i].value)) {
           return false;
         }
       }
@@ -2116,9 +2086,6 @@ fn expr(c: Compiler*, id: int32) {
         expr(c, c->ast->links.data[items.first + i]);
       }
       emit(c, Op.MakeMap, items.count / 2, 0, at);
-    }
-    case ObjectLit(o): {
-      compile_object(c, id, o);
     }
     case RecordLit(r): {
       compile_record(c, id, r);

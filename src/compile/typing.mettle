@@ -20,9 +20,9 @@ export struct KindError {
 const GUARD_KINDS: int32[11] = [0, 0, 2, 12, 4, 16, 32, 64, 128, 1, 256];
 const ALL_KINDS: int32 = 511;
 const FIXED_KINDS: int32 = 31;
-const KIND_WORDS: string = "any bool num int str array map object fn nil";
+const KIND_WORDS: string = "any bool num int str array map record fn nil";
 const KINDS: string[10] = [
-  "any", "bool", "num", "int", "str", "array", "map", "object", "fn", "nil"
+  "any", "bool", "num", "int", "str", "array", "map", "record", "fn", "nil"
 ];
 const MAX_CHAIN: int32 = 64;
 
@@ -476,9 +476,19 @@ fn ref_tested(t: Typing*, ref: int32) -> bool {
   return is_type(ref) && t->prog->types.data[type_at(ref)].maker >= 0;
 }
 
+fn sized_ref(t: Typing*, ref: int32) -> bool {
+  if (!is_type(ref)) {
+    return false;
+  }
+  var form: int32 = t->prog->types.data[type_at(ref)].form;
+  return form == TYPE_BYTES || form == TYPE_ITEMS;
+}
+
+// a field whose size comes from another field can stop fitting it when either changes
 fn fields_steady(t: Typing*, d: TypeDef) -> bool {
   for k in 0..d.count {
-    if (!ref_steady(t, t->prog->fields.data[d.first + k].guard)) {
+    var guard: int32 = t->prog->fields.data[d.first + k].guard;
+    if (!ref_steady(t, guard) || sized_ref(t, guard)) {
       return false;
     }
   }
@@ -856,6 +866,9 @@ fn first_record(t: Typing*, f: FunNode) -> int32 {
     return -1;
   }
   var g: GuardNode = t->ast->guards.data[t->ast->params.data[f.params.first].guard];
+  if (g.kind == GUARD_ARRAY && !g.or_nil && array_text(t)) {
+    return BEHAVE_ARRAY;
+  }
   if (g.or_nil || !is_type(g.ref) || t->prog->types.data[type_at(g.ref)].form != TYPE_RECORD) {
     return -1;
   }
@@ -882,9 +895,18 @@ fn method_fun(t: Typing*, at: int32, name: int32, f: FunNode) -> FunNode {
   return fun;
 }
 
+// the unit is the text of the array module whose functions are methods of arrays
+fn array_text(t: Typing*) -> bool {
+  var m: int32 = module_find(t->prog, "array");
+  return m >= 0 && t->prog->modules.data[m].unit == t->unit;
+}
+
 fn make_method(t: Typing*, b: BindingNode, f: FunNode, record: int32) -> int32 {
   var at: int32 = place(b.line, b.col);
-  var record_name: string = text_of(t, t->prog->types.data[record].name);
+  var record_name: string = "array";
+  if (record >= 0) {
+    record_name = text_of(t, t->prog->types.data[record].name);
+  }
   var made: Behaviour;
   made.record = record;
   made.name = b.name;
@@ -915,7 +937,7 @@ fn add_method(t: Typing*, binding: int32, roots: Vec<int32>*) {
     return;
   }
   var record: int32 = first_record(t, f);
-  if (record >= 0) {
+  if (record != -1) {
     roots.push(make_method(t, b, f, record));
   }
 }

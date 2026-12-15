@@ -1,5 +1,7 @@
 # a statement ends with its line, and a line goes on by the rules of the reference
 
+type pair = { a: num, b: num }
+
 let a = 1; let b = 2
 assert(a + b == 3, "Expected ';' to part two statements on one line")
 
@@ -86,13 +88,13 @@ let caught = try error("no")
     catch e { e.message }
 assert(caught == "no", "Expected catch on the next line to go on")
 
-let o = new nil {
+let o = pair {
     a: 1,
     b: 2
 }
 let { a: oa,
     b: ob } = o
-assert(oa + ob == 3, "Expected a line break inside an object and a pattern to end nothing")
+assert(oa + ob == 3, "Expected a line break inside a record and a pattern to end nothing")
 
 assert("{a +
     b}" == "3", "Expected a line break inside the value of a string to end nothing") # a comment

@@ -31,11 +31,13 @@ fn last_of(items: array) -> any {
 }
 assert(last_of([4, 5]) == 5, "Expected an assigned var that is read to load")
 
-fn make_child() -> object {
-    let base = new nil { kind: "base" }
-    return new base { }
+type sort_of = { kind: str }
+
+fn make_child() -> record {
+    let base = sort_of { kind: "base" }
+    return base
 }
-assert(make_child().kind == "base", "Expected a trait name to count as a use")
+assert(make_child().kind == "base", "Expected a record name to count as a use")
 
 fn ignore(left: any, right: any) -> int { 1 }
 let safe = try error("stop") catch problem { 0 }

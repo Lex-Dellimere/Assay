@@ -2,6 +2,7 @@
 // byte order.
 import "bytecode";
 import "../common/vec";
+import "../runtime/shape";
 import "../runtime/value";
 
 const MAX_NEST: int32 = 8;
@@ -100,7 +101,46 @@ fn add_leaf(p: Program*, index: int32, kinds: int32) {
 
 // Adds the types `u8`, `i16`, `f32`, `u3` and the rest that every program can name. The kinds
 // are those of `int` and of `num` in the bits of the kind pass.
+const ERROR_FIELDS: string[5] = ["message", "file", "line", "trace", "data"];
+const ERROR_GUARDS: int32[5] = [GUARD_STR, GUARD_STR, GUARD_INT, GUARD_ARRAY, GUARD_ANY];
+
+// the record type of a caught failure
+fn add_error_record(p: Program*, kinds: int32) {
+  var d: TypeDef;
+  var index: int32 = p->types.len;
+  var keys: int32[] = new int32[ERROR_FIELDS.length];
+  d.form = TYPE_RECORD;
+  d.name = p->names.intern("error");
+  d.a = GUARD_OBJECT;
+  d.b = GUARD_ANY;
+  d.maker = -1;
+  d.test = -1;
+  d.kinds = kinds;
+  d.unit = -1;
+  d.first = p->fields.len;
+  d.count = ERROR_FIELDS.length;
+  for i in 0..ERROR_FIELDS.length {
+    keys[i] = p->names.intern(ERROR_FIELDS[i]);
+    p->fields.push({ name: keys[i], guard: ERROR_GUARDS[i], owner: index, order: ORDER_NONE });
+  }
+  d.shape = shape_direct(&p->shapes, keys.data, ERROR_FIELDS.length);
+  p->shapes.shapes.data[d.shape].record = index + 1;
+  p->shapes.shapes.data[d.shape].name = d.name;
+  d.layout = LAYOUT_NONE;
+  d.order = ORDER_NONE;
+  d.encoder = -1;
+  d.decoder = -1;
+  d.decode_at = -1;
+  d.calc = -1;
+  d.encode_slot = -1;
+  d.decode_slot = -1;
+  d.decode_at_slot = -1;
+  d.steady = true;
+  p->types.push(d);
+}
+
 export fn layout_builtins(p: Program*, int_kinds: int32, num_kinds: int32) {
+  add_error_record(p, 128);
   for i in 0..LEAF_NAMES.length {
     add_leaf(p, (int32)i, if (LEAF_KIND[i] == FLOAT) { num_kinds } else { int_kinds });
   }

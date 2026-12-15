@@ -115,3 +115,9 @@ let waiting = spawn held(gate)
 assert(not waiting.done(), "Expected a task that waits to be unfinished")
 gate.send(5)
 assert(waiting.wait() == 5 and waiting.done(), "Expected the task to end after the send")
+
+type parcel = { id: int, tags: [str], inner: parcel? }
+
+fn open_parcel(p: parcel) -> str { "{p.id} {len(p.tags)} {(p.inner ?? p).id}" }
+let sent = parcel { id: 1, tags: ["a"], inner: parcel { id: 2, tags: [], inner: nil } }
+assert(spawn open_parcel(sent).wait() == "1 1 2", "Expected a record to cross into a task")

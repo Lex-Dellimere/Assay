@@ -1,4 +1,6 @@
-# reading a property the object does not have is a runtime error
+# reading a field the record does not have is a runtime error
 
-let point = new nil { x: 1 }
+type spot = { x: num }
+
+let point = spot { x: 1 }
 point.y

@@ -204,7 +204,7 @@ pub fn request(options: map) -> map {
         read_response(conn, method, who)
     } catch e { e }
     net.close(conn)
-    when { type(result) == "object" -> { error(result) } }
+    when { type(result) == "record" -> { error(result) } }
     return result
 }
 

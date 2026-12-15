@@ -50,7 +50,7 @@ fn main() -> int32 {
   compiles("native call", "assert(true, \"ok\"); print(\"x\")");
   compiles("var can change", "var x = 1; x = 2; x += 1");
   compiles("captured var can change", "fn f() -> fn {{ var n = 0; return fn () {{ n += 1 } }");
-  compiles("compound assign to a property", "let o = new nil {{ n: 1 }; o.n += 1");
+  compiles("compound assign to a field", "type c = {{ n: num }; let o = c {{ n: 1 }; o.n += 1");
   compiles("compound assign to an item", "let a = [1]; a[0] *= 2");
   compiles("two blocks define one name", "{{ let x = 1; x }; {{ let x = 2; x }");
   compiles("definition as a when arm of the top level", "when {{ true -> let x = 1 }; x");
@@ -66,7 +66,6 @@ fn main() -> int32 {
   compiles("name read by a closure", "{{ let x = 1; fn f() {{ x }; f() }");
   compiles("var changed by a closure", "{{ var x = 1; fn f() {{ x = 2 }; f(); x }");
   compiles("compound assignment reads its name", "{{ var x = 1; x += 1 }");
-  compiles("name used as a trait", "{{ let T = new nil {{ }; new T {{ } }");
   rejects("function used as a type", "fn g(n: any) -> bool {{ true }; fn f(n: g) -> any {{ n }");
   rejects("function with no types", "fn f(a) {{ a }");
   rejects("function with no result type", "fn f(a: int) {{ a }");
@@ -108,7 +107,7 @@ fn main() -> int32 {
 
   rejects("unknown name", "x");
   rejects("unknown name in function", "fn f() -> any {{ y }");
-  rejects("unknown trait", "let o = new Missing {{ a: 1 }");
+  rejects("unknown record type", "let o = missing {{ a: 1 }");
   rejects("unknown type", "fn f(n: nope) -> any {{ n }");
   rejects("assign to native", "assert = 1");
   rejects("assign to a call", "fn f() -> int {{ 1 }; f() = 2");
@@ -179,8 +178,8 @@ fn main() -> int32 {
   t_eq("test of a named type", count_op(&named, Op.GuardTest), 1);
 
   var methods: Program;
-  build("let o = new nil {{ run: fn () {{ 1 } }", &methods);
-  t_str("field name", name_of(&methods, 0), "run");
+  build("let run = fn () {{ 1 }", &methods);
+  t_str("function name", name_of(&methods, 0), "run");
 
   var anon: Program;
   build("fn f(g: fn) -> any {{ g(1) }; f(fn (x) {{ x })", &anon);

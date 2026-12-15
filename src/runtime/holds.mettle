@@ -113,15 +113,30 @@ export fn is_sized(p: Program*, ref: int32) -> bool {
   return form == TYPE_BYTES || form == TYPE_ITEMS;
 }
 
+// a record in a field of a record was tested when it was made and at each write to its fields
+// so its type alone says it holds
+fn nominal(p: Program*, h: Heap*, v: Value, guard: int32) -> bool {
+  if (!is_type(guard) || p->types.data[type_at(guard)].form != TYPE_RECORD) {
+    return false;
+  }
+  return (is_nil(v) && takes_nil(guard)) || record_of(h, v) == type_at(guard) + 1;
+}
+
 // True when the value is an object of the record type and each field is of its type.
 fn record_holds(p: Program*, h: Heap*, v: Value, index: int32, depth: int32) -> bool {
   var t: TypeDef = p->types.data[index];
   if (record_of(h, v) != index + 1) {
     return false;
   }
+  if (t.steady) {
+    return true;
+  }
   var props: Value* = h->objs.data[id_of(v)].props;
   for k in 0..t.count {
     var guard: int32 = p->fields.data[t.first + k].guard;
+    if (nominal(p, h, props[k], guard)) {
+      continue;
+    }
     if (!type_holds(p, h, props[k], guard, depth + 1)) {
       return false;
     }

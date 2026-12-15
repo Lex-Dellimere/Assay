@@ -14,6 +14,7 @@ const TAG_TEXT: uint8 = 1;
 const TAG_ARRAY: uint8 = 2;
 const TAG_MAP: uint8 = 3;
 const TAG_SHARED: uint8 = 4;
+const TAG_RECORD: uint8 = 5;
 
 // A row of values. `shared` lists the tasks and channels the bytes name, and the message
 // holds one count of each.
@@ -213,8 +214,8 @@ export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
     return "a function";
   }
   var o = &h->objs.data[id_of(v)];
-  if (o->kind == KIND_PLAIN) {
-    return "an object";
+  if (o->kind == KIND_PLAIN && record_of(h, v) == 0) {
+    return "a description of a type";
   }
   if (o->kind >= KIND_TASK) {
     put_count(m, TAG_SHARED, m->shared.len);
@@ -223,9 +224,14 @@ export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
     return why;
   }
   if (o->marked) {
-    return "an array that holds itself";
+    return "a value that holds itself";
   }
   o->marked = true;
+  if (o->kind == KIND_PLAIN) {
+    why = record_add(h, m, v, depth);
+    h->objs.data[id_of(v)].marked = false;
+    return why;
+  }
   put_count(m, TAG_ARRAY, o->item_len);
   for i in 0..o->item_len {
     if (why.length == 0) {
@@ -234,6 +240,29 @@ export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
   }
   o->marked = false;
   return why;
+}
+
+fn record_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
+  var why = "";
+  var o = &h->objs.data[id_of(v)];
+  var count: int32 = h->shapes->shapes.data[o->shape].count;
+  put_count(m, TAG_RECORD, record_of(h, v));
+  for i in 0..count {
+    if (why.length == 0) {
+      why = msg_add(h, m, h->objs.data[id_of(v)].props[i], depth + 1);
+    }
+  }
+  return why;
+}
+
+fn record_take(c: NativeCall*, m: Msg*, at: int32*, record: int32) -> Value {
+  var shape: int32 = c->prog->types.data[record - 1].shape;
+  var count: int32 = c->prog->shapes.shapes.data[shape].count;
+  var props: Value* = props_for(count);
+  for i in 0..count {
+    props[i] = msg_take(c, m, at);
+  }
+  return v_obj(new_obj(c->heap, shape, -1, props));
 }
 
 // Builds the value at `*at` in the caller's heap and moves `*at` past it. It never collects.
@@ -256,6 +285,9 @@ export fn msg_take(c: NativeCall*, m: Msg*, at: int32*) -> Value {
   }
   if (tag == TAG_SHARED) {
     return shared_value(c, m->shared.data[n]);
+  }
+  if (tag == TAG_RECORD) {
+    return record_take(c, m, at, n);
   }
   if (tag == TAG_MAP) {
     var made: Value = new_map(h);

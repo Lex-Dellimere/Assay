@@ -282,8 +282,7 @@ fn copy_gap(f: Format*, at: int32, limit: int32, breaks: int32*) -> int32 {
 }
 
 fn is_value(kind: Tk) -> bool {
-  return kind == Tk.TIdent || kind == Tk.TKwNil || kind == Tk.TKwTrue || kind == Tk.TKwFalse
-    || kind == Tk.TKwSelf;
+  return kind == Tk.TIdent || kind == Tk.TKwNil || kind == Tk.TKwTrue || kind == Tk.TKwFalse;
 }
 
 // True when a value ends right before a token that follows `breaks` line breaks. A line
