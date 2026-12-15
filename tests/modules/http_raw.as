@@ -43,7 +43,7 @@ for {
         route == "/inspect" or route == "/" -> {
             let text = line + "|" + headers.join("|") + "|" + body
             net.write(conn, "HTTP/1.1 200 OK\r\nContent-Length: " + str(len(text)) + "\r\n\r\n" +
-                text)
+                    text)
         }
         words[0] == "HEAD" -> {
             net.write(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")

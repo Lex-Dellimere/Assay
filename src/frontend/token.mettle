@@ -1,17 +1,16 @@
 // Token kinds and the token record the lexer produces.
 export enum Tk {
   TEof, TError, TIdent, TInt, TNum, TStr, TChar, TInterp,
-  TKwDef, TKwFun, TKwCond, TKwElse, TKwLoop, TKwBreak, TKwContinue, TKwRet,
-  TKwNil, TKwTrue, TKwFalse, TKwNew, TKwSelf, TKwVar,
-  TKwFor, TKwIn, TKwTry, TKwCatch, TKwImport, TKwCheck, TKwSpawn,
+  TKwLet, TKwVar, TKwFn, TKwReturn, TKwWhen, TKwElse, TKwFor, TKwIn, TKwBreak, TKwContinue,
+  TKwNil, TKwTrue, TKwFalse, TKwNew, TKwSelf, TKwTry, TKwCatch, TKwImport, TKwCheck, TKwSpawn,
+  TKwAnd, TKwOr, TKwNot,
   TLParen, TRParen, TLBrace, TRBrace, TLBrack, TRBrack,
   TComma, TColon, TSemi, TDot, TArrow,
   TQuestion, TCoalesce, TTilde,
   TPlus, TMinus, TStar, TSlash, TPercent,
   TAmp, TCaret, TPipe, TShl, TShr,
   TEqEq, TBangEq, TLt, TLe, TGt, TGe, TAndAnd, TOrOr,
-  TAssign, TPlusEq, TMinusEq, TStarEq, TSlashEq, TPercentEq, TBang, THash, TDotDot,
-  TKwLet, TKwFn, TKwWhen, TKwReturn, TKwAnd, TKwOr, TKwNot
+  TAssign, TPlusEq, TMinusEq, TStarEq, TSlashEq, TPercentEq, TBang, TDotDot
 }
 
 export struct Token {

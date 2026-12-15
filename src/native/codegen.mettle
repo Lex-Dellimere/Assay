@@ -426,7 +426,7 @@ fn gen_call(g: Gen*, id: int32, call: CallNode, d: int32) {
   spill(g, d, MOVSD_LOAD);
 }
 
-// A cond expression with no true arm is a fault, so it leaves the kernel.
+// A when that gives a value and has no true arm is a fault, so it leaves the kernel.
 fn gen_cond(g: Gen*, cn: CondNode, d: int32) {
   var a = &g->a;
   var end: int32 = x_label(a);

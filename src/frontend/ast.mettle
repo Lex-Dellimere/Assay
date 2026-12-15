@@ -103,7 +103,7 @@ export struct LoopNode {
   body: int32;
 }
 
-// `for (key, item in seq)`. `key` is -1 when one name is given, and `stop` is -1 unless the loop
+// `for key, item in seq`. `key` is -1 when one name is given, and `stop` is -1 unless the loop
 // runs over the range `seq..stop`.
 export struct ForNode {
   key: int32;

@@ -105,7 +105,7 @@ fn machine_update(m: Machine*) {
   }
 }
 
-// The global slot of a function that a def of the top level of `file` binds to `name`, or -1.
+// The global slot of a function that a let of the top level of `file` binds to `name`, or -1.
 fn find_function(m: Machine*, file: string, name: string) -> int32 {
   var p: Program* = &m->prog;
   for i in 0..p->checked.len {

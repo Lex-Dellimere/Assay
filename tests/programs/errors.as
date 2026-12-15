@@ -65,7 +65,10 @@ fn early(x) {
         return e.message
     }
 }
-assert(early(1) == "positive" and early(0) == "not positive", "Expected return inside try and catch")
+assert(
+    early(1) == "positive" and early(0) == "not positive",
+    "Expected return inside try and catch"
+)
 assert(try error("still caught") catch e { "yes" } == "yes", "Expected return to leave its try")
 
 fn make() {

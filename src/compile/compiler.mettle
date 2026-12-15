@@ -10,9 +10,7 @@ import "../common/interner";
 import "../common/near";
 import "../native/codegen";
 import "../native/kernel";
-import "../frontend/grammar";
 import "../frontend/parser";
-import "../frontend/rewrite";
 import "../runtime/shape";
 import "../runtime/value";
 import "../common/vec";
@@ -25,7 +23,7 @@ const KEEP_NAMES: int32 = -2;
 
 // A visible name. `global` marks a name of the top level outside any block, and `ready` is
 // false until the statement that defines such a name has been compiled. `watched` marks a
-// `def` or `var` of a function or a block: it must be read, and a `var` must change.
+// `let` or `var` of a function or a block: it must be read, and a `var` must change.
 struct Local {
   name: int32;
   slot: int32;
@@ -1107,7 +1105,7 @@ fn declare_watched(c: Compiler*, at: int32, name: int32, constant: bool) -> int3
   return slot;
 }
 
-// The entry of a name the top level defines. A definition that is the whole arm of a cond
+// The entry of a name the top level defines. A definition that is the whole arm of a when
 // was not seen when the names of the top level were collected, so it is added here. A name
 // that has its value already is defined twice, unless a piece of a session before this one
 // defined it.
@@ -1708,7 +1706,7 @@ fn compile_import(c: Compiler*, id: int32, name: string) {
   }
 }
 
-// True when a def of the top level of this unit binds `name` to a function literal.
+// True when a let of the top level of this unit binds `name` to a function literal.
 fn defines_function(c: Compiler*, name: int32) -> bool {
   for i in 0..c->ast->roots.count {
     match (c->ast->nodes.data[c->ast->links.data[c->ast->roots.first + i]]) {
@@ -2034,27 +2032,12 @@ fn declare_roots(c: Compiler*, keep: bool) {
   }
 }
 
-// Parses a unit with the parser of its syntax.
-fn parse_unit(prog: Program*, u: Unit, module: int32, ast: Ast*) -> bool {
-  var builtin: bool = module >= 0 && module < prog->builtin_count;
-  if (!prog->old_syntax || builtin) {
-    return parse_lines(u.name, u.src, ast);
-  }
-  if (!parse(u.name, u.src, ast)) {
-    return false;
-  }
-  if (prog->rewrite > 0) {
-    rewrite_tree(ast, prog->rewrite);
-  }
-  return true;
-}
-
 // Parses and compiles a unit to a function that returns the value of its last statement.
 // Returns the function, or -1 when the unit has errors.
 fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -> int32 {
   var ast: Ast = ast_new(&prog->names, &prog->strings);
   var u: Unit = prog->units.data[unit];
-  if (!parse_unit(prog, u, module, &ast)) {
+  if (!parse(u.name, u.src, &ast)) {
     return -1;
   }
   var c: Compiler;

@@ -5,7 +5,7 @@ import "std/io";
 import "ast";
 import "../common/interner";
 import "lexer";
-import "grammar";
+import "parser";
 import "token";
 import "../common/vec";
 
@@ -301,7 +301,7 @@ fn trim_end(out: Vec<uint8>*) {
 
 fn layout(src: string) -> string {
   var f: Format;
-  var lx: Lexer = lexer_by_line(src);
+  var lx: Lexer = lexer_new(src);
   var at = 0;
   f.src = src;
   f.last_tk = Tk.TEof;
@@ -325,8 +325,8 @@ fn layout(src: string) -> string {
 }
 
 fn same_tokens(a: string, b: string) -> bool {
-  var left: Lexer = lexer_by_line(a);
-  var right: Lexer = lexer_by_line(b);
+  var left: Lexer = lexer_new(a);
+  var right: Lexer = lexer_new(b);
   var first = true;
   while (true) {
     var x: Token = lex_next(&left);
@@ -349,7 +349,7 @@ export fn format_text(file: string, src: string, out: string*) -> bool {
   var names: Interner;
   var strings: Interner;
   var ast: Ast = ast_new(&names, &strings);
-  if (!parse_lines(file, src, &ast)) {
+  if (!parse(file, src, &ast)) {
     return false;
   }
   *out = layout(src);

@@ -1,4 +1,4 @@
-// Turns source text into tokens. Comments sit between backticks.
+// Turns source text into tokens. A comment runs from `#` to the end of its line.
 import "std/conv";
 import "token";
 
@@ -8,8 +8,7 @@ export struct Lexer {
   line: int32;
   col: int32;
   nest: int32;
-  // The syntax where a statement ends with its line and `#` starts a comment.
-  lines: bool;
+  // Set when a line break was passed since the last token.
   broke: bool;
 }
 
@@ -22,14 +21,7 @@ export fn lexer_new(src: string) -> Lexer {
   lx.line = 1;
   lx.col = 1;
   lx.nest = 0;
-  lx.lines = false;
   lx.broke = false;
-  return lx;
-}
-
-export fn lexer_by_line(src: string) -> Lexer {
-  var lx: Lexer = lexer_new(src);
-  lx.lines = true;
   return lx;
 }
 
@@ -91,7 +83,7 @@ fn is_op_char(c: int32) -> bool {
 }
 
 fn is_escape_letter(c: int32) -> bool {
-  return c == 'n' || c == 't' || c == 'r' || c == 'v' || c == '\\' || c == '"';
+  return c == 'n' || c == 't' || c == 'r' || c == 'v' || c == '\\' || c == '"' || c == '{';
 }
 
 export fn hex_value(c: int32) -> int32 {
@@ -122,10 +114,10 @@ export fn hex_value(c: int32) -> int32 {
 }
 
 // Spellings in the order of the matching Tk variants.
-const KEYWORDS: string[21] = [
-  "def", "fun", "cond", "else", "loop", "break", "continue", "ret",
-  "nil", "true", "false", "new", "self", "var", "for", "in", "try", "catch", "import", "check",
-  "spawn"
+const KEYWORDS: string[23] = [
+  "let", "var", "fn", "return", "when", "else", "for", "in", "break", "continue",
+  "nil", "true", "false", "new", "self", "try", "catch", "import", "check", "spawn",
+  "and", "or", "not"
 ];
 
 @noinline fn word_kind(words: string[], first: Tk, text: string, fallback: Tk) -> Tk {
@@ -138,20 +130,7 @@ const KEYWORDS: string[21] = [
 }
 
 fn keyword(text: string) -> Tk {
-  return word_kind(KEYWORDS, Tk.TKwDef, text, Tk.TIdent);
-}
-
-// The words of the syntax by line that the table above lacks, in the order of their kinds.
-const LINE_WORDS: string[7] = ["let", "fn", "when", "return", "and", "or", "not"];
-
-fn gone_word(kind: Tk) -> bool {
-  return kind == Tk.TKwDef || kind == Tk.TKwFun || kind == Tk.TKwCond || kind == Tk.TKwLoop
-    || kind == Tk.TKwRet;
-}
-
-fn line_word(text: string) -> Tk {
-  var kind: Tk = word_kind(LINE_WORDS, Tk.TKwLet, text, keyword(text));
-  return if (gone_word(kind)) { Tk.TIdent } else { kind };
+  return word_kind(KEYWORDS, Tk.TKwLet, text, Tk.TIdent);
 }
 
 export fn lexeme(src: string, t: Token) -> string {
@@ -166,7 +145,7 @@ fn lex_word(lx: Lexer*) -> Token {
     advance(lx);
   }
   var t: Token = make(lx, Tk.TIdent, start, line, col);
-  t.kind = if (lx->lines) { line_word(lexeme(lx->src, t)) } else { keyword(lexeme(lx->src, t)) };
+  t.kind = keyword(lexeme(lx->src, t));
   return t;
 }
 
@@ -261,7 +240,7 @@ fn lex_number(lx: Lexer*) -> Token {
 fn scan_escape(lx: Lexer*) -> bool {
   advance(lx);
   var c: int32 = peek(lx, 0);
-  if (is_escape_letter(c) || (lx->lines && c == '{')) {
+  if (is_escape_letter(c)) {
     advance(lx);
     return true;
   }
@@ -303,8 +282,8 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
   return c;
 }
 
-// Skips the `\(expr)` part of a string that starts here. Returns false with the error in `t`:
-// value 3 at the `\(` when nothing closes it, value 4 when strings nest too deep, or the
+// Skips the `{expr}` part of a string that starts here. Returns false with the error in `t`:
+// value 3 at the `{` when nothing closes it, value 4 when strings nest too deep, or the
 // error inside the expression.
 @noinline fn skip_value(lx: Lexer*, t: Token*) -> bool {
   var start: int32 = lx->pos;
@@ -312,12 +291,7 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
   var col: int32 = lx->col;
   var depth = 1;
   var why = 4;
-  var open: Tk = if (lx->lines) { Tk.TLBrace } else { Tk.TLParen };
-  var close: Tk = if (lx->lines) { Tk.TRBrace } else { Tk.TRParen };
   advance(lx);
-  if (!lx->lines) {
-    advance(lx);
-  }
   if (lx->nest < MAX_NEST) {
     lx->nest = lx->nest + 1;
     while (depth > 0) {
@@ -325,9 +299,9 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
       if (t->kind == Tk.TEof || t->kind == Tk.TError) {
         break;
       }
-      if (t->kind == open) {
+      if (t->kind == Tk.TLBrace) {
         depth = depth + 1;
-      } else if (t->kind == close) {
+      } else if (t->kind == Tk.TRBrace) {
         depth = depth - 1;
       }
     }
@@ -344,14 +318,6 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
   *t = make(lx, Tk.TError, start, line, col);
   t->value = why;
   return false;
-}
-
-// True where a value starts inside a string: at `{`, or at `\(` in the syntax with `;`.
-fn starts_value(lx: Lexer*, c: int32) -> bool {
-  if (lx->lines) {
-    return c == '{';
-  }
-  return c == '\\' && peek(lx, 1) == '(';
 }
 
 fn lex_string(lx: Lexer*) -> Token {
@@ -374,7 +340,7 @@ fn lex_string(lx: Lexer*) -> Token {
       closed = true;
       break;
     }
-    if (starts_value(lx, c)) {
+    if (c == '{') {
       if (!skip_value(lx, &t)) {
         return t;
       }
@@ -482,19 +448,8 @@ fn punctuation(c: int32) -> Tk = switch (c) {
   case '}': Tk.TRBrace,
   case '[': Tk.TLBrack,
   case ']': Tk.TRBrack,
-  case '#': Tk.THash,
   default: Tk.TEof,
 };
-
-fn skip_comment(lx: Lexer*) {
-  advance(lx);
-  while (!at_end(lx) && peek(lx, 0) != '`') {
-    advance(lx);
-  }
-  if (!at_end(lx)) {
-    advance(lx);
-  }
-}
 
 fn skip_line(lx: Lexer*) {
   while (!at_end(lx) && peek(lx, 0) != '\n') {
@@ -505,10 +460,8 @@ fn skip_line(lx: Lexer*) {
 fn skip_blanks(lx: Lexer*) {
   while (!at_end(lx)) {
     var c: int32 = peek(lx, 0);
-    if (c == '#' && lx->lines) {
+    if (c == '#') {
       skip_line(lx);
-    } else if (c == '`' && !lx->lines) {
-      skip_comment(lx);
     } else if (is_blank(c)) {
       advance(lx);
     } else {

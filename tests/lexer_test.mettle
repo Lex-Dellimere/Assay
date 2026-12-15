@@ -1,4 +1,4 @@
-// Token kinds, literal values, comments and positions.
+// Token kinds, literal values, comments, line breaks and positions.
 import "std/io";
 import "assay/frontend/lexer";
 import "assay/frontend/token";
@@ -23,15 +23,23 @@ fn int_is(name: string, src: string, want: int32) {
 }
 
 fn main() -> int32 {
-  kind_is("def", "def", Tk.TKwDef);
-  kind_is("fun", "fun", Tk.TKwFun);
-  kind_is("cond", "cond", Tk.TKwCond);
+  kind_is("let", "let", Tk.TKwLet);
+  kind_is("fn", "fn", Tk.TKwFn);
+  kind_is("when", "when", Tk.TKwWhen);
   kind_is("else", "else", Tk.TKwElse);
-  kind_is("loop", "loop", Tk.TKwLoop);
-  kind_is("ret", "ret", Tk.TKwRet);
+  kind_is("return", "return", Tk.TKwReturn);
   kind_is("self", "self", Tk.TKwSelf);
   kind_is("var", "var", Tk.TKwVar);
   kind_is("check", "check", Tk.TKwCheck);
+  kind_is("spawn", "spawn", Tk.TKwSpawn);
+  kind_is("and", "and", Tk.TKwAnd);
+  kind_is("or", "or", Tk.TKwOr);
+  kind_is("not", "not", Tk.TKwNot);
+  kind_is("def is a name", "def", Tk.TIdent);
+  kind_is("fun is a name", "fun", Tk.TIdent);
+  kind_is("cond is a name", "cond", Tk.TIdent);
+  kind_is("loop is a name", "loop", Tk.TIdent);
+  kind_is("ret is a name", "ret", Tk.TIdent);
   kind_is("pun is a name", "pun", Tk.TIdent);
   kind_is("ident", "counter", Tk.TIdent);
   kind_is("break", "break", Tk.TKwBreak);
@@ -45,7 +53,7 @@ fn main() -> int32 {
   kind_is("try", "try", Tk.TKwTry);
   kind_is("catch", "catch", Tk.TKwCatch);
   kind_is("import", "import", Tk.TKwImport);
-  kind_is("keyword prefix", "define", Tk.TIdent);
+  kind_is("keyword prefix", "letter", Tk.TIdent);
   kind_is("underscore", "_total", Tk.TIdent);
 
   kind_is("arrow", "->", Tk.TArrow);
@@ -56,8 +64,8 @@ fn main() -> int32 {
   kind_is("equal", "==", Tk.TEqEq);
   kind_is("not equal", "!=", Tk.TBangEq);
   kind_is("less equal", "<=", Tk.TLe);
-  kind_is("and", "&&", Tk.TAndAnd);
-  kind_is("or", "||", Tk.TOrOr);
+  kind_is("two ampersands", "&&", Tk.TAndAnd);
+  kind_is("two pipes", "||", Tk.TOrOr);
   kind_is("plus assign", "+=", Tk.TPlusEq);
   kind_is("slash assign", "/=", Tk.TSlashEq);
   kind_is("tilde", "~", Tk.TTilde);
@@ -76,15 +84,15 @@ fn main() -> int32 {
   kind_is("minus assign", "-=", Tk.TMinusEq);
   kind_is("star assign", "*=", Tk.TStarEq);
   kind_is("percent assign", "%=", Tk.TPercentEq);
-  kind_is("not", "!", Tk.TBang);
+  kind_is("bang", "!", Tk.TBang);
   kind_is("range", "..", Tk.TDotDot);
   kind_is("dot", ".", Tk.TDot);
-  kind_is("hash", "#", Tk.THash);
   kind_is("two symbols take the first", "=-1", Tk.TAssign);
   t_ok("two symbols give the second", nth("=-1", 1).kind == Tk.TMinus);
-  t_ok("not before a nil test", nth("!?x", 1).kind == Tk.TQuestion);
+  t_ok("question after a guard", nth("int?", 1).kind == Tk.TQuestion);
   t_ok("range after a number", nth("0..5", 1).kind == Tk.TDotDot);
   kind_is("bad byte", "@", Tk.TError);
+  kind_is("backtick", "`", Tk.TError);
   kind_is("end", "", Tk.TEof);
 
   int_is("decimal", "42", 42);
@@ -106,27 +114,38 @@ fn main() -> int32 {
   t_ok("escaped string", nth("\"a\\tb\"", 0).escaped);
   t_ok("plain string", !nth("\"abc\"", 0).escaped);
   kind_is("unterminated string", "\"abc", Tk.TError);
-  kind_is("string with a value", "\"a\\(1)b\"", Tk.TInterp);
-  t_eq("string with a value is one token", (int64)nth("\"a\\(1)b\" 7", 0).len, 6);
-  t_ok("token after a string with a value", nth("\"a\\(1)b\" 7", 1).kind == Tk.TInt);
-  kind_is("string inside a value", "\"a\\(\")\")b\"", Tk.TInterp);
-  kind_is("parentheses inside a value", "\"\\((1) + (2))\"", Tk.TInterp);
-  kind_is("backslash before a parenthesis", "\"a\\\\(1)\"", Tk.TStr);
-  var open: Token = nth("x \"ab\\(1 + 2\"", 1);
+  kind_is("string with a value", "\"a{{1}b\"", Tk.TInterp);
+  t_eq("string with a value is one token", (int64)nth("\"a{{1}b\" 7", 0).len, 5);
+  t_ok("token after a string with a value", nth("\"a{{1}b\" 7", 1).kind == Tk.TInt);
+  kind_is("string inside a value", "\"a{{\"}\"}b\"", Tk.TInterp);
+  kind_is("braces inside a value", "\"{{new nil {{ a: 1 }.a}\"", Tk.TInterp);
+  kind_is("backslash before a brace", "\"a\\{{1}\"", Tk.TStr);
+  t_ok("escaped brace", nth("\"a\\{{1}\"", 0).escaped);
+  kind_is("backslash before a parenthesis", "\"a\\(1)\"", Tk.TError);
+  var open: Token = nth("x \"ab{{1 + 2\"", 1);
   t_ok("value that never closes", open.kind == Tk.TError && open.value == 3);
   t_eq("column of the value that never closes", (int64)open.col, 6);
-  var stray: Token = nth("\"a\\(@)\"", 0);
+  var stray: Token = nth("\"a{{@}\"", 0);
   t_ok("bad byte inside a value", stray.kind == Tk.TError && stray.value == 0);
 
-  t_ok("comment skipped", nth("`note` 7", 0).kind == Tk.TInt);
-  t_ok("two comments", nth("`a` `b` x", 0).kind == Tk.TIdent);
+  t_ok("comment skipped", nth("# note\n7", 0).kind == Tk.TInt);
+  t_ok("two comments", nth("# a\n# b\nx", 0).kind == Tk.TIdent);
+  t_ok("comment to the end of the text", nth("7 # note", 1).kind == Tk.TEof);
+  t_ok("hash in a string", nth("\"# no\" 7", 1).kind == Tk.TInt);
+
+  t_ok("first token starts no line", !nth("a b", 0).nl);
+  t_ok("token on the same line", !nth("a b", 1).nl);
+  t_ok("token on the next line", nth("a\nb", 1).nl);
+  t_ok("token after a comment", nth("a # c\nb", 1).nl);
+  t_ok("token after a string with a value", !nth("\"{{1}\" b", 1).nl);
+  t_ok("string with a value on the next line", nth("a\n\"{{1}\"", 1).nl);
 
   var second: Token = nth("a\n  b", 1);
   t_eq("line", (int64)second.line, 2);
   t_eq("column", (int64)second.col, 3);
   t_eq("start", (int64)second.start, 4);
 
-  t_str("lexeme", lexeme("def total", nth("def total", 1)), "total");
+  t_str("lexeme", lexeme("let total", nth("let total", 1)), "total");
   t_eq("hex digit", (int64)hex_value('B'), 11);
   t_eq("hex digit lower", (int64)hex_value('b'), 11);
   t_eq("not a hex digit", (int64)hex_value('g'), -1);

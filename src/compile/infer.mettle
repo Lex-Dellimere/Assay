@@ -59,7 +59,7 @@ export struct Kinds {
 }
 
 // A visible name. `slot` is the binding whose kind `held` keeps, or -1 when `kind` says it.
-// `value` is the node a def was given, or -1. `under` is the entry this one hides in `spots`.
+// `value` is the node a let was given, or -1. `under` is the entry this one hides in `spots`.
 struct Bound {
   name: int32;
   under: int32;
@@ -202,7 +202,7 @@ struct Infer {
   }
 }
 
-// Makes the name of a def or var visible. A loose name can be defined again by a later piece
+// Makes the name of a let or var visible. A loose name can be defined again by a later piece
 // of a session, so nothing is known about it. A function is known before its body is walked.
 @noinline fn declare(s: Infer*, bi: int32, loose: bool) {
   var b: BindingNode* = &s->ast->bindings.data[bi];
@@ -219,7 +219,7 @@ struct Infer {
   }
 }
 
-// The node a name stands for when a def gave it a value, through a few names in a row.
+// The node a name stands for when a let gave it a value, through a few names in a row.
 @noinline fn settled(s: Infer*, id: int32) -> int32 {
   var at: int32 = id;
   for hop in 0..MAX_HOPS {
@@ -239,7 +239,7 @@ struct Infer {
   return at;
 }
 
-// The number a node is sure to give: a literal, its negation, or a def of one.
+// The number a node is sure to give: a literal, its negation, or a let of one.
 @noinline fn number_of(s: Infer*, id: int32, hops: int32, out: float64*) -> bool {
   match (s->ast->nodes.data[settled(s, id)]) {
     case IntLit(n): {
@@ -442,7 +442,7 @@ struct Infer {
   return "{n}";
 }
 
-// A call by name of the function literal `f` that a def holds. Its argument count and its
+// A call by name of the function literal `f` that a let holds. Its argument count and its
 // kind guards are known here, and its result guard gives the kind of the call.
 @noinline fn known_call(s: Infer*, id: int32, call: CallNode, f: FunNode, name: int32) -> int32 {
   var params: ParamNode* = s->ast->params.data + f.params.first;
@@ -626,8 +626,8 @@ struct Infer {
   s->want = want;
 }
 
-// The names a node defines go out of sight when it ends. A def keeps its names for the block
-// around it, but a def that stands alone in a cond arm may never run, so its names end there.
+// The names a node defines go out of sight when it ends. A let keeps its names for the block
+// around it, but a let that stands alone in a when arm may never run, so its names end there.
 @noinline fn kind_of(s: Infer*, id: int32) -> int32 {
   var kind: int32 = MAY_UNKNOWN;
   var mark: int32 = s->names.len;
