@@ -43,6 +43,7 @@ fn cli_tests() {
   );
   cli("file_args", "assay tests/programs/args.as -x 1", "0", "[\"-x\", \"1\"]");
   cli("check", "assay -c tests/programs/checks.as", "0", "checked 6 functions and 7 checks");
+  cli("check_laws", "assay -c tests/programs/laws.as", "0", "checked 1 functions");
   cli("check_only", "assay -c tests/errors/index_range.as", "0", "checked 0 functions");
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
   cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
@@ -123,6 +124,7 @@ fn project() {
   program("interp");
   program("json");
   program("layouts");
+  program("laws");
   program("library");
   program("lines");
   program("lists");
@@ -204,6 +206,7 @@ fn project() {
   failure("describe_encode_narrowed", "'v' of kind.encode must be kind, not 9");
   failure("describe_encode_alone", "u16 has no layout of its own");
   failure("describe_decode_text", "header.decode: the argument must be a string, not number");
+  failure("law_hostile", "the law of pick breaks: decode of the bytes ff faults");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");

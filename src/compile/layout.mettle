@@ -90,6 +90,7 @@ export fn layout_builtins(p: Program*, int_kinds: int32, num_kinds: int32) {
     add_leaf(p, (int32)i, if (LEAF_KIND[i] == FLOAT) { num_kinds } else { int_kinds });
   }
   p->builtin_types = p->types.len;
+  p->laws_from = p->builtin_types;
 }
 
 fn step_of(op: int32, slot: int32, shape: int32) -> Step {

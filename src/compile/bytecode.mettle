@@ -297,6 +297,7 @@ export struct Program {
   layouts: Vec<Layout>;
   steps: Vec<Step>;
   builtin_types: int32;
+  laws_from: int32;
   session_types: int32;
   session: bool;
   kernels: KernelSet;

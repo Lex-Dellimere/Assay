@@ -2,6 +2,7 @@
 // check statements must hold.
 import "std/conv";
 import "std/io";
+import "std/mem";
 import "../compile/bytecode";
 import "../common/diag";
 import "../common/vec";
@@ -9,6 +10,7 @@ import "heap";
 import "holds";
 import "maps";
 import "natives";
+import "wire";
 import "value";
 import "vm";
 
@@ -331,6 +333,167 @@ fn run_claim(ck: Checker*, thunk: Value) {
   }
 }
 
+const HEX: string = "0123456789abcdef";
+const HOSTILE_FIXED: int32 = 5;
+
+fn hex_of(buf: uint8*, n: int32) -> string {
+  var out: Vec<uint8>;
+  for i in 0..n {
+    out.push(HEX[(int64)(buf[i] >> 4)]);
+    out.push(HEX[(int64)(buf[i] & 15)]);
+  }
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+fn value_text(ck: Checker*, v: Value) -> string {
+  var out: Vec<uint8>;
+  show_into(&ck->vm->heap, v, &out, 1);
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+fn lay_of(ck: Checker*, index: int32) -> Layout {
+  return ck->vm->prog->layouts.data[ck->vm->prog->types.data[index].layout];
+}
+
+fn encoded(ck: Checker*, lay: Layout, v: Value) -> uint8* {
+  var buf: cstring = malloc((int64)lay.size + 1);
+  mem_zero(buf, (int64)lay.size + 1);
+  wire_encode(ck->vm->prog, &ck->vm->heap, lay, v, (uint8*)buf);
+  return (uint8*)buf;
+}
+
+fn law_complain(ck: Checker*, index: int32, msg: string) {
+  var d: TypeDef = ck->vm->prog->types.data[index];
+  var name: string = ck->vm->prog->names.text(d.name);
+  complain(ck, d.unit, d.at, "the law of {name} breaks: {msg}");
+}
+
+fn same_value(ck: Checker*, a: Value, b: Value) -> bool {
+  var h: Heap* = &ck->vm->heap;
+  return values_equal(h, a, b) || deep_equal(h, a, b, 0);
+}
+
+// Checks that decoding the bytes of a small value gives the value back.
+fn round_trips(ck: Checker*, index: int32, v: Value) -> bool {
+  var lay: Layout = lay_of(ck, index);
+  var buf: uint8* = encoded(ck, lay, v);
+  var back: Value = v_nil();
+  var ok: bool = wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, &back);
+  ok = ok && same_value(ck, v, back);
+  if (!ok) {
+    var bytes: string = hex_of(buf, lay.size);
+    law_complain(ck, index, "decode(encode({value_text(ck, v)})) is not that value, "
+      + "the bytes are {bytes}");
+  }
+  free((cstring)buf);
+  return ok;
+}
+
+// Fills `buf`, of `lay.size + 1` bytes, with the hostile text number `k` and gives its length.
+fn hostile_text(ck: Checker*, lay: Layout, values: int32, k: int32, buf: uint8*) -> int32 {
+  var h: Heap* = &ck->vm->heap;
+  mem_zero((cstring)buf, (int64)lay.size + 1);
+  if (k == 0 || k == 1) {
+    return if (k == 0) { 0 } else { lay.size - 1 };
+  }
+  if (k == 2 || k == 3) {
+    return if (k == 2) { lay.size + 1 } else { lay.size };
+  }
+  if (k == 4) {
+    for i in 0..lay.size {
+      buf[i] = 255;
+    }
+    return lay.size;
+  }
+  var from: uint8* = encoded(ck, lay, h->objs.data[values].items[k - HOSTILE_FIXED]);
+  for i in 0..lay.size {
+    buf[i] = from[i];
+  }
+  var flip: int32 = (k - HOSTILE_FIXED) % lay.size;
+  buf[flip] = buf[flip] ^ 255;
+  free((cstring)from);
+  return lay.size;
+}
+
+// True unless the test of the type faults on the decoded value.
+fn test_survives(ck: Checker*, index: int32, v: Value) -> bool {
+  var slot: int32 = ck->vm->prog->types.data[index].test;
+  var arg: Value = v;
+  if (slot < 0 || !is_fun(ck->vm->globals[slot])) {
+    return true;
+  }
+  return probe(ck, ck->vm->globals[slot], &arg, 1) || ck->vm->raised != RAISE_FAULT;
+}
+
+// Decodes one hostile text. It has to give a value of the type or fail, and never fault.
+fn survives(ck: Checker*, index: int32, buf: uint8*, len: int32) -> bool {
+  var lay: Layout = lay_of(ck, index);
+  var out: Value = v_nil();
+  if (len != lay.size || !wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, &out)) {
+    return true;
+  }
+  if (test_survives(ck, index, out)) {
+    return true;
+  }
+  law_complain(ck, index, "decode of the bytes {hex_of(buf, len)} faults");
+  vm_report(ck->vm);
+  return false;
+}
+
+fn check_hostile(ck: Checker*, index: int32, values: int32) {
+  var lay: Layout = lay_of(ck, index);
+  var total: int32 = HOSTILE_FIXED + ck->vm->heap.objs.data[values].item_len;
+  var cases: int32 = if (total < CASES) { total } else { CASES };
+  var buf: cstring = malloc((int64)lay.size + 2);
+  var n = 0;
+  var ok = true;
+  while (ok && n < cases) {
+    var pick: int32 = (int32)((int64)n * (int64)total / (int64)cases);
+    var len: int32 = hostile_text(ck, lay, values, pick, (uint8*)buf);
+    ok = survives(ck, index, (uint8*)buf, len);
+    n = n + 1;
+  }
+  free(buf);
+}
+
+fn check_round_trips(ck: Checker*, index: int32, values: int32) -> bool {
+  var h: Heap* = &ck->vm->heap;
+  for i in 0..h->objs.data[values].item_len {
+    if (!round_trips(ck, index, h->objs.data[values].items[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Proves the laws of a type that lies in bytes on its small values.
+fn check_laws_of(ck: Checker*, index: int32) {
+  var h: Heap* = &ck->vm->heap;
+  var values: int32 = new_array(h, 0);
+  array_push(h, ck->pool, v_obj(values));
+  if (!candidates(ck, type_ref(index, false), values, 0)) {
+    return;
+  }
+  if (check_round_trips(ck, index, values)) {
+    check_hostile(ck, index, values);
+  }
+}
+
+fn has_own_layout(ck: Checker*, index: int32) -> bool {
+  var d: TypeDef = ck->vm->prog->types.data[index];
+  return d.layout >= 0 && ck->vm->prog->layouts.data[d.layout].size > 0;
+}
+
+fn check_laws(ck: Checker*) {
+  var p: Program* = ck->vm->prog;
+  for i in p->laws_from..p->types.len {
+    if (has_own_layout(ck, i)) {
+      check_laws_of(ck, i);
+    }
+  }
+  p->laws_from = p->types.len;
+}
+
 // Runs the check pass of a unit. Returns false after printing what failed. With `report` it
 // prints what it checked.
 export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> bool {
@@ -366,6 +529,7 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
       ck.functions = ck.functions + 1;
     }
   }
+  check_laws(&ck);
   for i in 0..vm->checks.len - 1 {
     run_claim(&ck, vm->checks.data[i]);
   }
