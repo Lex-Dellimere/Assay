@@ -242,8 +242,8 @@ print(try message.decode("\x03\x00\x05abc\x07") catch e { e.data })
 `bytes(head.length)` is a string whose size comes from a field before it, and `[point; count]`
 is an array of that many items. Such a type has no fixed size, so `message.size` is `nil` and
 `message.min_size` is the bytes around the sized fields. Decode checks every size against the
-bytes left and fails with the data `"size"` before it reads anything. The laws try lengths of 0, the bytes left, one more than that and the greatest
-number the length field holds.
+bytes left and fails with the data `"size"` before it reads anything. The laws try lengths of 0,
+the bytes left, one more than that and the greatest number the length field holds.
 
 `T.decode_at(text, at)` reads one value that starts at byte `at` and gives `[value, next]`, so a
 stream of values is read by calling it again with `next`.
