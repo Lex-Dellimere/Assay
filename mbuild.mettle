@@ -122,6 +122,7 @@ fn project() {
   program("interp");
   program("json");
   program("library");
+  program("lines");
   program("lists");
   program("logic");
   program("loop_values");
@@ -209,6 +210,15 @@ fn project() {
   failure("string_index", "index 3 is out of range (0 to 2)");
   failure("suggest", "unknown name 'totl', did you mean 'total'?");
   failure("borrowed_if", "Assay has no 'if': write when");
+  failure("borrowed_while", "borrowed_while.as:4:1: error: Assay has no 'while': write for test");
+  failure("borrowed_def", "Assay has no 'def': write let for a constant");
+  failure("borrowed_fun", "borrowed_fun.as:3:13: error: Assay has no 'fun': write fn name(a, b)");
+  failure("borrowed_ret", "Assay has no 'ret': write return");
+  failure("borrowed_printf", "Assay has no 'printf': write print(a, b)");
+  failure("borrowed_cond", "Assay has no 'cond': write when");
+  failure("borrowed_and", "borrowed_and.as:3:17: error: Assay has no '&&': write and");
+  failure("backtick", "backtick.as:1:1: error: this text is not part of the language: a comment");
+  failure("no_arm_body", "no_arm_body.as:4:5: error: no arm of this when is true");
   failure("suggest_builtin", "unknown name 'prnt', did you mean 'print'?");
   failure("suggest_guard", "unknown guard 'nmu', did you mean 'num'?");
   failure("suggest_member", "object has no property 'flor', did you mean 'floor'?");

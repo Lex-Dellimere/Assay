@@ -18,7 +18,8 @@ const NOT_LEVEL: int32 = 9;
 
 // `soft` counts the open ( ) and [ ] and the braces of objects, patterns and string values,
 // where a line break ends nothing. `in_arm` is set while the statement of a when arm is
-// read, which a comma may end.
+// read, which a comma may end. `word` is the first name of the statement that is a word of
+// another language, and has length 0 when there is none.
 struct Parser {
   lx: Lexer;
   file: string;
@@ -30,6 +31,7 @@ struct Parser {
   depth: int32;
   soft: int32;
   in_arm: bool;
+  word: Token;
 }
 
 @noinline fn report(p: Parser*, line: int32, col: int32, msg: string) {
@@ -137,13 +139,25 @@ fn at_end_of_statement(p: Parser*) -> bool {
   return p->in_arm && at(p, Tk.TComma);
 }
 
+// Reports the word of another language that the statement holds. Returns false when it
+// holds none.
+fn report_borrowed(p: Parser*) -> bool {
+  if (p->word.len == 0) {
+    return false;
+  }
+  var word: string = lexeme(p->src, p->word);
+  var instead: string = borrowed_word(word);
+  report(p, p->word.line, p->word.col, "Assay has no '{word}': write {instead}");
+  return true;
+}
+
 fn end_statement(p: Parser*, what: string) -> bool {
   if (accept(p, Tk.TSemi) || at_end_of_statement(p)) {
     return true;
   }
   if (p->cur.kind == Tk.TError || borrowed_symbol(p->cur.kind).length > 0) {
     report_here(p, "");
-  } else {
+  } else if (!report_borrowed(p)) {
     report_after(p, "expected a line break or ';' after {what}");
   }
   return false;
@@ -273,6 +287,7 @@ fn statement(p: Parser*) -> int32 {
   if (too_deep(p)) {
     return -1;
   }
+  p->word.len = 0;
   p->depth = p->depth + 1;
   var made: int32 = parse_statement(p);
   p->depth = p->depth - 1;
@@ -403,6 +418,13 @@ fn parse_body(p: Parser*, valued: bool) -> int32 {
   return lone_item(p, block);
 }
 
+// Keeps the first name of a statement that is a word of another language.
+fn note_word(p: Parser*, t: Token) {
+  if (p->word.len == 0 && borrowed_word(lexeme(p->src, t)).length > 0) {
+    p->word = t;
+  }
+}
+
 fn literal_node(p: Parser*, t: Token) -> int32 {
   var node: Node = Node.NilLit;
   switch (t.kind) {
@@ -417,6 +439,7 @@ fn literal_node(p: Parser*, t: Token) -> int32 {
     }
     case Tk.TIdent: {
       node = Node.Name(name_id(p, t));
+      note_word(p, t);
     }
     case Tk.TInt: {
       node = Node.IntLit(t.value);
@@ -1598,22 +1621,11 @@ fn parse_block(p: Parser*) -> int32 {
   return add(p, Node.Block(span), open.line, open.col);
 }
 
-// Reports a word that other languages use to start a statement. Returns false for any
-// other word.
-fn report_borrowed(p: Parser*, open: Token) -> bool {
-  var plain: bool = open.kind == Tk.TIdent || open.kind == Tk.TKwElse;
-  var word: string = if (plain) { lexeme(p->src, open) } else { "" };
-  var instead: string = borrowed_word(word);
-  if (instead.length == 0) {
-    return false;
-  }
-  report(p, open.line, open.col, "Assay has no '{word}': write {instead}");
-  return true;
-}
-
 fn parse_expr_stmt(p: Parser*) -> int32 {
   var open: Token = p->cur;
-  if (open.kind == Tk.TKwElse && report_borrowed(p, open)) {
+  if (open.kind == Tk.TKwElse) {
+    p->word = open;
+    report_borrowed(p);
     return -1;
   }
   var e: int32 = if (open.kind == Tk.TKwTry) { parse_try(p, false) } else { parse_assignment(p) };
@@ -1621,11 +1633,7 @@ fn parse_expr_stmt(p: Parser*) -> int32 {
     return -1;
   }
   var braced: bool = open.kind == Tk.TKwTry && p->prev.kind == Tk.TRBrace;
-  var ended: bool = braced || accept(p, Tk.TSemi) || at_end_of_statement(p);
-  if (!ended && !report_borrowed(p, open)) {
-    end_statement(p, "this expression");
-  }
-  if (!ended) {
+  if (!braced && !end_statement(p, "this expression")) {
     return -1;
   }
   return add(p, Node.ExprStmt(e), open.line, open.col);
@@ -1662,6 +1670,7 @@ export fn parse(file: string, src: string, ast: Ast*) -> bool {
   p.depth = 0;
   p.soft = 0;
   p.in_arm = false;
+  p.word.len = 0;
   bump(&p);
   var roots: Vec<int32>;
   while (!at(&p, Tk.TEof)) {
