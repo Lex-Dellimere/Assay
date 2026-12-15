@@ -18,7 +18,7 @@ fn examples(page: str) -> array {
 check len(examples("text")) == 0
 check examples("a\n```assay\nlet x = 1\n```\nb")[0] == "let x = 1\n"
 
-let pages = ["README.md", "docs/reference.md"]
+let pages = ["README.md", "docs/reference.md", "docs/guide.md"]
 for name in fs.list("docs/lib") { pages.push("docs/lib/" + name) }
 
 fs.make_dir(folder)
