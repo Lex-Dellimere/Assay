@@ -1,0 +1,1253 @@
+// fixed code and the mettle that assay build writes from it
+import "std/conv";
+import "../frontend/ast";
+import "bytecode";
+import "../common/numtext";
+import "../common/vec";
+import "../runtime/natives";
+import "../runtime/value";
+
+export struct FixError {
+  at: int32;
+  msg: string;
+}
+
+const K_NUM: int32 = 0;
+const K_BOOL: int32 = 1;
+const K_NIL: int32 = 2;
+const K_OTHER: int32 = 3;
+
+const RUNTIME: string = import_str "runtime.txt";
+const NUMTEXT: string = import_str "../common/numtext.mettle";
+
+struct Named {
+  name: int32;
+  kind: int32;
+  constant: bool;
+}
+
+struct Fix {
+  ast: Ast*;
+  prog: Program*;
+  file: string;
+  emit: bool;
+  top: bool;
+  who: string;
+  name: string;
+  result: int32;
+  out: Vec<uint8>;
+  errors: Vec<FixError>;
+  funs: Vec<int32>;
+  inits: Vec<int32>;
+  globals: Vec<Named>;
+  locals: Vec<Named>;
+  temps: int32;
+  indent: int32;
+  failed: bool;
+}
+
+fn text_of(f: Fix*, name: int32) -> string = f->prog->names.text(name);
+
+fn put(f: Fix*, text: string) {
+  if (f->emit) {
+    text_add(&f->out, text);
+  }
+}
+
+fn line(f: Fix*, text: string) {
+  if (f->emit) {
+    for i in 0..f->indent {
+      text_add(&f->out, "  ");
+    }
+    text_add(&f->out, text);
+    text_add(&f->out, "\n");
+  }
+}
+
+fn place_text(f: Fix*, id: int32) -> string {
+  return "{f->file}:{f->ast->lines.data[id]}:{f->ast->cols.data[id]}";
+}
+
+fn quoted(text: string) -> string {
+  var out: Vec<uint8>;
+  out.push('"');
+  for i in 0..text.length {
+    var b: uint8 = (uint8)text[i];
+    if (b == '"' || b == '\\') {
+      out.push('\\');
+      out.push(b);
+    } else if (b == '{') {
+      out.push(b);
+      out.push(b);
+    } else if (b == '\n') {
+      out.push('\\');
+      out.push('n');
+    } else if (b == '\t') {
+      out.push('\\');
+      out.push('t');
+    } else {
+      out.push(b);
+    }
+  }
+  out.push('"');
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+@noinline fn refuse(f: Fix*, id: int32, what: string) -> bool {
+  if (!f->failed) {
+    var at: int32 = place(f->ast->lines.data[id], f->ast->cols.data[id]);
+    f->errors.push({ at: at, msg: "{f->who} {what}" });
+  }
+  f->failed = true;
+  return false;
+}
+
+fn allocates(f: Fix*, id: int32, what: string) -> bool {
+  return refuse(f, id, "{what}, and fixed code allocates nothing");
+}
+
+fn outside(f: Fix*, id: int32, what: string) -> bool {
+  return refuse(f, id, "{what}, and fixed code works on numbers and booleans");
+}
+
+fn find(list: Vec<Named>*, name: int32) -> int32 {
+  var i: int32 = list->len - 1;
+  while (i >= 0) {
+    if (list->data[i].name == name) {
+      return i;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+fn fun_at(f: Fix*, name: int32) -> int32 {
+  for i in 0..f->funs.len {
+    if (f->funs.data[i] == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn fun_node(f: Fix*, at: int32) -> FunNode {
+  var none: FunNode;
+  match (f->ast->nodes.data[f->inits.data[at]]) {
+    case FunLit(fun): {
+      return fun;
+    }
+    default: {
+      return none;
+    }
+  }
+}
+
+fn guard_kind(f: Fix*, gi: int32) -> int32 {
+  if (gi < 0) {
+    return K_NIL;
+  }
+  var ref: int32 = f->ast->guards.data[gi].ref;
+  return if (ref == GUARD_BOOL) { K_BOOL } else if (ref == GUARD_NIL) { K_NIL } else { K_NUM };
+}
+
+fn type_of(kind: int32) -> string = if (kind == K_BOOL) { "bool" } else { "float64" };
+
+fn zero_of(kind: int32) -> string = if (kind == K_BOOL) { "false" } else { "0.0" };
+
+// the type of bits a guard comes to through the names of types or -1
+fn leaf_of(f: Fix*, ref: int32) -> int32 {
+  var at: int32 = ref;
+  var steps = 0;
+  while (is_type(at) && steps < 32) {
+    var d: TypeDef = f->prog->types.data[type_at(at)];
+    if (d.form == TYPE_LEAF) {
+      return type_at(at);
+    }
+    if (d.form != TYPE_NAMED) {
+      return -1;
+    }
+    at = d.a;
+    steps = steps + 1;
+  }
+  return -1;
+}
+
+fn bits_test(f: Fix*, index: int32, value: string) -> string {
+  var d: TypeDef = f->prog->types.data[index];
+  var s: Step = f->prog->steps.data[f->prog->layouts.data[d.layout].first];
+  var reading: int32 = if (s.float) { 2 } else if (s.signed) { 1 } else { 0 };
+  return "rt_bits({value}, {s.width}, {reading})";
+}
+
+// the mettle test that a value holds a guard or an empty text when fixed code cannot test it
+fn guard_test(f: Fix*, gi: int32, value: string) -> string {
+  var ref: int32 = f->ast->guards.data[gi].ref;
+  if (ref == GUARD_NUM || ref == GUARD_BOOL || ref == GUARD_ANY) {
+    return "true";
+  }
+  if (ref == GUARD_INT) {
+    return "rt_whole({value})";
+  }
+  if (!is_type(ref) || takes_nil(ref)) {
+    return "";
+  }
+  var d: TypeDef = f->prog->types.data[type_at(ref)];
+  if (d.form == TYPE_LEAF) {
+    return bits_test(f, type_at(ref), value);
+  }
+  return if (d.form == TYPE_NAMED && leaf_of(f, ref) >= 0) { "t_{text_of(f, d.name)}({value})" }
+    else { "" };
+}
+
+fn guard_name(f: Fix*, gi: int32) -> string {
+  var g: GuardNode = f->ast->guards.data[gi];
+  if (g.kind < GUARD_USER) {
+    return guard_text(g.ref);
+  }
+  return text_of(f, g.name);
+}
+
+fn temp(f: Fix*) -> string {
+  f->temps = f->temps + 1;
+  return "t{f->temps}";
+}
+
+fn number_text(x: float64) -> string {
+  var text: string = num_text(x);
+  for i in 0..text.length {
+    if (text[i] == '.' || text[i] == 'e' || text[i] == 'n' || text[i] == 'i') {
+      return text;
+    }
+  }
+  return "{text}.0";
+}
+
+fn kind_of(f: Fix*, id: int32) -> int32 {
+  match (f->ast->nodes.data[id]) {
+    case NilLit: {
+      return K_NIL;
+    }
+    case TrueLit: {
+      return K_BOOL;
+    }
+    case FalseLit: {
+      return K_BOOL;
+    }
+    case Name(name): {
+      var li: int32 = find(&f->locals, name);
+      if (li >= 0) {
+        return f->locals.data[li].kind;
+      }
+      var gi: int32 = find(&f->globals, name);
+      return if (gi >= 0) { f->globals.data[gi].kind } else { K_NUM };
+    }
+    case Unary(u): {
+      return if (u.op == UnOp.UnNot) { K_BOOL } else { K_NUM };
+    }
+    case Binary(b): {
+      var whole: bool = b.op == BinOp.OpLt || b.op == BinOp.OpLe || b.op == BinOp.OpGt;
+      whole = whole || b.op == BinOp.OpGe || b.op == BinOp.OpEq || b.op == BinOp.OpNe;
+      whole = whole || b.op == BinOp.OpAnd || b.op == BinOp.OpOr;
+      return if (whole) { K_BOOL } else { K_NUM };
+    }
+    case Call(call): {
+      match (f->ast->nodes.data[call.callee]) {
+        case Name(name): {
+          var at: int32 = fun_at(f, name);
+          return if (at >= 0) { guard_kind(f, fun_node(f, at).result) } else { K_NIL };
+        }
+        default: {
+          return K_NUM;
+        }
+      }
+    }
+    case Cond(cn): {
+      var arm: ArmNode = f->ast->arms.data[cn.arms.first];
+      var kind: int32 = last_kind(f, arm.body);
+      return if (kind == K_NIL && cn.is_expr) { kind_of(f, arm.body) } else { kind };
+    }
+    case Block(items): {
+      var end: int32 = items.first + items.count - 1;
+      return if (items.count > 0) { last_kind(f, f->ast->links.data[end]) } else { K_NIL };
+    }
+    case Assign(a): {
+      return K_NIL;
+    }
+    case IntLit(n): {
+      return K_NUM;
+    }
+    case NumLit(x): {
+      return K_NUM;
+    }
+    case Member(m): {
+      return K_NUM;
+    }
+    default: {
+      return K_OTHER;
+    }
+  }
+}
+
+fn last_kind(f: Fix*, id: int32) -> int32 {
+  match (f->ast->nodes.data[id]) {
+    case ExprStmt(e): {
+      return kind_of(f, e);
+    }
+    case Block(items): {
+      return kind_of(f, id);
+    }
+    case Cond(cn): {
+      return kind_of(f, id);
+    }
+    default: {
+      return K_NIL;
+    }
+  }
+}
+
+// true for an expression that mettle can take as it is with no statement before it
+fn simple(f: Fix*, id: int32) -> bool {
+  match (f->ast->nodes.data[id]) {
+    case Unary(u): {
+      return simple(f, u.inner);
+    }
+    case Binary(b): {
+      return simple(f, b.lhs) && simple(f, b.rhs);
+    }
+    case Call(call): {
+      for i in 0..call.args.count {
+        if (!simple(f, f->ast->links.data[call.args.first + i])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case Cond(cn): {
+      return false;
+    }
+    case Block(items): {
+      return false;
+    }
+    case Assign(a): {
+      return false;
+    }
+    default: {
+      return true;
+    }
+  }
+}
+
+fn binary_text(op: BinOp, l: string, r: string) -> string = switch (op) {
+  case BinOp.OpAdd: "({l} + {r})",
+  case BinOp.OpSub: "({l} - {r})",
+  case BinOp.OpMul: "({l} * {r})",
+  case BinOp.OpDiv: "({l} / {r})",
+  case BinOp.OpMod: "rt_mod({l}, {r})",
+  case BinOp.OpBitAnd: "rt_and({l}, {r})",
+  case BinOp.OpBitXor: "rt_xor({l}, {r})",
+  case BinOp.OpBitOr: "rt_or({l}, {r})",
+  case BinOp.OpShl: "rt_shl({l}, {r})",
+  case BinOp.OpShr: "rt_shr({l}, {r})",
+  case BinOp.OpLt: "({l} < {r})",
+  case BinOp.OpLe: "({l} <= {r})",
+  case BinOp.OpGt: "({l} > {r})",
+  case BinOp.OpGe: "({l} >= {r})",
+  case BinOp.OpEq: "({l} == {r})",
+  case BinOp.OpNe: "({l} != {r})",
+  case BinOp.OpAnd: "({l} && {r})",
+  default: "({l} || {r})",
+};
+
+fn binary(f: Fix*, id: int32, b: BinaryNode) -> string {
+  if (b.op == BinOp.OpCoalesce) {
+    outside(f, id, "tests for nil");
+    return "0.0";
+  }
+  var logic: bool = b.op == BinOp.OpAnd || b.op == BinOp.OpOr;
+  var l: string = value(f, b.lhs);
+  if (!logic || simple(f, b.rhs)) {
+    if (!simple(f, b.rhs) && !simple(f, b.lhs)) {
+      var held: string = temp(f);
+      line(f, "var {held}: {type_of(kind_of(f, b.lhs))} = {l};");
+      l = held;
+    }
+    return binary_text(b.op, l, value(f, b.rhs));
+  }
+  var t: string = temp(f);
+  line(f, "var {t}: bool = {l};");
+  line(f, if (b.op == BinOp.OpAnd) { "if ({t}) {{" } else { "if (!{t}) {{" });
+  f->indent = f->indent + 1;
+  line(f, "{t} = {value(f, b.rhs)};");
+  f->indent = f->indent - 1;
+  line(f, "}");
+  return t;
+}
+
+fn unary(f: Fix*, id: int32, u: UnaryNode) -> string {
+  var inner: string = value(f, u.inner);
+  if (u.op == UnOp.UnNeg) {
+    return "(-{inner})";
+  }
+  if (u.op == UnOp.UnNot) {
+    return "(!{inner})";
+  }
+  if (u.op == UnOp.UnBitNot) {
+    return "rt_not({inner})";
+  }
+  outside(f, id, if (u.op == UnOp.UnLen) { "takes a length" } else { "tests for nil" });
+  return "0.0";
+}
+
+// the arguments go into names first when one of them needs statements so they run in order
+fn arguments(f: Fix*, call: CallNode) -> string {
+  var plain = true;
+  for i in 0..call.args.count {
+    plain = plain && simple(f, f->ast->links.data[call.args.first + i]);
+  }
+  var out: string = "";
+  for i in 0..call.args.count {
+    var arg: int32 = f->ast->links.data[call.args.first + i];
+    var text: string = value(f, arg);
+    if (!plain) {
+      var held: string = temp(f);
+      line(f, "var {held}: {type_of(kind_of(f, arg))} = {text};");
+      text = held;
+    }
+    out = if (i == 0) { text } else { "{out}, {text}" };
+  }
+  return out;
+}
+
+fn wrap_call(f: Fix*, id: int32, call: CallNode, m: MemberNode) -> string {
+  var index: int32 = -1;
+  match (f->ast->nodes.data[m.target]) {
+    case Name(name): {
+      index = find_type(f->prog, 0, name);
+    }
+    default: { }
+  }
+  var leaf: bool = index >= 0 && f->prog->types.data[index].form == TYPE_LEAF;
+  if (!leaf || text_of(f, m.name) != "wrap" || call.args.count != 1) {
+    outside(f, id, "reads a member of a value");
+    return "0.0";
+  }
+  var d: TypeDef = f->prog->types.data[index];
+  var s: Step = f->prog->steps.data[f->prog->layouts.data[d.layout].first];
+  var reading: int32 = if (s.float) { 2 } else if (s.signed) { 1 } else { 0 };
+  var arg: string = value(f, f->ast->links.data[call.args.first]);
+  return "rt_wrap({arg}, {s.width}, {reading})";
+}
+
+fn call_value(f: Fix*, id: int32, call: CallNode) -> string {
+  match (f->ast->nodes.data[call.callee]) {
+    case Name(name): {
+      var at: int32 = fun_at(f, name);
+      if (at < 0) {
+        refuse(f, id, "calls {text_of(f, name)}, which is not a fixed function");
+        return "0.0";
+      }
+      if (call.args.count != fun_node(f, at).params.count) {
+        refuse(f, id, "calls {text_of(f, name)} with {call.args.count} arguments");
+        return "0.0";
+      }
+      return "f_{text_of(f, name)}({arguments(f, call)})";
+    }
+    case Member(m): {
+      return wrap_call(f, id, call, m);
+    }
+    default: {
+      outside(f, id, "calls a value");
+      return "0.0";
+    }
+  }
+}
+
+fn name_value(f: Fix*, id: int32, name: int32) -> string {
+  if (find(&f->locals, name) >= 0) {
+    return "_v_{text_of(f, name)}";
+  }
+  var gi: int32 = find(&f->globals, name);
+  var g: Named = { name: -1, kind: K_OTHER, constant: true };
+  if (gi >= 0) {
+    g = f->globals.data[gi];
+  }
+  if (gi >= 0 && !f->top && !g.constant) {
+    refuse(f, id, "reads the var {text_of(f, name)}, and fixed code reads no var outside it");
+    return "0.0";
+  }
+  if (gi >= 0 && (g.kind == K_NUM || g.kind == K_BOOL)) {
+    return "g_{text_of(f, name)}";
+  }
+  if (gi >= 0) {
+    outside(f, id, "reads {text_of(f, name)}, which is not a number or a boolean");
+    return "0.0";
+  }
+  if (fun_at(f, name) >= 0) {
+    outside(f, id, "takes the function {text_of(f, name)} as a value");
+    return "0.0";
+  }
+  refuse(f, id, "reads {text_of(f, name)}, which fixed code cannot reach");
+  return "0.0";
+}
+
+// a when that gives a value fills a name in each arm
+fn cond_value(f: Fix*, id: int32, cn: CondNode) -> string {
+  var kind: int32 = kind_of(f, id);
+  var t: string = temp(f);
+  line(f, "var {t}: {type_of(kind)} = {zero_of(kind)};");
+  arms(f, id, cn, 0, t);
+  return t;
+}
+
+fn arms(f: Fix*, id: int32, cn: CondNode, from: int32, into: string) {
+  if (from >= cn.arms.count) {
+    if (into.length > 0) {
+      line(f, "rt_fault({quoted(place_text(f, id))}, \"no arm of this when holds\");");
+    }
+    return;
+  }
+  var arm: ArmNode = f->ast->arms.data[cn.arms.first + from];
+  if (arm.check < 0) {
+    arm_body(f, arm.body, into);
+    return;
+  }
+  var test: string = value(f, arm.check);
+  line(f, "if ({test}) {{");
+  f->indent = f->indent + 1;
+  arm_body(f, arm.body, into);
+  f->indent = f->indent - 1;
+  line(f, "} else {{");
+  f->indent = f->indent + 1;
+  arms(f, id, cn, from + 1, into);
+  f->indent = f->indent - 1;
+  line(f, "}");
+}
+
+fn arm_body(f: Fix*, body: int32, into: string) {
+  if (into.length == 0) {
+    statement(f, body);
+    return;
+  }
+  var mark: int32 = f->locals.len;
+  match (f->ast->nodes.data[body]) {
+    case Block(items): {
+      block_value(f, items, into);
+    }
+    case ExprStmt(e): {
+      line(f, "{into} = {given_value(f, e)};");
+    }
+    default: {
+      line(f, "{into} = {given_value(f, body)};");
+    }
+  }
+  f->locals.len = mark;
+}
+
+// the node that gives the value of a block when it ends it or -1
+fn given_by(f: Fix*, item: int32) -> int32 {
+  match (f->ast->nodes.data[item]) {
+    case ExprStmt(e): {
+      return e;
+    }
+    case Cond(cn): {
+      return item;
+    }
+    case Block(items): {
+      return item;
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+fn given_value(f: Fix*, id: int32) -> string {
+  match (f->ast->nodes.data[id]) {
+    case Cond(cn): {
+      return cond_value(f, id, cn);
+    }
+    default: {
+      return value(f, id);
+    }
+  }
+}
+
+fn block_value(f: Fix*, items: Span, into: string) {
+  var mark: int32 = f->locals.len;
+  for i in 0..items.count {
+    var item: int32 = f->ast->links.data[items.first + i];
+    var given: int32 = if (i == items.count - 1) { given_by(f, item) } else { -1 };
+    if (given >= 0) {
+      line(f, "{into} = {given_value(f, given)};");
+    } else {
+      statement(f, item);
+    }
+  }
+  f->locals.len = mark;
+}
+
+fn block_expr(f: Fix*, id: int32, items: Span) -> string {
+  var kind: int32 = kind_of(f, id);
+  var t: string = temp(f);
+  line(f, "var {t}: {type_of(kind)} = {zero_of(kind)};");
+  line(f, "{{");
+  f->indent = f->indent + 1;
+  block_value(f, items, t);
+  f->indent = f->indent - 1;
+  line(f, "}");
+  return t;
+}
+
+fn value(f: Fix*, id: int32) -> string {
+  match (f->ast->nodes.data[id]) {
+    case NilLit: {
+      outside(f, id, "uses nil as a value");
+      return "0.0";
+    }
+    case TrueLit: {
+      return "true";
+    }
+    case FalseLit: {
+      return "false";
+    }
+    case IntLit(n): {
+      return number_text((float64)n);
+    }
+    case NumLit(x): {
+      return number_text(x);
+    }
+    case StrLit(s): {
+      allocates(f, id, "makes a string");
+      return "0.0";
+    }
+    case Interp(parts): {
+      allocates(f, id, "makes a string");
+      return "0.0";
+    }
+    case ArrayLit(items): {
+      allocates(f, id, "makes an array");
+      return "0.0";
+    }
+    case MapLit(items): {
+      allocates(f, id, "makes a map");
+      return "0.0";
+    }
+    case RecordLit(r): {
+      allocates(f, id, "makes a record");
+      return "0.0";
+    }
+    case FunLit(fun): {
+      allocates(f, id, "makes a function");
+      return "0.0";
+    }
+    case Spawn(call): {
+      allocates(f, id, "starts a task");
+      return "0.0";
+    }
+    case Name(name): {
+      return name_value(f, id, name);
+    }
+    case Unary(u): {
+      return unary(f, id, u);
+    }
+    case Binary(b): {
+      return binary(f, id, b);
+    }
+    case Call(call): {
+      return call_value(f, id, call);
+    }
+    case Cond(cn): {
+      if (!cn.is_expr) {
+        statement(f, id);
+        outside(f, id, "uses a when that gives nothing as a value");
+        return "0.0";
+      }
+      return cond_value(f, id, cn);
+    }
+    case Block(items): {
+      return block_expr(f, id, items);
+    }
+    case Index(pair): {
+      outside(f, id, "reads an item of a value");
+      return "0.0";
+    }
+    case Member(m): {
+      outside(f, id, "reads a field of a value");
+      return "0.0";
+    }
+    case Try(t): {
+      outside(f, id, "catches a failure");
+      return "0.0";
+    }
+    default: {
+      outside(f, id, "has code that fixed code does not have");
+      return "0.0";
+    }
+  }
+}
+
+fn assign(f: Fix*, id: int32, a: AssignNode) {
+  var name = -1;
+  match (f->ast->nodes.data[a.dest]) {
+    case Name(n): {
+      name = n;
+    }
+    default: {
+      outside(f, id, "assigns to a part of a value");
+      return;
+    }
+  }
+  var target: string = "";
+  if (find(&f->locals, name) >= 0) {
+    target = "_v_{text_of(f, name)}";
+  } else if (f->top && find(&f->globals, name) >= 0) {
+    target = "g_{text_of(f, name)}";
+  } else {
+    refuse(f, id, "assigns to {text_of(f, name)}, which fixed code cannot reach");
+    return;
+  }
+  var src: string = value(f, a.src);
+  var made: string = switch (a.op) {
+    case AssignOp.AsSet: src,
+    case AssignOp.AsAdd: "({target} + {src})",
+    case AssignOp.AsSub: "({target} - {src})",
+    case AssignOp.AsMul: "({target} * {src})",
+    case AssignOp.AsDiv: "({target} / {src})",
+    default: "rt_mod({target}, {src})",
+  };
+  line(f, "{target} = {made};");
+}
+
+fn define(f: Fix*, id: int32, bindings: Span) {
+  for i in 0..bindings.count {
+    var b: BindingNode = f->ast->bindings.data[bindings.first + i];
+    if (b.name < 0) {
+      outside(f, id, "takes a value apart");
+      return;
+    }
+    var kind: int32 = kind_of(f, b.init);
+    if (kind == K_NIL) {
+      outside(f, id, "defines {text_of(f, b.name)} as nil");
+      return;
+    }
+    var init: string = value(f, b.init);
+    var global: bool = f->top && f->indent == 1 && find(&f->globals, b.name) >= 0;
+    if (global) {
+      line(f, "g_{text_of(f, b.name)} = {init};");
+    } else {
+      line(f, "var _v_{text_of(f, b.name)}: {type_of(kind)} = {init};");
+      f->locals.push({ name: b.name, kind: kind, constant: b.constant });
+    }
+  }
+}
+
+// a loop runs its update before each test but the first so that continue reaches it
+fn loop(f: Fix*, id: int32, lp: LoopNode) {
+  var first: string = temp(f);
+  line(f, "{{");
+  f->indent = f->indent + 1;
+  var mark: int32 = f->locals.len;
+  statement(f, lp.init);
+  line(f, "var {first}: bool = true;");
+  line(f, "while (true) {{");
+  f->indent = f->indent + 1;
+  line(f, "if (!{first}) {{");
+  f->indent = f->indent + 1;
+  statement(f, lp.update);
+  f->indent = f->indent - 1;
+  line(f, "}");
+  line(f, "{first} = false;");
+  line(f, "if (!{value(f, lp.check)}) {{ break; }");
+  statement(f, lp.body);
+  f->indent = f->indent - 1;
+  line(f, "}");
+  f->locals.len = mark;
+  f->indent = f->indent - 1;
+  line(f, "}");
+}
+
+fn range_loop(f: Fix*, id: int32, r: ForNode) {
+  if (r.key >= 0 || r.stop < 0) {
+    outside(f, id, "loops over a list");
+    return;
+  }
+  var next: string = temp(f);
+  var end: string = temp(f);
+  line(f, "{{");
+  f->indent = f->indent + 1;
+  line(f, "var {next}: float64 = {value(f, r.seq)};");
+  line(f, "var {end}: float64 = {value(f, r.stop)};");
+  line(f, "while ({next} < {end}) {{");
+  f->indent = f->indent + 1;
+  var mark: int32 = f->locals.len;
+  line(f, "var _v_{text_of(f, r.item)}: float64 = {next};");
+  line(f, "{next} = {next} + 1.0;");
+  f->locals.push({ name: r.item, kind: K_NUM, constant: true });
+  statement(f, r.body);
+  f->locals.len = mark;
+  f->indent = f->indent - 1;
+  line(f, "}");
+  f->indent = f->indent - 1;
+  line(f, "}");
+}
+
+fn is_return(f: Fix*, id: int32) -> bool {
+  match (f->ast->nodes.data[id]) {
+    case Ret(v): {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn is_nil_node(f: Fix*, id: int32) -> bool {
+  match (f->ast->nodes.data[id]) {
+    case NilLit: {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn needs(f: Fix*, id: int32, n: NeedsNode) {
+  var text: string = f->prog->strings.text(n.text);
+  var who: string = f->name;
+  var msg: string = if (n.gives) { "the result of {who} breaks {text}" }
+    else { "{who} needs {text}" };
+  line(f, "if (!{value(f, n.test)}) {{ rt_fault({quoted(place_text(f, id))}, {quoted(msg)}); }");
+}
+
+fn ret(f: Fix*, id: int32, v: int32) {
+  if (f->top) {
+    outside(f, id, "returns from the top level");
+    return;
+  }
+  if (f->result == K_NIL) {
+    line(f, "return;");
+    return;
+  }
+  line(f, "return r_{f->name}({value(f, v)});");
+}
+
+fn statement(f: Fix*, id: int32) {
+  if (f->failed) {
+    return;
+  }
+  match (f->ast->nodes.data[id]) {
+    case NilLit: { }
+    case Def(bindings): {
+      define(f, id, bindings);
+    }
+    case ExprStmt(e): {
+      expression_statement(f, e);
+    }
+    case Block(items): {
+      var mark: int32 = f->locals.len;
+      line(f, "{{");
+      f->indent = f->indent + 1;
+      for i in 0..items.count {
+        statement(f, f->ast->links.data[items.first + i]);
+      }
+      f->indent = f->indent - 1;
+      line(f, "}");
+      f->locals.len = mark;
+    }
+    case Cond(cn): {
+      arms(f, id, cn, 0, "");
+    }
+    case Loop(lp): {
+      loop(f, id, lp);
+    }
+    case For(r): {
+      range_loop(f, id, r);
+    }
+    case Break(v): {
+      if (!is_nil_node(f, v)) {
+        outside(f, id, "breaks with a value");
+      }
+      line(f, "break;");
+    }
+    case Continue(v): {
+      line(f, "continue;");
+    }
+    case Ret(v): {
+      ret(f, id, v);
+    }
+    case Needs(n): {
+      needs(f, id, n);
+    }
+    case Assign(a): {
+      assign(f, id, a);
+    }
+    default: {
+      expression_statement(f, id);
+    }
+  }
+}
+
+fn expression_statement(f: Fix*, e: int32) {
+  match (f->ast->nodes.data[e]) {
+    case Assign(a): {
+      assign(f, e, a);
+      return;
+    }
+    case Cond(cn): {
+      if (!cn.is_expr) {
+        arms(f, e, cn, 0, "");
+        return;
+      }
+    }
+    case Call(call): {
+      if (f->top && top_call(f, e, call)) {
+        return;
+      }
+      var kind: int32 = kind_of(f, e);
+      var made: string = value(f, e);
+      line(f, if (kind == K_NIL) { "{made};" } else { "var {temp(f)}: {type_of(kind)} = {made};" });
+      return;
+    }
+    default: { }
+  }
+  value(f, e);
+}
+
+// print and assert stand only at the top level of a built program
+fn top_call(f: Fix*, id: int32, call: CallNode) -> bool {
+  var name: string = "";
+  match (f->ast->nodes.data[call.callee]) {
+    case Name(n): {
+      name = if (find(&f->locals, n) < 0 && fun_at(f, n) < 0) { text_of(f, n) } else { "" };
+    }
+    default: { }
+  }
+  if (name == "print") {
+    for i in 0..call.args.count {
+      if (i > 0) {
+        line(f, "rt_text(\" \");");
+      }
+      show(f, f->ast->links.data[call.args.first + i]);
+    }
+    line(f, "rt_text(\"\\n\");");
+    return true;
+  }
+  if (name == "assert" && call.args.count == 2) {
+    var test: string = value(f, f->ast->links.data[call.args.first]);
+    var msg: int32 = f->ast->links.data[call.args.first + 1];
+    var text: string = "assert failed";
+    match (f->ast->nodes.data[msg]) {
+      case StrLit(s): {
+        text = f->prog->strings.text(s);
+      }
+      default: {
+        outside(f, msg, "gives assert a message that is not a string");
+      }
+    }
+    line(f, "if (!{test}) {{ rt_fault({quoted(place_text(f, id))}, {quoted(text)}); }");
+    return true;
+  }
+  return false;
+}
+
+fn show(f: Fix*, id: int32) {
+  match (f->ast->nodes.data[id]) {
+    case StrLit(s): {
+      line(f, "rt_text({quoted(f->prog->strings.text(s))});");
+      return;
+    }
+    case Interp(parts): {
+      for i in 0..parts.count {
+        show(f, f->ast->links.data[parts.first + i]);
+      }
+      return;
+    }
+    case NilLit: {
+      line(f, "rt_text(\"nil\");");
+      return;
+    }
+    default: { }
+  }
+  var kind: int32 = kind_of(f, id);
+  var made: string = value(f, id);
+  line(f, if (kind == K_BOOL) { "rt_bool({made});" } else { "rt_num({made});" });
+}
+
+fn hidden(f: Fix*, name: int32) -> bool = name >= 0 && text_of(f, name)[0] == '#';
+
+fn binding_fun(f: Fix*, b: BindingNode) -> bool {
+  match (f->ast->nodes.data[b.init]) {
+    case FunLit(fun): {
+      return b.constant && b.name >= 0;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// reads one fixed function and writes it with a test of each parameter and of the result
+fn function(f: Fix*, b: BindingNode) {
+  var fun: FunNode = fun_node(f, fun_at(f, b.name));
+  var name: string = text_of(f, b.name);
+  f->who = "the fixed function {name}";
+  f->name = name;
+  f->failed = false;
+  f->locals.len = 0;
+  f->result = guard_kind(f, fun.result);
+  var params: string = "";
+  for i in 0..fun.params.count {
+    var p: ParamNode = f->ast->params.data[fun.params.first + i];
+    var kind: int32 = guard_kind(f, p.guard);
+    var test: string = if (p.guard >= 0) { guard_test(f, p.guard, "_v_{text_of(f, p.name)}") }
+      else { "" };
+    if (test.length == 0 || p.init >= 0 || kind == K_NIL) {
+      var what: string = "takes {text_of(f, p.name)} of a type fixed code cannot hold";
+      f->errors.push({ at: place(p.line, p.col), msg: "{f->who} {what}" });
+      return;
+    }
+    var item: string = "_v_{text_of(f, p.name)}: {type_of(kind)}";
+    params = if (i == 0) { item } else { "{params}, {item}" };
+    f->locals.push({ name: p.name, kind: kind, constant: true });
+  }
+  var result_test: string = if (fun.result >= 0) { guard_test(f, fun.result, "x") } else { "" };
+  if (f->result != K_NIL && result_test.length == 0) {
+    var at: int32 = place(b.line, b.col);
+    f->errors.push({ at: at, msg: "{f->who} gives a type fixed code cannot hold" });
+    return;
+  }
+  if (f->result != K_NIL) {
+    var shown: string = guard_name(f, fun.result);
+    var msg: string = quoted("the result of {name} must be {shown}, not ");
+    line(f, "fn r_{name}(x: {type_of(f->result)}) -> {type_of(f->result)} {{");
+    line(f, "  if (!{result_test}) {{ rt_fault_num({quoted("{f->file}:{b.line}:1")}, {msg}, x); }");
+    line(f, "  return x;");
+    line(f, "}");
+  }
+  var head: string = if (f->result == K_NIL) { "" } else { " -> {type_of(f->result)}" };
+  line(f, "fn f_{name}({params}){head} {{");
+  f->indent = 1;
+  for i in 0..fun.params.count {
+    var p: ParamNode = f->ast->params.data[fun.params.first + i];
+    var v: string = "_v_{text_of(f, p.name)}";
+    var test: string = guard_test(f, p.guard, v);
+    if (test != "true") {
+      var want: string = guard_name(f, p.guard);
+      var msg: string = quoted("'{text_of(f, p.name)}' of {name} must be {want}, not ");
+      var at: string = quoted("{f->file}:{p.line}:{p.col}");
+      line(f, "if (!{test}) {{ rt_fault_num({at}, {msg}, {v}); }");
+    }
+  }
+  body(f, fun.body);
+  f->indent = 0;
+  line(f, "}");
+  line(f, "");
+}
+
+fn body(f: Fix*, id: int32) {
+  var items: Span = { first: 0, count: 0 };
+  match (f->ast->nodes.data[id]) {
+    case Block(span): {
+      items = span;
+    }
+    default: {
+      if (f->result == K_NIL) {
+        statement(f, id);
+      } else {
+        line(f, "return r_{f->name}({value(f, id)});");
+      }
+      return;
+    }
+  }
+  var returned = false;
+  for i in 0..items.count {
+    var item: int32 = f->ast->links.data[items.first + i];
+    var last: bool = i == items.count - 1;
+    var given: int32 = if (last) { given_by(f, item) } else { -1 };
+    var gives: bool = given >= 0 && f->result != K_NIL && kind_of(f, given) != K_NIL;
+    if (gives) {
+      line(f, "return r_{f->name}({given_value(f, given)});");
+    } else {
+      statement(f, item);
+    }
+    returned = last && (gives || is_return(f, item));
+  }
+  if (f->result != K_NIL && !returned) {
+    var msg: string = quoted("the result of {f->name} must be a value, not nil");
+    line(f, "rt_fault({quoted("{f->file}:{f->ast->lines.data[id]}:1")}, {msg});");
+    line(f, "return 0.0;");
+  }
+}
+
+fn collect(f: Fix*) {
+  for pass in 0..2 {
+    for i in 0..f->ast->roots.count {
+      match (f->ast->nodes.data[f->ast->links.data[f->ast->roots.first + i]]) {
+        case Def(bindings): {
+          for k in 0..bindings.count {
+            var b: BindingNode = f->ast->bindings.data[bindings.first + k];
+            if (pass == 0 && b.fixed && binding_fun(f, b)) {
+              f->funs.push(b.name);
+              f->inits.push(b.init);
+            } else if (pass == 1 && b.name >= 0 && !binding_fun(f, b) && !hidden(f, b.name)) {
+              f->globals.push({ name: b.name, kind: kind_of(f, b.init), constant: b.constant });
+            }
+          }
+        }
+        default: { }
+      }
+    }
+  }
+}
+
+// proves at load that each fixed function allocates nothing and uses only fixed code
+export fn check_fixed(ast: Ast*, prog: Program*) -> Vec<FixError> {
+  var state: Fix;
+  var f: Fix* = &state;
+  f->ast = ast;
+  f->prog = prog;
+  f->file = "";
+  f->emit = false;
+  f->top = false;
+  collect(f);
+  for i in 0..f->funs.len {
+    for k in 0..ast->bindings.len {
+      var b: BindingNode = ast->bindings.data[k];
+      if (b.fixed && b.name == f->funs.data[i] && binding_fun(f, b)) {
+        function(f, b);
+      }
+    }
+  }
+  return state.errors;
+}
+
+fn type_tests(f: Fix*) {
+  for i in 0..f->ast->types.len {
+    var node: TypeNode = f->ast->types.data[i];
+    if (node.index < 0 || node.bits > 0 || node.guard < 0) {
+      continue;
+    }
+    var base: string = guard_test(f, node.guard, "_v_it");
+    if (base.length == 0) {
+      continue;
+    }
+    var name: string = text_of(f, node.name);
+    f->who = "the type {name}";
+    f->failed = false;
+    line(f, "fn t_{name}(_v_it: float64) -> bool {{");
+    f->indent = 1;
+    var it: int32 = f->prog->names.intern("it");
+    f->locals.len = 0;
+    f->locals.push({ name: it, kind: K_NUM, constant: true });
+    var test: string = if (node.test >= 0) { value(f, node.test) } else { "true" };
+    line(f, "return {base} && {test};");
+    f->indent = 0;
+    line(f, "}");
+    line(f, "");
+  }
+}
+
+fn refuse_loose(f: Fix*) {
+  for i in 0..f->ast->roots.count {
+    var id: int32 = f->ast->links.data[f->ast->roots.first + i];
+    match (f->ast->nodes.data[id]) {
+      case Def(bindings): {
+        var b: BindingNode = f->ast->bindings.data[bindings.first];
+        if (binding_fun(f, b) && !b.fixed && !hidden(f, b.name)) {
+          f->who = "the function {text_of(f, b.name)}";
+          refuse(f, id, "is not fixed, and assay build takes fixed functions: write fixed fn");
+        }
+      }
+      case Use(u): {
+        f->who = "the program";
+        refuse(f, id, "uses another file, and assay build takes one file");
+      }
+      default: { }
+    }
+  }
+}
+
+fn top_level(f: Fix*) {
+  f->who = "the top level";
+  f->top = true;
+  f->failed = false;
+  f->locals.len = 0;
+  for i in 0..f->globals.len {
+    var g: Named = f->globals.data[i];
+    var zero: string = if (g.kind == K_BOOL) { "false" } else { "0.0" };
+    line(f, "var g_{text_of(f, g.name)}: {type_of(g.kind)} = {zero};");
+  }
+  line(f, "");
+  line(f, "fn main() -> int32 {{");
+  f->indent = 1;
+  for i in 0..f->ast->roots.count {
+    var id: int32 = f->ast->links.data[f->ast->roots.first + i];
+    var skip = false;
+    match (f->ast->nodes.data[id]) {
+      case Def(bindings): {
+        var b: BindingNode = f->ast->bindings.data[bindings.first];
+        skip = binding_fun(f, b) || hidden(f, b.name);
+      }
+      case TypeDecl(t): {
+        skip = true;
+      }
+      default: { }
+    }
+    if (!skip) {
+      statement(f, id);
+    }
+  }
+  line(f, "return 0;");
+  f->indent = 0;
+  line(f, "}");
+}
+
+fn strip_imports(text: string) -> string {
+  var out: Vec<uint8>;
+  var start = 0;
+  while (start < text.length) {
+    var end: int32 = start;
+    while (end < text.length && text[end] != '\n') {
+      end = end + 1;
+    }
+    var piece: string = str_slice(text, (int64)start, (int64)(end - start));
+    if (str_starts_with(piece, "import ") == 0) {
+      text_add(&out, piece);
+      text_add(&out, "\n");
+    }
+    start = end + 1;
+  }
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+// writes the program as one mettle file or gives the reasons it cannot be built
+export fn build_text(ast: Ast*, prog: Program*, file: string, out: string*) -> Vec<FixError> {
+  var state: Fix;
+  var f: Fix* = &state;
+  f->ast = ast;
+  f->prog = prog;
+  f->file = file;
+  f->emit = true;
+  f->top = false;
+  collect(f);
+  refuse_loose(f);
+  if (f->errors.len > 0) {
+    return state.errors;
+  }
+  text_add(&f->out, RUNTIME);
+  text_add(&f->out, strip_imports(NUMTEXT));
+  type_tests(f);
+  for i in 0..f->funs.len {
+    for k in 0..ast->bindings.len {
+      var b: BindingNode = ast->bindings.data[k];
+      if (b.fixed && b.name == f->funs.data[i] && binding_fun(f, b)) {
+        function(f, b);
+      }
+    }
+  }
+  top_level(f);
+  *out = str_from_bytes((cstring)f->out.data, (int64)f->out.len);
+  return state.errors;
+}

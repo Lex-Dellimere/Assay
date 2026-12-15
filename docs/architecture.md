@@ -10,7 +10,7 @@ flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
   lib["lib/<br/>core modules, which need no system,<br/>and world modules, which reach it"]
   lib ==> runtime
-  compile["compile/<br/>typing, layout, sizes, infer, cover, touch,<br/>bytecode, compiler, disasm"] ==> frontend & runtime
+  compile["compile/<br/>typing, layout, sizes, infer, cover, touch,<br/>fixed, bytecode, compiler, disasm"] ==> frontend & runtime
   frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common
   runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common
   common["common/<br/>vec, interner, diag,<br/>files, numtext, near"]
@@ -96,6 +96,15 @@ round.
 `touch` finds what each definition of the top level reads: a `var`, a function of the library
 that reaches the world, or a `spawn`, directly or through other definitions. A `static`, a
 `lazy` and a macro that touch any of them are load errors.
+
+## Fixed code and builds
+
+`fixed` walks each `fixed fn` after the kind pass and refuses what allocates or what it cannot
+write. `assay build` keeps the tree of the main file, walks the whole file the same way and
+writes one Mettle file: a runtime with the number text of the interpreter, a test function for
+each type that narrows a type of bits, a function for each fixed function and `main` for the
+top level. Every number is a float64 and every operator does what the machine does, so the
+binary prints what the interpreter prints. Then it runs `mettle --build` with the target.
 
 ## Types
 

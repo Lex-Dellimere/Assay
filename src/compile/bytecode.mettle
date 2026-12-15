@@ -1,4 +1,5 @@
 // Instruction set and the compiled program.
+import "../frontend/ast";
 import "../common/interner";
 import "../runtime/heap";
 import "../runtime/shape";
@@ -427,6 +428,8 @@ export struct Program {
   laws_from: int32;
   session_types: int32;
   session: bool;
+  keep_unit: int32;
+  kept_ast: Ast*;
   coverage: bool;
   kernels: KernelSet;
   global_count: int32;

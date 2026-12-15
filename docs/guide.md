@@ -476,6 +476,18 @@ twice(count += 1)
 print(count)
 ```
 
+## Fixed code
+
+A function marked `fixed` uses only numbers, booleans and types of bits, and the loader proves
+that it allocates nothing. `assay build` turns a program of such functions into a binary
+through Mettle, also for another processor.
+
+```assay
+fixed fn mean(a: num, b: num) -> num { (a + b) / 2 }
+
+print(mean(3, 4))
+```
+
 ## Speed
 
 A function whose parameters are all `num` or `int`, and whose body only computes with
@@ -489,4 +501,5 @@ function with `native`.
 - `assay -f file.as` prints it with its spaces set by fixed rules, and `-f -w` writes it back.
 - `assay -i` reads lines and runs each one.
 - `assay -e 'print(1 + 1)'` runs code from the command line.
+- `assay build file.as` writes a program of fixed functions as Mettle and builds a binary.
 - `assay -h` lists the rest.

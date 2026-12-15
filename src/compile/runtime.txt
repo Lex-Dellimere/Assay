@@ -1,0 +1,90 @@
+import "std/conv";
+import "std/io";
+import "std/math";
+
+extern fn rt_exit(code: int32) = "exit";
+
+fn rt_fault(at: string, msg: string) {
+  print_err("{at}: error: {msg}\n");
+  rt_exit(1);
+}
+
+fn rt_fault_num(at: string, msg: string, x: float64) {
+  rt_fault(at, "{msg}{num_text(x)}");
+}
+
+fn rt_text(text: string) {
+  print(text);
+}
+
+fn rt_num(x: float64) {
+  print(num_text(x));
+}
+
+fn rt_bool(b: bool) {
+  print(if (b) { "true" } else { "false" });
+}
+
+fn rt_whole(x: float64) -> bool {
+  return x - x == 0.0 && (float64)(int64)x == x;
+}
+
+fn rt_power(bits: int32) -> float64 = (float64)((int64)1 << (int64)bits);
+
+fn rt_low(width: int32, reading: int32) -> float64 {
+  return if (reading == 1) { -rt_power(width - 1) } else { 0.0 };
+}
+
+fn rt_high(width: int32, reading: int32) -> float64 {
+  return if (reading == 1) { rt_power(width - 1) - 1.0 } else { rt_power(width) - 1.0 };
+}
+
+fn rt_bits(x: float64, width: int32, reading: int32) -> bool {
+  if (reading == 2) {
+    return if (width == 32) { (float64)(float32)x == x } else { x == x };
+  }
+  return rt_whole(x) && x >= rt_low(width, reading) && x <= rt_high(width, reading);
+}
+
+fn rt_wrap(x: float64, width: int32, reading: int32) -> float64 {
+  if (reading == 2) {
+    return if (width == 32) { (float64)(float32)x } else { x };
+  }
+  var low: float64 = rt_low(width, reading);
+  var span: float64 = rt_high(width, reading) - low + 1.0;
+  return (x - low) - span * floor((x - low) / span) + low;
+}
+
+fn rt_mod(x: float64, y: float64) -> float64 {
+  var limit = 2147483648.0;
+  if (x > -limit && x < limit && y > -limit && y < limit) {
+    var xi: int32 = (int32)x;
+    var yi: int32 = (int32)y;
+    if ((float64)xi == x && (float64)yi == y && yi != 0 && yi != -1) {
+      var r: int32 = xi % yi;
+      return if (r == 0 && x < 0.0) { -0.0 } else { (float64)r };
+    }
+  }
+  return fmod(x, y);
+}
+
+fn rt_i32(f: float64) -> int32 {
+  var down = floor(f);
+  if (down != down || down >= 2147483648.0 || down < -2147483648.0) {
+    return -2147483647 - 1;
+  }
+  return (int32)down;
+}
+
+fn rt_and(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) & rt_i32(y));
+
+fn rt_or(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) | rt_i32(y));
+
+fn rt_xor(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) ^ rt_i32(y));
+
+fn rt_shl(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) << (rt_i32(y) & 31));
+
+fn rt_shr(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) >> (rt_i32(y) & 31));
+
+fn rt_not(x: float64) -> float64 = (float64)(~rt_i32(x));
+

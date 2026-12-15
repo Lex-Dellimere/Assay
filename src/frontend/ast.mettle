@@ -214,6 +214,7 @@ export struct BindingNode {
   named: bool;
   pub: bool;
   timing: int32;
+  fixed: bool;
 }
 
 // when the value of a let is made  at its line or once at load or at its first read

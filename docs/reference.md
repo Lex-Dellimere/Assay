@@ -8,6 +8,7 @@ assay -e CODE ARGUMENTS
 assay -i
 assay -f FILE
 assay -f -w FILES
+assay build [-o OUT] [--target TRIPLE] FILE
 ```
 
 `assay FILE` checks the program, then runs it. The arguments after the file reach the
@@ -26,6 +27,9 @@ program through [`os.args`](lib/os.md).
 - `--memory N` ends the program when its values hold more than N megabytes.
 - `--depth N` ends the program when calls nest deeper than N.
 - `-v` prints the version and `-h` the usage.
+- `build` checks the program, writes it as Mettle to `OUT.mettle` and runs `mettle` to build
+  the binary `OUT`. `OUT` is the file without `.as` unless `-o` names it. `--target` takes a
+  target of Mettle, such as `riscv64-linux`. The program must be [fixed code](#fixed-code).
 
 The exit status is 0 when the program ends, 1 when it has an error, the number given to
 `os.exit`, and 2 when the command line is wrong.
@@ -797,6 +801,47 @@ say that it does, so a function with types runs faster than one without.
 fn fib(n: int) -> int { when { n < 2 -> n, else -> fib(n - 1) + fib(n - 2) } }
 
 print(fib(30))
+```
+
+## Fixed code
+
+`fixed fn name(...) { }` defines a function that the loader proves allocates nothing. It runs
+in the interpreter as any function does, and `assay build` writes it as Mettle.
+
+```assay
+fixed fn crc8(crc: u8, byte: u8) -> u8 {
+    var c = crc ^ byte
+    for i in 0..8 {
+        c = when {
+            c & 128 != 0 -> u8.wrap((c << 1) ^ 7)
+            else -> u8.wrap(c << 1)
+        }
+    }
+    return c
+}
+
+print(crc8(0, 1))
+```
+
+- Each parameter and the result has the type `num`, `int`, `bool`, a type of bits or a type
+  that narrows one. A fixed function may give nothing.
+- Its body uses literals of numbers and booleans, its parameters, its own `let` and `var`
+  names, the constants of the top level that hold numbers or booleans, arithmetic, bits,
+  comparisons, `and or not`, `when`, blocks, `return`, `for` over a range, `for` with a test,
+  `break`, `continue`, `where`, `gives`, `T.wrap` and calls to fixed functions.
+- A string, an array, a map, a record, a function made inside it, a `spawn`, a read of a `var`
+  of the top level and a call of a function that is not fixed are load errors:
+  `the fixed function label makes an array, and fixed code allocates nothing`.
+
+`assay build` takes a program whose functions are all fixed and whose top level holds only
+types, fixed functions, constants and `var` names of numbers and booleans, loops, `when`,
+calls, `print` of numbers, booleans and strings, and `assert` with a string. The built
+program prints numbers as the interpreter does, and a test that fails in it prints the place
+and the message and exits with 1.
+
+```text
+assay build --target riscv64-linux -o crc crc.as
+qemu-riscv64 ./crc
 ```
 
 ## Tasks and channels

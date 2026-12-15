@@ -102,6 +102,13 @@ fn cli_tests() {
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
   cli("native", "sh -c '{piped} tests/native.as {piped}'", "0", "files ran the same both ways");
   cli("native_mark", "assay -d bench/fib.as", "0", "native");
+  var crc: string = "crc 133 1.75 3 0.30000000000000004 true\ndone 133 and 3.5";
+  var out: string = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/crc";
+  var made: string = "{piped} build -o {out} tests/build/crc.as";
+  cli("build", "sh -c '{made} && {out}'", "0", crc);
+  var rv: string = "{piped} build --target riscv64-linux -o {out}_rv tests/build/crc.as";
+  cli("build_riscv", "sh -c '{rv} && qemu-riscv64 {out}_rv'", "0", crc);
+  cli("build_plain", "assay build tests/build/plain.as", "1", "the function plain is not fixed");
   cli("format", "sh -c '{piped} tests/format.as {piped}'", "0", "files keep their format");
   cli("format_runs", "assay tests/format/messy.as", "0", "");
   cli("format_syntax", "assay -f tests/errors/syntax.as", "1", "syntax.as:3:10: error:");
@@ -174,6 +181,7 @@ fn project() {
   program("collector");
   program("macros");
   program("bits");
+  program("fixed");
   program("net");
   program("numbers");
   program("numbers64");
@@ -308,6 +316,10 @@ fn project() {
   failure("macro_type", "a macro takes and gives str: the text of code");
   failure("bits_width", "a whole number takes 1 to 53 bits");
   failure("bits_overflow", "the result of grow must be u8, not 256");
+  failure("fixed_alloc", "the fixed function label makes an array, and fixed code allocates");
+  failure("fixed_call", "the fixed function twice calls plain, which is not a fixed function");
+  failure("fixed_var", "the fixed function shifted reads the var count");
+  failure("result_type", "the result of back must be nat, not -1");
   failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
   failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
   failure("index_range", "index 5 is out of range (0 to 1)");

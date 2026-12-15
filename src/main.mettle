@@ -1,13 +1,18 @@
 // Command line driver for the Assay interpreter.
+import "std/arena";
 import "std/conv";
 import "std/core";
 import "std/env";
 import "std/io";
+import "std/process";
+import "std/strbuf";
 import "common/files";
 import "common/vec";
 import "compile/bytecode";
 import "compile/compiler";
 import "compile/disasm";
+import "compile/fixed";
+import "common/diag";
 import "frontend/format";
 import "lib/all";
 import "lib/term";
@@ -56,6 +61,8 @@ fn show_help() {
   println("  --no-native run every function in the interpreter");
   println("  -v          print the version");
   println("  -h          print this text");
+  println("       assay build [-o OUT] [--target TRIPLE] FILE");
+  println("              write a program of fixed code as OUT.mettle and build OUT with mettle");
 }
 
 fn usage_error(msg: string) -> int32 {
@@ -230,9 +237,107 @@ fn limit_value(text: string, out: int64*) -> bool {
   return *out > 0;
 }
 
+fn run_mettle(words: string[]) -> int32 {
+  var arena: Arena* = arena_init(65536);
+  var out: StrBuf* = strbuf_new(arena, 4096);
+  var err: StrBuf* = strbuf_new(arena, 4096);
+  var st: ProcStatus;
+  if (proc_run(words, "", out, err, -1, &st) < 0) {
+    arena_free(arena);
+    return usage_error("cannot run mettle, which assay build needs on the PATH");
+  }
+  var status: int32 = if (st.signaled != 0) { 1 } else { st.code };
+  if (status != 0) {
+    print(strbuf_finish_string(out));
+    print_err(strbuf_finish_string(err));
+  }
+  arena_free(arena);
+  return status;
+}
+
+fn default_out(file: string) -> string {
+  var ends: bool = file.length > 3 && str_slice(file, file.length - 3, 3) == ".as";
+  return if (ends) { str_slice(file, 0, file.length - 3) } else { "{file}.out" };
+}
+
+// checks the program, writes it as mettle and builds it
+fn run_build(args: string*, n: int32) -> int32 {
+  var out = "";
+  var target = "";
+  var file = "";
+  var i = 2;
+  while (i < n) {
+    if (args[i] == "-o" && i + 1 < n) {
+      out = args[i + 1];
+      i = i + 2;
+    } else if (args[i] == "--target" && i + 1 < n) {
+      target = args[i + 1];
+      i = i + 2;
+    } else if (file.length == 0 && args[i][0] != '-') {
+      file = args[i];
+      i = i + 1;
+    } else {
+      return usage_error("cannot use {args[i]} with build");
+    }
+  }
+  if (file.length == 0) {
+    return usage_error("no file was given to build");
+  }
+  var src = "";
+  match (read_file(file)) {
+    case Ok(text): {
+      src = text;
+    }
+    case Err(code): {
+      return usage_error("cannot read {file}");
+    }
+  }
+  var prog: Program;
+  natives_all(&prog);
+  prog.keep_unit = prog.units.len + 1;
+  var proto: int32 = compile(&prog, file, src);
+  if (proto < 0 || !check_program(vm_new(&prog), proto, 0, false)) {
+    return 1;
+  }
+  var text = "";
+  var errors: Vec<FixError> = build_text(prog.kept_ast, &prog, file, &text);
+  for k in 0..errors.len {
+    var at: int32 = errors.data[k].at;
+    diag(file, src, place_line(at), place_col(at), errors.data[k].msg);
+  }
+  if (errors.len > 0) {
+    return 1;
+  }
+  if (out.length == 0) {
+    out = default_out(file);
+  }
+  if (!write_file("{out}.mettle", text)) {
+    return usage_error("cannot write {out}.mettle");
+  }
+  var words: string[8];
+  var count = 0;
+  words[count] = "mettle";
+  words[count + 1] = "--build";
+  words[count + 2] = "--quiet";
+  words[count + 3] = "-o";
+  words[count + 4] = out;
+  count = 5;
+  if (target.length > 0) {
+    words[count] = "--target";
+    words[count + 1] = target;
+    count = count + 2;
+  }
+  words[count] = "{out}.mettle";
+  var given: string[] = { data: &words[0], length: (int64)(count + 1) };
+  return run_mettle(given);
+}
+
 fn run_main() -> int32 {
   var args: string[256];
   var n: int32 = env_args(&args[0], MAX_ARGS);
+  if (n > 1 && args[1] == "build") {
+    return run_build(&args[0], n);
+  }
   var o: Options;
   var i = 1;
   while (i < n && args[i].length > 1 && args[i][0] == '-') {

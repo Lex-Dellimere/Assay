@@ -14,6 +14,7 @@ import "../frontend/parser";
 import "../runtime/heap";
 import "../runtime/shape";
 import "../runtime/vm";
+import "fixed";
 import "touch";
 import "typing";
 import "../runtime/value";
@@ -2550,6 +2551,14 @@ fn compile_parsed(
   var touched: Touches = touches(&ast, prog, unit);
   for i in 0..touched.errors.len {
     report_place(&c, touched.errors.data[i].at, touched.errors.data[i].msg);
+  }
+  var unfixed: Vec<FixError> = check_fixed(&ast, prog);
+  for i in 0..unfixed.len {
+    report_place(&c, unfixed.data[i].at, unfixed.data[i].msg);
+  }
+  if (unit + 1 == prog->keep_unit) {
+    prog->kept_ast = new Ast;
+    *prog->kept_ast = ast;
   }
   c.abort = false;
   var top: FuncState* = push_function(&c, 1);

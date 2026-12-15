@@ -82,6 +82,7 @@ struct Infer {
   module: int32;
   pass: int32;
   want: int32;
+  want_ref: int32;
   depth: int32;
   fname: int32;
   naming: int32;
@@ -702,10 +703,13 @@ struct Infer {
   var params: ParamNode* = s->ast->params.data + f.params.first;
   var mark: int32 = s->names.len;
   var want: int32 = s->want;
+  var want_ref: int32 = s->want_ref;
   var outer: int32 = s->fname;
   s->fname = s->naming;
   s->naming = -1;
-  s->want = guard_kinds(s, f.result, 0);
+  var result: int32 = s->ast->guard(f.result).ref;
+  s->want = if (is_type(result)) { 0 } else { guard_kinds(s, f.result, 0) };
+  s->want_ref = result;
   for i in 0..f.params.count {
     var held: int32 = MAY_UNKNOWN;
     if (params[i].init < 0) {
@@ -722,6 +726,7 @@ struct Infer {
   }
   walk(s, f.body);
   s->want = want;
+  s->want_ref = want_ref;
   s->fname = outer;
 }
 
@@ -878,6 +883,28 @@ struct Infer {
   return kind;
 }
 
+// a parameter of a number type of the result proves the result as it is
+fn same_ref(s: Infer*, id: int32) -> bool {
+  if (!is_type(s->want_ref)) {
+    return false;
+  }
+  var d: TypeDef = s->prog->types.data[type_at(s->want_ref)];
+  var base: bool = d.form == TYPE_NAMED && is_type(d.a);
+  var fixed: bool = d.form == TYPE_LEAF || (d.form == TYPE_NAMED && !base);
+  if (base) {
+    fixed = s->prog->types.data[type_at(d.a)].form == TYPE_LEAF;
+  }
+  match (s->ast->nodes.data[id]) {
+    case Name(name): {
+      var at: int32 = spot(s, name);
+      return fixed && at >= 0 && s->names.data[at].ref == s->want_ref;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
 // Gives the kind of a node and records it. Past MAX_DEPTH the pass gives up on the unit.
 @noinline fn walk(s: Infer*, id: int32) -> int32 {
   if (id < 0 || s->lost || s->depth >= MAX_DEPTH) {
@@ -888,7 +915,7 @@ struct Infer {
   var found: int32 = kind_of(s, id);
   s->depth = s->depth - 1;
   var kind: int32 = found & MAY_UNKNOWN;
-  if (s->want != 0 && (kind & ~s->want) == 0) {
+  if ((s->want != 0 && (kind & ~s->want) == 0) || same_ref(s, id)) {
     found = found | RESULT_PROVEN;
   }
   s->out.kinds[id] = found;
