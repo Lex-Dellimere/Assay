@@ -282,7 +282,8 @@ fn judge(t: Touch*, b: BindingNode) {
     return;
   }
   var word: string = if (b.timing == BIND_STATIC) { "static" } else { "lazy" };
-  var msg: string = "the {word} {t->prog->names.text(b.name)} {reason(t, at)}, and a {word} touches nothing";
+  var name: string = t->prog->names.text(b.name);
+  var msg: string = "the {word} {name} {reason(t, at)}, and a {word} touches nothing";
   t->out.errors.push({ at: place(b.line, b.col), msg: msg });
 }
 
