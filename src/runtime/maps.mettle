@@ -96,6 +96,9 @@ export fn new_map(h: Heap*) -> Value {
   }
   rebuild(h, id, MIN_CAP);
   h->live_other = h->live_other + 1;
+  if (h->region) {
+    h->region_cells.push(id * 4 + 3);
+  }
   return v_map(id);
 }
 

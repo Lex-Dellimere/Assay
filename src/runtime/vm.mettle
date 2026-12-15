@@ -322,8 +322,14 @@ fn field_test_slot(vm: Vm*, recv: Value, name: int32, v: Value) -> int32 {
 }
 
 fn collect(vm: Vm*) {
+  mark_roots(vm, vm->sp);
+  after_mark(vm);
+}
+
+// the roots below stack slot top and all they reach
+fn mark_roots(vm: Vm*, top: int32) {
   var h = &vm->heap;
-  for i in 0..vm->sp {
+  for i in 0..top {
     mark_value(h, vm->stack[i]);
   }
   for i in 0..vm->prog->global_count {
@@ -350,6 +356,10 @@ fn collect(vm: Vm*) {
   mark_value(h, vm->error);
   mark_value(h, vm->result);
   trace_all(h, &vm->prog->shapes);
+}
+
+fn after_mark(vm: Vm*) {
+  var h = &vm->heap;
   sweep(h, &shared_drop);
   h->runs = h->runs + 1;
   h->collect_now = false;
@@ -385,6 +395,26 @@ fn policy_limit(vm: Vm*) -> int64 {
   }
   var limit: float64 = as_num(cells[0]);
   return if (limit > 4.0e18) { NO_LIMIT } else if (limit < 0.0) { 0 } else { (int64)limit };
+}
+
+// a region ends when the function gc.region ran returns and the frame of gc.region holds its result
+@noinline fn end_region(vm: Vm*, inst: Inst*) -> bool {
+  var h = &vm->heap;
+  var check: bool = h->region_end == 2;
+  h->region_end = 0;
+  mark_roots(vm, vm->frames.data[vm->frames.len - 1].base);
+  var held: string = if (check) { region_held(h) } else { "" };
+  for i in vm->frames.data[vm->frames.len - 1].base..vm->sp {
+    mark_value(h, vm->stack[i]);
+  }
+  trace_all(h, &vm->prog->shapes);
+  after_mark(vm);
+  region_close(h);
+  if (held.length > 0) {
+    var one: string = if (held == "array") { "an" } else { "a" };
+    return fail(vm, inst, "{one} {held} made in gc.region is still held after the region ends");
+  }
+  return true;
 }
 
 @noinline fn maybe_collect(vm: Vm*) {
@@ -1176,6 +1206,9 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
   if ((vm->checking && def->effect == EFFECT_OUTPUT) || call(c)) {
     vm->sp = at;
     push(vm, c->out);
+    if (vm->heap.region_end != 0) {
+      return end_region(vm, inst);
+    }
     if (heap_wants_gc(&vm->heap)) {
       collect(vm);
     }

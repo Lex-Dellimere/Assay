@@ -26,3 +26,18 @@ assert(held, "Expected no collection while held")
 let refused = try gc.policy(fn (a, b) { a }) catch e { e.data }
 assert(refused == "policy", "Expected a policy that is no machine code to fail")
 gc.policy(nil)
+
+fn packet(n: int) -> int {
+    let pieces = []
+    for i in 0..n { pieces.push("part {i}") }
+    len(pieces)
+}
+let level = gc.stats()["bytes"]
+var total = 0
+for k in 0..200 { total += gc.region(fn () { packet(50) }) }
+assert(total == 10000, "Expected the work of each region")
+assert(gc.stats()["bytes"] - level < 20000, "Expected each region to free what it made")
+let words = gc.region(fn () { ["a", "b"].map(fn (s: str) -> str { s + "!" }) })
+assert(words == ["a!", "b!"], "Expected the result of a region to live on")
+let caught = try gc.region(fn () { error("inner") }) catch e { e.message }
+assert(caught == "inner", "Expected a failure to pass through a region")

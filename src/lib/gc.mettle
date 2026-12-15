@@ -59,6 +59,21 @@ fn gc_hold(c: NativeCall*) -> bool {
   return true;
 }
 
+fn gc_enter(c: NativeCall*) -> bool {
+  var h: Heap* = c->heap;
+  h->region_starts.push(h->region_cells.len);
+  h->region_starts.push(h->region_strs.len);
+  h->region = true;
+  return true;
+}
+
+fn gc_leave(c: NativeCall*) -> bool {
+  if (c->heap->region_starts.len > 0) {
+    c->heap->region_end = if (c->argc > 0 && is_true(c->args[0])) { 2 } else { 1 };
+  }
+  return true;
+}
+
 fn gc_release(c: NativeCall*) -> bool {
   if (c->heap->held > 0) {
     c->heap->held = c->heap->held - 1;
@@ -73,5 +88,7 @@ export fn natives_gc(p: Program*) -> int32 {
   member_io(p, "policy", &gc_policy);
   member_io(p, "_hold", &gc_hold);
   member_io(p, "_release", &gc_release);
+  member_io(p, "_enter", &gc_enter);
+  member_io(p, "_leave", &gc_leave);
   return id;
 }

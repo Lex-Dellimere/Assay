@@ -78,6 +78,11 @@ export struct Heap {
   pages: Vec<int64>;
   page_data: Vec<uint8*>;
   attached: Vec<int64>;
+  region: bool;
+  region_end: int32;
+  region_starts: Vec<int32>;
+  region_cells: Vec<int32>;
+  region_strs: Vec<int32>;
   clos: Vec<HClo>;
   ups: Vec<HUp>;
   free_objs: Vec<int32>;
@@ -188,9 +193,13 @@ fn take_free(free: Vec<int32>*) -> int32 {
   h->live_objs = h->live_objs + 1;
   var id: int32 = take_free(&h->free_objs);
   if (id < 0) {
-    return h->objs.push(o);
+    id = h->objs.push(o);
+  } else {
+    h->objs.data[id] = o;
   }
-  h->objs.data[id] = o;
+  if (h->region) {
+    h->region_cells.push(id * 4 + KIND_OBJ);
+  }
   return id;
 }
 
@@ -252,9 +261,13 @@ export fn new_clo(h: Heap*, proto: int32, nups: int32) -> int32 {
     id = take_free(&h->free_clos);
   }
   if (id < 0) {
-    return h->clos.push(c);
+    id = h->clos.push(c);
+  } else {
+    h->clos.data[id] = c;
   }
-  h->clos.data[id] = c;
+  if (h->region) {
+    h->region_cells.push(id * 4 + KIND_CLO);
+  }
   return id;
 }
 
@@ -268,9 +281,13 @@ export fn new_upval(h: Heap*, slot: int32) -> int32 {
   h->live_other = h->live_other + 1;
   var id: int32 = take_free(&h->free_ups);
   if (id < 0) {
-    return h->ups.push(u);
+    id = h->ups.push(u);
+  } else {
+    h->ups.data[id] = u;
   }
-  h->ups.data[id] = u;
+  if (h->region) {
+    h->region_cells.push(id * 4 + KIND_UP);
+  }
   return id;
 }
 
@@ -295,11 +312,16 @@ export fn adopt_str(h: Heap*, chars: uint8*, len: int32) -> Value {
   h->bytes = h->bytes + (int64)len + 32;
   var id: int32 = take_free(&h->free_strs);
   if (id < 0) {
-    return v_dynamic(h->strs.push(cell));
+    id = h->strs.push(cell);
+  } else {
+    h->strs.data[id] = cell;
   }
-  h->strs.data[id] = cell;
+  if (h->region) {
+    h->region_strs.push(id);
+  }
   return v_dynamic(id);
 }
+
 
 @noinline export fn str_view(h: Heap*, v: Value) -> string {
   var id: int32 = id_of(v);
@@ -409,6 +431,40 @@ export fn kind_holds(h: Heap*, v: Value, mask: int32) -> bool {
 }
 
 const OBJECT_KINDS: string[5] = ["record", "array", "task", "channel", "pointer"];
+
+// the kind of the first cell made since a region began that the mark reached or the empty text
+export fn region_held(h: Heap*) -> string {
+  var at: int32 = h->region_starts.data[h->region_starts.len - 2];
+  for i in at..h->region_cells.len {
+    var kind: int32 = h->region_cells.data[i] % 4;
+    var id: int32 = h->region_cells.data[i] / 4;
+    if (kind == KIND_OBJ && h->objs.data[id].live && h->objs.data[id].marked) {
+      return type_of(h, v_obj(id));
+    } else if (kind == KIND_CLO && h->clos.data[id].live && h->clos.data[id].marked) {
+      return "function";
+    } else if (kind == KIND_MAP && h->maps.data[id].live && h->maps.data[id].marked) {
+      return "map";
+    }
+  }
+  var from: int32 = h->region_starts.data[h->region_starts.len - 1];
+  for i in from..h->region_strs.len {
+    var t: HStr = h->strs.data[h->region_strs.data[i]];
+    if (t.live && t.marked) {
+      return "string";
+    }
+  }
+  return "";
+}
+
+// ends the newest region and gives the cells it made that live on to the region around it
+export fn region_close(h: Heap*) {
+  h->region_starts.len = h->region_starts.len - 2;
+  h->region = h->region_starts.len > 0;
+  if (!h->region) {
+    h->region_cells.len = 0;
+    h->region_strs.len = 0;
+  }
+}
 
 export fn is_shared(kind: int32) -> bool = kind == KIND_TASK || kind == KIND_CHANNEL;
 

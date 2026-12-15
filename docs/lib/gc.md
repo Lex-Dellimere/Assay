@@ -21,6 +21,11 @@ These functions read it, run it and change that rule.
 - `gc.hold(f)` calls `f()` with the collector waiting, and gives its result. The collector
   still runs when the heap would pass `--memory`. Use it around a stretch of work that must
   not pause.
+- `gc.region(f)` calls `f()` and gives its result. When `f` returns, the heap frees at once
+  everything `f` made except its result, so work done per packet or per request leaves the
+  heap as it found it. If a value that `f` made is still held by anything older, such as an
+  array made before the call, the run stops: `an array made in gc.region is still held after
+  the region ends`. A failure in `f` passes through, and the heap keeps what the failure holds.
 
 These functions reach outside the definitions of the program, so a `static` or a `lazy`
 cannot call them, and the check pass sets aside a function that does.

@@ -12,9 +12,6 @@ very specific components in a higher level of abstraction with minimal overhead.
 collector and provides the same luxuries as [mettle](https://github.com/The-Mettle-Project/Mettle) such as meta programming, 
 a programmable AST, reflection and so on. The language there for does not depend on libc or any other component other than mettle, and mettle has no dependencies. What I write with assay are system scripts, rule sets (firewalls, config...), program verifications, and general netcode. Once the basic implementation is complete I will be orienting this language towards the general embedded space as an addition to mettle and using it as a protocol to be executed by mettle. This means the how i use Assay will be with it embedded within mettle code much like Lua to C.
 
-# Coming Soon
-A few things are left implement. Regions.
-
 ## Build
 
 ```bash
