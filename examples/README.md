@@ -25,6 +25,8 @@ Run one with `assay examples/NAME.as`.
 ## Describing data
 
 - [packet.as](packet.as) describes a game packet once and gets its encode, its decode and a method.
+- [session.as](session.as) reads frames off the wire and moves a connection through its
+  states, with every state answering every kind of frame.
 - [frame.as](frame.as) reads three frames from one string, with a body whose size comes from the
   header and a crc that a `where` test checks.
 
@@ -32,4 +34,4 @@ Run one with `assay examples/NAME.as`.
 
 - [fib.as](fib.as) and [primes.as](primes.as) use functions and loops.
 - [counter.as](counter.as) keeps state in a closure.
-- [shapes.as](shapes.as) shares functions between objects through a trait.
+- [shapes.as](shapes.as) attaches functions to a record by its first parameter.

@@ -194,6 +194,7 @@ fn project() {
 
   example("counter");
   example("turnstile");
+  example("session");
   example("workers");
   example("pipeline");
   example("mandelbrot");

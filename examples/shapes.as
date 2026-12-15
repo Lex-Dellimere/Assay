@@ -1,11 +1,19 @@
-# objects look up missing properties through their trait
+# records with functions attached by their first parameter
 
-let shape = new nil {
-    sides: 0,
-    describe: fn () { self.sides }
+type kind = square | triangle | hexagon
+type length = num where it > 0
+type shape = { kind: kind, side: length }
+
+fn sides(s: shape) -> int {
+    when s.kind {
+        square -> 4
+        triangle -> 3
+        hexagon -> 6
+    }
 }
-let square = new shape { sides: 4 }
-let triangle = new shape { sides: 3 }
 
-print("square has {square.describe()} sides")
-print("triangle has {triangle.describe()} sides")
+fn perimeter(s: shape) -> num { s.sides() * s.side }
+
+for s in [shape { kind: square, side: 2 }, shape { kind: hexagon, side: 1.5 }] {
+    print("{s.kind} has {s.sides()} sides and a perimeter of {s.perimeter()}")
+}
