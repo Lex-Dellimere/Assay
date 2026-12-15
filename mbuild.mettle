@@ -219,6 +219,7 @@ fn project() {
   failure("size_outside", "a size from fields can only follow the name of a field of a record");
   failure("size_encode", "of frame.encode must be frame, not frame");
   failure("decode_at_position", "the position must be a whole number from 0, not 0.5");
+  failure("law_length", "the law of frame breaks: decode of the bytes 0000 faults");
   failure("law_hostile", "the law of pick breaks: decode of the bytes ff faults");
   failure("behaviour_other", "object has no property 'norm'");
   failure("record_test", "the test of range does not hold for range {{ low: 3, high: 1 }");

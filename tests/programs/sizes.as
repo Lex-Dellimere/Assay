@@ -69,3 +69,11 @@ assert(
     try pair.decode_at("\x01\x09\x09", 0) catch e { e.data } == "range",
     "expected the test of the type to apply to a partial read"
 )
+
+type list = { n: u8, items: [u16; n], m: u8, tail: bytes(m) } big
+assert(list.decode("\x00\x00") == list { n: 0, items: [], m: 0, tail: "" }, "expected sizes of 0")
+assert(reason(list.decode, "\x01\x00\x01") == "size", "expected too few bytes left")
+assert(reason(list.decode, "\x02\x00\x01\x00") == "size", "expected a count past the bytes")
+assert(reason(list.decode, "\xff\x00\x00") == "size", "expected the greatest count to fail")
+assert(reason(list.decode, "\x00\xff\x00") == "size", "expected the greatest length to fail")
+assert(reason(list.decode, "\x00\x05abcd") == "size", "expected a length of one more than is left")

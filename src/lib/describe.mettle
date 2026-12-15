@@ -48,7 +48,7 @@ fn encode_value(c: NativeCall*, index: int32, v: Value) -> bool {
     return bad(c, "{name}.encode: {show_text(c->heap, v)} is not a {name}");
   }
   var len: int32 = 0;
-  var buf: uint8* = wire_encode(c->prog, c->heap, lay, v, &len);
+  var buf: uint8* = wire_encode(c->prog, c->heap, lay, v, &len, 0);
   c->out = if (len > 0) { adopt_str(c->heap, buf, len) } else { str_new_text(c->heap, "") };
   if (len == 0) {
     free((cstring)buf);

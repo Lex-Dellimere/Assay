@@ -97,7 +97,7 @@ fn put_items(e: Encoder*, s: Step, at: int32, v: Value) -> int32 {
   var lay: Layout = e->prog->layouts.data[s.sub];
   var count: int32 = e->heap->objs.data[id_of(v)].item_len;
   for i in 0..count {
-    encode_run(e, lay, e->heap->objs.data[id_of(v)].items[i], at + i * lay.size);
+    encode_run(e, lay, e->heap->objs.data[id_of(v)].items[i], at + i * lay.size, 0);
   }
   reserve(e, at + count * lay.size);
   return at + count * lay.size;
@@ -130,14 +130,17 @@ fn encode_step(e: Encoder*, s: Step, frames: Value*, depth: int32*, base: int32)
 }
 
 // Writes the value `v`, of the type of the layout, from byte `at`. The bytes that it leaves
-// unwritten stay 0.
-fn encode_run(e: Encoder*, lay: Layout, v: Value, at: int32) {
+// unwritten stay 0. A `marks` that is not 0 gets the byte of each step.
+fn encode_run(e: Encoder*, lay: Layout, v: Value, at: int32, marks: int32*) {
   var frames: Value[10];
   var depth = 0;
   var base: int32 = at;
   frames[0] = v;
   for i in 0..lay.count {
     var s: Step = e->prog->steps.data[lay.first + i];
+    if (marks != 0) {
+      marks[i] = base + s.offset;
+    }
     if (s.op == STEP_EXIT) {
       depth = depth - 1;
     } else {
@@ -147,8 +150,16 @@ fn encode_run(e: Encoder*, lay: Layout, v: Value, at: int32) {
 }
 
 // Writes the bytes of the value `v`, which is of the type of the layout, and gives them with
-// their number in `len`. The caller frees them.
-export fn wire_encode(p: Program*, h: Heap*, lay: Layout, v: Value, len: int32*) -> uint8* {
+// their number in `len`. The caller frees them. A `marks` that is not 0 holds `lay.count`
+// numbers and gets the byte at which each step of the layout lies.
+export fn wire_encode(
+  p: Program*,
+  h: Heap*,
+  lay: Layout,
+  v: Value,
+  len: int32*,
+  marks: int32*
+) -> uint8* {
   var e: Encoder;
   e.prog = p;
   e.heap = h;
@@ -156,7 +167,7 @@ export fn wire_encode(p: Program*, h: Heap*, lay: Layout, v: Value, len: int32*)
   e.cap = 0;
   e.len = 0;
   reserve(&e, lay.size);
-  encode_run(&e, lay, v, 0);
+  encode_run(&e, lay, v, 0, marks);
   *len = e.len;
   return e.buf;
 }

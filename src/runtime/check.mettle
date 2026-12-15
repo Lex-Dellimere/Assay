@@ -469,7 +469,7 @@ fn round_trips(ck: Checker*, index: int32, v: Value) -> bool {
   var lay: Layout = lay_of(ck, index);
   var len: int32 = 0;
   var next: int32 = 0;
-  var buf: uint8* = wire_encode(ck->vm->prog, &ck->vm->heap, lay, v, &len);
+  var buf: uint8* = wire_encode(ck->vm->prog, &ck->vm->heap, lay, v, &len, 0);
   var back: Value = v_nil();
   var status: int32 = wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, len, 0, &back, &next);
   var ok: bool = status == WIRE_OK && next == len && same_value(ck, v, back);
@@ -497,7 +497,7 @@ fn fixed_text(lay: Layout, k: int32, len: int32*) -> uint8* {
 fn flipped_text(ck: Checker*, index: int32, values: int32, k: int32, len: int32*) -> uint8* {
   var h: Heap* = &ck->vm->heap;
   var v: Value = h->objs.data[values].items[k];
-  var buf: uint8* = wire_encode(ck->vm->prog, h, lay_of(ck, index), v, len);
+  var buf: uint8* = wire_encode(ck->vm->prog, h, lay_of(ck, index), v, len, 0);
   if (*len > 0) {
     buf[k % *len] = buf[k % *len] ^ 255;
   }
@@ -586,38 +586,40 @@ fn calc_reads(p: Program*, t: TypeDef, field: int32) -> bool {
   return false;
 }
 
-// The length number `n` for the size field `s` of bytes `len` long: 0, the bytes left after
-// the field, one more than that, and the greatest number the field holds.
-fn hostile_length(n: int32, s: Step, len: int32) -> float64 {
-  var left: float64 = (float64)(len - s.offset - leaf_bytes(s));
+// The length number `n` for the size field `s`, which lies at byte `at` of `len` bytes: 0,
+// the bytes left after the field, one more than that, and the greatest number the field holds.
+fn hostile_length(n: int32, s: Step, at: int32, len: int32) -> float64 {
+  var left: float64 = (float64)(len - at - leaf_bytes(s));
   var top: float64 = leaf_max(s);
   var picks: float64[4] = [0.0, left, left + 1.0, top];
   return if (picks[n] > top) { top } else { picks[n] };
 }
 
-// Decodes a copy of the bytes `from` with each hostile length written over the size field `s`.
-fn poked_cases(ck: Checker*, index: int32, from: uint8*, len: int32, s: Step) -> bool {
+// Decodes a copy of the bytes `from` with each hostile length written over the size field `s`
+// that lies at byte `at`.
+fn poked_cases(ck: Checker*, index: int32, from: uint8*, len: int32, s: Step, at: int32) -> bool {
   var ok = true;
   for n in 0..4 {
     var copy: uint8* = malloc((int64)len + 1);
     mem_copy((cstring)copy, (cstring)from, (int64)len);
-    wire_poke(copy, s, hostile_length(n, s, len));
+    wire_poke(copy + (at - s.offset), s, hostile_length(n, s, at, len));
     ok = ok && survives(ck, index, copy, len);
     free((cstring)copy);
   }
   return ok;
 }
 
-// Tries each hostile length on each field that a size reads in the first run of fixed bytes.
-fn size_cases(ck: Checker*, index: int32, from: uint8*, len: int32) -> bool {
+// Tries each hostile length on each field that a size reads. `marks` holds the byte of each
+// step in the bytes `from`.
+fn size_cases(ck: Checker*, index: int32, from: uint8*, len: int32, marks: int32*) -> bool {
   var p: Program* = ck->vm->prog;
   var lay: Layout = lay_of(ck, index);
   var ok = true;
   var i = 0;
-  while (ok && i < lay.count && p->steps.data[lay.first + i].op < STEP_BYTES) {
+  while (ok && i < lay.count) {
     var s: Step = p->steps.data[lay.first + i];
     if (s.op == STEP_LEAF && !s.float && sizes_read(p, lay, s.field)) {
-      ok = poked_cases(ck, index, from, len, s);
+      ok = poked_cases(ck, index, from, len, s, marks[i]);
     }
     i = i + 1;
   }
@@ -627,18 +629,21 @@ fn size_cases(ck: Checker*, index: int32, from: uint8*, len: int32) -> bool {
 // For a layout with sizes, decodes a few small values with the size fields made hostile.
 fn check_lengths(ck: Checker*, index: int32, values: int32) {
   var h: Heap* = &ck->vm->heap;
+  var lay: Layout = lay_of(ck, index);
   var count: int32 = h->objs.data[values].item_len;
   var bases: int32 = if (count < MAX_BASES) { count } else { MAX_BASES };
+  var marks: int32* = alloc_zeroed((int64)lay.count * 4);
   var ok = true;
   var i = 0;
-  while (ok && lay_of(ck, index).dynamic && i < bases) {
+  while (ok && lay.dynamic && i < bases) {
     var len: int32 = 0;
     var v: Value = h->objs.data[values].items[i * count / bases];
-    var from: uint8* = wire_encode(ck->vm->prog, h, lay_of(ck, index), v, &len);
-    ok = size_cases(ck, index, from, len);
+    var from: uint8* = wire_encode(ck->vm->prog, h, lay, v, &len, marks);
+    ok = size_cases(ck, index, from, len, marks);
     free((cstring)from);
     i = i + 1;
   }
+  free((cstring)marks);
 }
 
 // Proves the laws of a type that lies in bytes on its small values. The small values leave
