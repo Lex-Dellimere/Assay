@@ -68,6 +68,9 @@ fn main() -> int32 {
   compiles("compound assignment reads its name", "{{ var x = 1; x += 1 }");
   compiles("name used as a trait", "{{ let T = new nil {{ }; new T {{ } }");
   rejects("function used as a type", "fn g(n) {{ true }; fn f(n: g) {{ n }");
+  compiles("array and map types", "fn f(a: [int], m: [str: [num]]) -> [str] {{ [] }");
+  rejects("unknown item type", "fn f(a: [nat]) {{ a }");
+  rejects("map type without values", "fn f(a: [int:]) {{ a }");
   rejects("type that names itself", "type a = b; type b = a");
   rejects("type named as a kind", "type int = num");
   rejects("type defined twice", "type a = int; type a = num");

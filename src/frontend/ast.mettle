@@ -72,13 +72,15 @@ export struct FieldNode {
 // What a value must be. `kind` is a GUARD number and `name` the type for GUARD_USER.
 // `or_nil` lets nil through as well. `ref` is the type as the machine reads it. `size` is the
 // node of the size in `bytes(size)` or `[items; size]`, which has the guard `elem` for its
-// items, and is -1 for any other guard.
+// items, and is -1 for any other guard. `[items]` has `elem` and no size, and `[keys: values]`
+// has the guards `elem` and `value`.
 export struct GuardNode {
   kind: int32;
   name: int32;
   ref: int32;
   size: int32;
   elem: int32;
+  value: int32;
   line: int32;
   col: int32;
   or_nil: bool;
@@ -256,6 +258,7 @@ export struct Ast {
     none.ref = GUARD_NONE;
     none.size = -1;
     none.elem = -1;
+    none.value = -1;
     none.or_nil = false;
     return if (i >= 0) { this.guards.data[i] } else { none };
   }

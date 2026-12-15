@@ -270,7 +270,10 @@ fn emit_field(b: Builder*, slot: int32, field: int32, order: int32) -> bool {
   if (form == TYPE_RECORD) {
     return emit_record(b, slot, base, own);
   }
-  return emit_sized(b, slot, field, base, own);
+  if (form == TYPE_BYTES || form == TYPE_ITEMS) {
+    return emit_sized(b, slot, field, base, own);
+  }
+  return false;
 }
 
 // Adds the steps of the record type `index` that sits in property `slot` of its parent, or

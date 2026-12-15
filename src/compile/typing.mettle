@@ -155,12 +155,31 @@ fn resolve_sized(t: Typing*, gi: int32) {
   t->ast->guards.data[gi].ref = type_ref(index, g.or_nil);
 }
 
+// Adds the type of `[items]` or `[keys: values]` that the guard at `gi` says.
+fn resolve_container(t: Typing*, gi: int32) {
+  var g: GuardNode = t->ast->guards.data[gi];
+  var dict: bool = g.value >= 0;
+  var form: int32 = if (dict) { TYPE_DICT } else { TYPE_LIST };
+  var name: int32 = hidden(t, "#list{t->prog->types.len}");
+  var index: int32 = add_type(t, form, name, place(g.line, g.col), -1);
+  var d: TypeDef* = &t->prog->types.data[index];
+  d->a = t->ast->guards.data[g.elem].ref;
+  d->b = if (dict) { t->ast->guards.data[g.value].ref } else { GUARD_ANY };
+  d->layout = LAYOUT_NONE;
+  d->steady = false;
+  t->ast->guards.data[gi].ref = type_ref(index, g.or_nil);
+}
+
 // Sets the code of the guard at `gi`. A name that is no type lets everything through, so
 // that one error is reported for it.
 fn resolve(t: Typing*, gi: int32) {
   var g: GuardNode* = &t->ast->guards.data[gi];
   if (g->size >= 0) {
     resolve_sized(t, gi);
+    return;
+  }
+  if (g->elem >= 0) {
+    resolve_container(t, gi);
     return;
   }
   if (g->kind < GUARD_USER) {
@@ -352,8 +371,11 @@ fn kinds_of(t: Typing*, index: int32) -> int32 {
   if (d.form == TYPE_BYTES) {
     return ref_kinds(t->prog, GUARD_STR, ALL_KINDS);
   }
-  if (d.form == TYPE_ITEMS) {
+  if (d.form == TYPE_ITEMS || d.form == TYPE_LIST) {
     return ref_kinds(t->prog, GUARD_ARRAY, ALL_KINDS);
+  }
+  if (d.form == TYPE_DICT) {
+    return ref_kinds(t->prog, GUARD_MAP, ALL_KINDS);
   }
   var nil_bit: int32 = if (takes_nil(d.a)) { 1 } else { 0 };
   if (is_type(d.a)) {
@@ -442,7 +464,7 @@ fn stays(t: Typing*, index: int32) -> bool {
 // True when the type has a test of its own or holds a type that has one.
 fn wants_test(t: Typing*, index: int32) -> bool {
   var d: TypeDef = t->prog->types.data[index];
-  return d.tested || ref_tested(t, d.a) || fields_tested(t, d);
+  return d.tested || ref_tested(t, d.a) || ref_tested(t, d.b) || fields_tested(t, d);
 }
 
 fn hidden_name(t: Typing*, index: int32) -> int32 {
@@ -496,40 +518,82 @@ fn both(t: Typing*, at: int32, lhs: int32, rhs: int32) -> int32 {
   return node_at(t, Node.Binary({ op: BinOp.OpAnd, lhs: lhs, rhs: rhs }), at);
 }
 
-// The call of the function `callee` with the nodes `args`, which it takes over.
-fn call_node(t: Typing*, at: int32, callee: int32, args: Vec<int32>*) -> int32 {
+// The call of the node `callee` with the nodes `args`, which it takes over.
+fn call_of(t: Typing*, at: int32, callee: int32, args: Vec<int32>*) -> int32 {
   var call: CallNode;
-  call.callee = node_at(t, Node.Name(callee), at);
+  call.callee = callee;
   call.args = t->ast->link(args);
   args->release();
   return node_at(t, Node.Call(call), at);
 }
 
-// The value `it`, or its property `field` unless that is -1.
-fn value_node(t: Typing*, at: int32, field: int32) -> int32 {
-  var it: int32 = node_at(t, Node.Name(t->it), at);
+// The call of the function `callee` with the nodes `args`, which it takes over.
+fn call_node(t: Typing*, at: int32, callee: int32, args: Vec<int32>*) -> int32 {
+  return call_of(t, at, node_at(t, Node.Name(callee), at), args);
+}
+
+// The value `name`, or its property `field` unless that is -1.
+fn value_node(t: Typing*, at: int32, name: int32, field: int32) -> int32 {
+  var it: int32 = node_at(t, Node.Name(name), at);
   if (field < 0) {
     return it;
   }
   return node_at(t, Node.Member({ target: it, name: field }), at);
 }
 
-// The call of the hidden function of the type `ref` on `it` or its property `field`, or -1
-// for a type that has none. nil passes a type that takes it.
-fn call_test(t: Typing*, at: int32, ref: int32, field: int32) -> int32 {
+// The call of the hidden function of the type `ref` on the value `name` or its property
+// `field`, or -1 for a type that has none. nil passes a type that takes it.
+fn call_test_on(t: Typing*, at: int32, ref: int32, name: int32, field: int32) -> int32 {
   if (!ref_tested(t, ref)) {
     return -1;
   }
   var args: Vec<int32>;
   var maker: int32 = t->prog->types.data[type_at(ref)].maker;
-  args.push(value_node(t, at, field));
+  args.push(value_node(t, at, name, field));
   var made: int32 = call_node(t, at, maker, &args);
   if (!takes_nil(ref)) {
     return made;
   }
-  var none: UnaryNode = { op: UnOp.UnIsNil, inner: value_node(t, at, field) };
+  var none: UnaryNode = { op: UnOp.UnIsNil, inner: value_node(t, at, name, field) };
   var free: int32 = node_at(t, Node.Unary(none), at);
   return node_at(t, Node.Binary({ op: BinOp.OpOr, lhs: free, rhs: made }), at);
+}
+
+fn call_test(t: Typing*, at: int32, ref: int32, field: int32) -> int32 {
+  return call_test_on(t, at, ref, t->it, field);
+}
+
+// `source.all(fn (#x) { test })` for the items of `source` that have a type with a test, or -1.
+fn each_test(t: Typing*, at: int32, ref: int32, source: int32) -> int32 {
+  if (!ref_tested(t, ref)) {
+    return -1;
+  }
+  var item: int32 = hidden(t, "#x");
+  var fun: FunNode = one_param(t, at, item, -1);
+  var args: Vec<int32>;
+  fun.body = call_test_on(t, at, ref, item, -1);
+  args.push(node_at(t, Node.FunLit(fun), at));
+  var all: MemberNode = { target: source, name: hidden(t, "all") };
+  return call_of(t, at, node_at(t, Node.Member(all), at), &args);
+}
+
+// `it.keys()` or `it.values()`.
+fn entries_of(t: Typing*, at: int32, word: string) -> int32 {
+  var args: Vec<int32>;
+  var part: MemberNode = { target: node_at(t, Node.Name(t->it), at), name: hidden(t, word) };
+  return call_of(t, at, node_at(t, Node.Member(part), at), &args);
+}
+
+// The tests of the items of a list or of the keys and values of a dict that come after the
+// test `body` of its kind.
+fn container_body(t: Typing*, d: TypeDef, body: int32) -> int32 {
+  var it: int32 = node_at(t, Node.Name(t->it), d.at);
+  if (d.form == TYPE_LIST) {
+    return both(t, d.at, body, each_test(t, d.at, d.a, it));
+  }
+  var keys: int32 = each_test(t, d.at, d.a, entries_of(t, d.at, "keys"));
+  var values: int32 = each_test(t, d.at, d.b, entries_of(t, d.at, "values"));
+  return both(t, d.at, both(t, d.at, body, keys), values);
 }
 
 // The body of the hidden function of a type: the test the machine does by itself, then the
@@ -538,6 +602,9 @@ fn test_body(t: Typing*, index: int32) -> int32 {
   var d: TypeDef = t->prog->types.data[index];
   var value: int32 = node_at(t, Node.Name(t->it), d.at);
   var body: int32 = node_at(t, Node.Fits({ value: value, ref: type_ref(index, false) }), d.at);
+  if (d.form == TYPE_LIST || d.form == TYPE_DICT) {
+    return container_body(t, d, body);
+  }
   body = both(t, d.at, body, call_test(t, d.at, d.a, -1));
   for k in 0..d.count {
     var f: RecordField = t->prog->fields.data[d.first + k];
@@ -618,6 +685,7 @@ fn make_encoder(t: Typing*, index: int32) -> int32 {
   guard.ref = type_ref(index, false);
   guard.size = -1;
   guard.elem = -1;
+  guard.value = -1;
   guard.line = place_line(d.at);
   guard.col = place_col(d.at);
   guard.or_nil = false;

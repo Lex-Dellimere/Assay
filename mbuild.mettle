@@ -114,6 +114,7 @@ fn project() {
   program("deep_calls");
   program("describe");
   program("choices");
+  program("lists");
   program("sizes");
   program("errors");
   program("files");
@@ -212,6 +213,10 @@ fn project() {
   failure("describe_encode_alone", "u16 has no layout of its own");
   failure("describe_decode_text", "header.decode: the argument must be a string, not number");
   failure("choice_repeat", "another alternative has this number");
+  failure("list_item", "'xs' of total must be [int], not [1, 2, \"three\"]");
+  failure("list_test", "'xs' of total must be [nat], not [1, 2, -3]");
+  failure("dict_value", "'scores' of best must be [str: nat], not [\"a\": 1, \"b\": -1]");
+  failure("dict_key", "'scores' of count must be [str: int], not [1: 1]");
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("size_record", "the test of frame does not hold for");
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");

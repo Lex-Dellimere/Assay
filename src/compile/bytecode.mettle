@@ -67,12 +67,15 @@ export const GUARD_TYPE: int32 = 65536;
 // the global slots `encode_slot` and `decode_slot`, and `decode_at` for `decode_at`. The type
 // of `bytes(size)` is a BYTES and that of `[items; size]` an ITEMS of the guard `a`. Each has
 // `ops` operations of a size from `calc` in the calcs of the program, or -1 for `calc` until
-// the unit has worked them out.
+// the unit has worked them out. A LIST holds items of the guard `a` and a DICT keys of `a`
+// and values of `b`.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
 export const TYPE_BYTES: int32 = 3;
 export const TYPE_ITEMS: int32 = 4;
+export const TYPE_LIST: int32 = 5;
+export const TYPE_DICT: int32 = 6;
 
 export struct TypeDef {
   form: int32;
@@ -508,6 +511,10 @@ export fn type_text(p: Program*, ref: int32) -> string {
     name = "bytes";
   } else if (t.form == TYPE_ITEMS) {
     name = "[{type_text(p, t.a)}]";
+  } else if (t.form == TYPE_LIST) {
+    name = "[{type_text(p, t.a)}]";
+  } else if (t.form == TYPE_DICT) {
+    name = "[{type_text(p, t.a)}: {type_text(p, t.b)}]";
   }
   return if (takes_nil(ref)) { "nil or {name}" } else { name };
 }

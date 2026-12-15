@@ -2,6 +2,7 @@
 import "../compile/bytecode";
 import "calc";
 import "heap";
+import "maps";
 import "value";
 
 const MAX_DEPTH: int32 = 100;
@@ -51,8 +52,11 @@ fn leaf_holds(p: Program*, v: Value, t: TypeDef) -> bool {
   if (t.form == TYPE_BYTES) {
     return is_str(v);
   }
-  if (t.form == TYPE_ITEMS) {
+  if (t.form == TYPE_ITEMS || t.form == TYPE_LIST) {
     return items_hold(p, h, v, t.a, depth);
+  }
+  if (t.form == TYPE_DICT) {
+    return entries_hold(p, h, v, t, depth);
   }
   return type_holds(p, h, v, t.a, depth + 1);
 }
@@ -66,6 +70,22 @@ fn items_hold(p: Program*, h: Heap*, v: Value, ref: int32, depth: int32) -> bool
     if (!type_holds(p, h, h->objs.data[id_of(v)].items[i], ref, depth + 1)) {
       return false;
     }
+  }
+  return true;
+}
+
+// True when the value is a map whose keys and values are of the types of the dict `t`.
+fn entries_hold(p: Program*, h: Heap*, v: Value, t: TypeDef, depth: int32) -> bool {
+  if (!is_map(v)) {
+    return false;
+  }
+  var e: int32 = map_next(h, v, 0);
+  while (e >= 0) {
+    var key: bool = type_holds(p, h, map_key_at(h, v, e), t.a, depth + 1);
+    if (!key || !type_holds(p, h, map_value_at(h, v, e), t.b, depth + 1)) {
+      return false;
+    }
+    e = map_next(h, v, e + 1);
   }
   return true;
 }

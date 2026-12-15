@@ -799,6 +799,7 @@ fn parse_record(p: Parser*) -> int32 {
   g.ref = GUARD_NONE;
   g.size = -1;
   g.elem = -1;
+  g.value = -1;
   g.line = name.line;
   g.col = name.col;
   g.or_nil = false;
@@ -843,20 +844,39 @@ fn parse_size(p: Parser*, g: GuardNode*, close: Tk) -> bool {
   return true;
 }
 
-// `[items; size]`, after its opening bracket.
+// The guard of the values of `[keys: values]`, after the colon.
+fn parse_values(p: Parser*, g: GuardNode*) -> bool {
+  g->value = parse_guard(p);
+  if (g->value < 0) {
+    return false;
+  }
+  if (!accept(p, Tk.TRBrack)) {
+    report_here(p, "expected ']' after the type of the values");
+    return false;
+  }
+  return true;
+}
+
+// `[items; size]`, `[items]` or `[keys: values]`, after its opening bracket.
 fn parse_items(p: Parser*, g: GuardNode*) -> bool {
   g->elem = parse_guard(p);
   if (g->elem < 0) {
     return false;
   }
+  if (accept(p, Tk.TRBrack)) {
+    return true;
+  }
+  if (accept(p, Tk.TColon)) {
+    return parse_values(p, g);
+  }
   if (!accept(p, Tk.TSemi)) {
-    report_here(p, "expected ';' and the size of the items, as in [u8; count]");
+    report_here(p, "expected ']', ':' or ';' after the type of the items, as in [num]");
     return false;
   }
   return parse_size(p, g, Tk.TRBrack);
 }
 
-// `bytes(size)` or `[items; size]`.
+// `bytes(size)`, `[items; size]`, `[items]` or `[keys: values]`.
 fn parse_sized(p: Parser*, g: GuardNode*) -> bool {
   if (accept(p, Tk.TLBrack)) {
     return parse_items(p, g);
@@ -875,6 +895,7 @@ fn parse_guard(p: Parser*) -> int32 {
   g.ref = GUARD_NONE;
   g.size = -1;
   g.elem = -1;
+  g.value = -1;
   g.line = t.line;
   g.col = t.col;
   if (at(p, Tk.TLBrack) || at_bytes(p)) {

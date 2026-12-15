@@ -245,9 +245,67 @@ fn leaf_ends(ck: Checker*, t: TypeDef, out: int32) {
   }
 }
 
+// Adds to `out` the empty array and the arrays of one and two of the small values of the
+// items.
+fn list_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
+  var h = &ck->vm->heap;
+  var items: int32 = new_array(h, 0);
+  array_push(h, ck->pool, v_obj(items));
+  if (!candidates(ck, t.a, items, depth + 1)) {
+    return false;
+  }
+  var count: int32 = h->objs.data[items].item_len;
+  var first: Value = if (count > 0) { h->objs.data[items].items[0] } else { v_nil() };
+  var second: Value = if (count > 1) { h->objs.data[items].items[1] } else { first };
+  array_push(h, out, list_of(h, v_nil(), v_nil(), 0));
+  if (count > 0) {
+    array_push(h, out, list_of(h, first, v_nil(), 1));
+    array_push(h, out, list_of(h, second, first, 2));
+  }
+  return true;
+}
+
+// The map of the pairs `keys[i]: values[i]` of the first `count` small values.
+fn dict_of(h: Heap*, keys: int32, values: int32, count: int32) -> Value {
+  var made: Value = new_map(h);
+  for i in 0..count {
+    var key: Value = h->objs.data[keys].items[i];
+    var value: Value = h->objs.data[values].items[i % h->objs.data[values].item_len];
+    if (is_map_key(key)) {
+      map_set(h, made, key, value);
+    }
+  }
+  return made;
+}
+
+// Adds to `out` the empty map and the maps of one and two of the small values of the keys.
+fn dict_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
+  var h = &ck->vm->heap;
+  var keys: int32 = new_array(h, 0);
+  var values: int32 = new_array(h, 0);
+  array_push(h, ck->pool, v_obj(keys));
+  array_push(h, ck->pool, v_obj(values));
+  if (!candidates(ck, t.a, keys, depth + 1) || !candidates(ck, t.b, values, depth + 1)) {
+    return false;
+  }
+  var count: int32 = h->objs.data[keys].item_len;
+  array_push(h, out, new_map(h));
+  if (count > 0 && h->objs.data[values].item_len > 0) {
+    array_push(h, out, dict_of(h, keys, values, 1));
+    array_push(h, out, dict_of(h, keys, values, if (count > 2) { 2 } else { count }));
+  }
+  return true;
+}
+
 fn base_values(ck: Checker*, t: TypeDef, base: int32, depth: int32) -> bool {
   if (t.form == TYPE_RECORD) {
     return record_values(ck, t, base, depth);
+  }
+  if (t.form == TYPE_LIST) {
+    return list_values(ck, t, base, depth);
+  }
+  if (t.form == TYPE_DICT) {
+    return dict_values(ck, t, base, depth);
   }
   if (!candidates(ck, t.a, base, depth + 1)) {
     return false;
@@ -318,7 +376,7 @@ fn fresh(h: Heap*, v: Value) -> Value {
     var count: int32 = h->objs.data[id_of(v)].item_len;
     var copy: int32 = new_array(h, count);
     for i in 0..count {
-      array_push(h, copy, h->objs.data[id_of(v)].items[i]);
+      array_push(h, copy, fresh(h, h->objs.data[id_of(v)].items[i]));
     }
     return v_obj(copy);
   }
@@ -326,7 +384,7 @@ fn fresh(h: Heap*, v: Value) -> Value {
     var copy: Value = new_map(h);
     var e: int32 = map_next(h, v, 0);
     while (e >= 0) {
-      map_set(h, copy, map_key_at(h, v, e), map_value_at(h, v, e));
+      map_set(h, copy, map_key_at(h, v, e), fresh(h, map_value_at(h, v, e)));
       e = map_next(h, v, e + 1);
     }
     return copy;
