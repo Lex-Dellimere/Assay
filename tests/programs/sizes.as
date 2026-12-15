@@ -46,3 +46,26 @@ type outer = { seq: u8, inner: two, last: u8 }
 let o = outer { seq: 5, inner: t, last: 6 }
 assert(bytes.hex(outer.encode(o)) == "05017002717206", "expected a sized record to lie inline")
 assert(outer.decode(outer.encode(o)) == o and outer.size == nil, "expected it to round trip")
+
+let stream = frame.encode(one) + frame.encode(empty) + frame.encode(one)
+var at = 0
+var seen = []
+for at < len(stream) {
+    let step = frame.decode_at(stream, at)
+    seen.push(step[0].head.length)
+    at = step[1]
+}
+assert(seen == [3, 0, 3] and at == len(stream), "expected three frames read one after another")
+assert(u8.decode_at("\x01\x02", 1) == [2, 2], "expected a leaf to give value and next")
+assert(
+    try frame.decode_at(stream, len(stream)) catch e { e.data } == "size",
+    "expected a read at the end of the text to fail"
+)
+
+type small = u8 where it < 4
+type pair = { a: small, b: small }
+assert(pair.decode_at("\x01\x02\x09", 0) == [pair { a: 1, b: 2 }, 2], "expected a read of two")
+assert(
+    try pair.decode_at("\x01\x09\x09", 0) catch e { e.data } == "range",
+    "expected the test of the type to apply to a partial read"
+)

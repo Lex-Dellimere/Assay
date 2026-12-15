@@ -2188,6 +2188,7 @@ fn bind_tests(c: Compiler*, own: int32) {
     }
     d->encode_slot = bound_slot(c, d, d->encoder, d->encode_slot);
     d->decode_slot = bound_slot(c, d, d->decoder, d->decode_slot);
+    d->decode_at_slot = bound_slot(c, d, d->decode_at, d->decode_at_slot);
   }
 }
 

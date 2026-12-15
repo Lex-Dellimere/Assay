@@ -485,7 +485,8 @@ fn type_value(vm: Vm*, index: int32) -> Value {
   var t: TypeDef = vm->prog->types.data[index];
   var encode: Value = if (t.encode_slot >= 0) { vm->globals[t.encode_slot] } else { v_nil() };
   var decode: Value = if (t.decode_slot >= 0) { vm->globals[t.decode_slot] } else { v_nil() };
-  return describe_value(vm->prog, &vm->heap, index, encode, decode);
+  var from: Value = if (t.decode_at_slot >= 0) { vm->globals[t.decode_at_slot] } else { v_nil() };
+  return describe_value(vm->prog, &vm->heap, index, encode, decode, from);
 }
 
 // Finds the object that holds property `key` and its slot, going through the traits.
