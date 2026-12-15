@@ -212,8 +212,10 @@ fn define(o: Once*, bindings: Span) {
     var b: BindingNode = o->ast->bindings.data[bindings.first + i];
     walk(o, b.init);
     if (b.name >= 0 && makes_once(o, b.init)) {
-      var at: int32 = place(b.line, b.col);
-      o->held.push({ name: b.name, at: at, count: 0, loops: o->loops, depth: o->depth, fun: o->fun });
+      var made: Held = { name: b.name, at: place(b.line, b.col), count: 0, loops: o->loops };
+      made.depth = o->depth;
+      made.fun = o->fun;
+      o->held.push(made);
     }
   }
 }
