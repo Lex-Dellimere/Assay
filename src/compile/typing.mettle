@@ -590,6 +590,88 @@ fn name_wrappers(t: Typing*) {
   }
 }
 
+// The record type of the first parameter of a function, or -1.
+fn first_record(t: Typing*, f: FunNode) -> int32 {
+  if (f.params.count == 0 || t->ast->params.data[f.params.first].guard < 0) {
+    return -1;
+  }
+  var g: GuardNode = t->ast->guards.data[t->ast->params.data[f.params.first].guard];
+  if (g.or_nil || !is_type(g.ref) || t->prog->types.data[type_at(g.ref)].form != TYPE_RECORD) {
+    return -1;
+  }
+  return type_at(g.ref);
+}
+
+// `fn (b, c) { name(self, b, c) }`, which a call on a record makes with the record as `self`.
+fn method_fun(t: Typing*, at: int32, name: int32, f: FunNode) -> FunNode {
+  var fun: FunNode;
+  var args: Vec<int32>;
+  fun.params.first = t->ast->params.len;
+  fun.params.count = f.params.count - 1;
+  fun.result = -1;
+  fun.tests = 0;
+  args.push(node_at(t, Node.SelfRef, at));
+  for k in 1..f.params.count {
+    var param: ParamNode = t->ast->params.data[f.params.first + k];
+    param.guard = -1;
+    t->ast->params.push(param);
+    args.push(name_node(t, at, param.name));
+  }
+  fun.body = call_node(t, at, name, &args);
+  return fun;
+}
+
+fn make_method(t: Typing*, b: BindingNode, f: FunNode, record: int32) -> int32 {
+  var at: int32 = place(b.line, b.col);
+  var record_name: string = text_of(t, t->prog->types.data[record].name);
+  var made: Behaviour;
+  made.record = record;
+  made.name = b.name;
+  made.wrapper = hidden(t, "#{text_of(t, b.name)}.{record_name}");
+  made.slot = -1;
+  made.unit = t->unit;
+  t->prog->behaviours.push(made);
+  return define_hidden(t, at, made.wrapper, method_fun(t, at, b.name, f));
+}
+
+fn fun_of(t: Typing*, id: int32, out: FunNode*) -> bool {
+  match (t->ast->nodes.data[id]) {
+    case FunLit(f): {
+      *out = f;
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn add_method(t: Typing*, binding: int32, roots: Vec<int32>*) {
+  var b: BindingNode = t->ast->bindings.data[binding];
+  var f: FunNode;
+  if (b.name < 0 || !fun_of(t, b.init, &f)) {
+    return;
+  }
+  var record: int32 = first_record(t, f);
+  if (record >= 0) {
+    roots.push(make_method(t, b, f, record));
+  }
+}
+
+// Adds the hidden function of each top level function that a call on a record can reach.
+fn make_methods(t: Typing*, roots: Vec<int32>*) {
+  for i in 0..t->ast->roots.count {
+    match (t->ast->nodes.data[t->ast->links.data[t->ast->roots.first + i]]) {
+      case Def(span): {
+        for k in 0..span.count {
+          add_method(t, span.first + k, roots);
+        }
+      }
+      default: { }
+    }
+  }
+}
+
 // Puts the hidden functions in front of the statements of the unit.
 fn make_tests(t: Typing*) {
   var roots: Vec<int32>;
@@ -604,6 +686,7 @@ fn make_tests(t: Typing*) {
       roots.push(make_decoder(t, i));
     }
   }
+  make_methods(t, &roots);
   for i in 0..t->ast->roots.count {
     roots.push(t->ast->links.data[t->ast->roots.first + i]);
   }

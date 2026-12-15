@@ -125,6 +125,17 @@ export struct Step {
   float: bool;
 }
 
+// A function of the top level whose first parameter is a record type. `v.name(...)` on a
+// record of that type calls the hidden function `wrapper`, in the global slot `slot`, which
+// calls the function with `v` in front.
+export struct Behaviour {
+  record: int32;
+  name: int32;
+  wrapper: int32;
+  slot: int32;
+  unit: int32;
+}
+
 // The steps `first` to `first + count` of the program that lay out a type in `size` bytes.
 export struct Layout {
   size: int32;
@@ -294,6 +305,7 @@ export struct Program {
   checked: Vec<CheckedFn>;
   types: Vec<TypeDef>;
   fields: Vec<RecordField>;
+  behaviours: Vec<Behaviour>;
   layouts: Vec<Layout>;
   steps: Vec<Step>;
   builtin_types: int32;

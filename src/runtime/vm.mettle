@@ -560,6 +560,17 @@ fn lookup_target(vm: Vm*, v: Value) -> int32 {
   return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'{near_hint(&near)}");
 }
 
+// The function that a call on a record of the type `record` runs for the name `name`, or nil.
+fn behaviour_of(vm: Vm*, record: int32, name: int32) -> Value {
+  for i in 0..vm->prog->behaviours.len {
+    var m: Behaviour = vm->prog->behaviours.data[i];
+    if (m.record == record && m.name == name && m.slot >= 0) {
+      return vm->globals[m.slot];
+    }
+  }
+  return v_nil();
+}
+
 fn get_prop(vm: Vm*, inst: Inst*) -> bool {
   var recv: Value = vm->stack[vm->sp - 1];
   var name: string = vm->prog->names.text(inst->a);
@@ -570,7 +581,12 @@ fn get_prop(vm: Vm*, inst: Inst*) -> bool {
     return fail(vm, inst, "cannot read '{name}' of {type_of(&vm->heap, recv)}");
   }
   if (!find_property(vm, oid, inst->a, inst->b, &holder, &slot)) {
-    return prop_fail(vm, inst, recv, oid);
+    var found: Value = behaviour_of(vm, record_of(&vm->heap, recv) - 1, inst->a);
+    if (is_nil(found)) {
+      return prop_fail(vm, inst, recv, oid);
+    }
+    vm->stack[vm->sp - 1] = found;
+    return true;
   }
   vm->stack[vm->sp - 1] = vm->heap.objs.data[holder].props[slot];
   return true;

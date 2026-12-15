@@ -2165,6 +2165,16 @@ fn bound_slot(c: Compiler*, d: TypeDef*, name: int32, slot: int32) -> int32 {
   return if (li >= 0 && d->unit == c->unit) { cur(c)->locals.data[li].slot } else { slot };
 }
 
+fn bind_methods(c: Compiler*) {
+  for i in 0..c->prog->behaviours.len {
+    var m: Behaviour* = &c->prog->behaviours.data[i];
+    var li: int32 = if (m->unit == c->unit) { find_local(cur(c), m->wrapper) } else { -1 };
+    if (li >= 0) {
+      m->slot = cur(c)->locals.data[li].slot;
+    }
+  }
+}
+
 // Gives each type from `own` on the global slot of the hidden function that tests it.
 fn bind_tests(c: Compiler*, own: int32) {
   for i in own..c->prog->types.len {
@@ -2228,6 +2238,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   }
   declare_roots(&c, keep);
   bind_tests(&c, own);
+  bind_methods(&c);
   load_traits(&c);
   for i in 0..ast.roots.count {
     compile_root(&c, ast.links.data[ast.roots.first + i], i == ast.roots.count - 1);

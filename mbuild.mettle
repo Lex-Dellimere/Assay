@@ -100,6 +100,7 @@ fn project() {
   program("arrays");
   program("assign_ops");
   program("base_literals");
+  program("behaviour");
   program("bindings");
   program("bit_ops");
   program("bytes");
@@ -207,6 +208,7 @@ fn project() {
   failure("describe_encode_alone", "u16 has no layout of its own");
   failure("describe_decode_text", "header.decode: the argument must be a string, not number");
   failure("law_hostile", "the law of pick breaks: decode of the bytes ff faults");
+  failure("behaviour_other", "object has no property 'norm'");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");
