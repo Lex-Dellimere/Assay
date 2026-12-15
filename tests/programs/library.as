@@ -2,7 +2,7 @@
 
 let math = import "math", time = import "time", os = import "os"
 
-fn near(a, b) { math.abs(a - b) < 0.000000001 }
+fn near(a: num, b: num) -> bool { math.abs(a - b) < 0.000000001 }
 
 assert(math.floor(2.7) == 2 and math.floor(-2.5) == -3, "Expected floor to round down")
 assert(math.ceil(2.1) == 3 and math.ceil(-2.5) == -2, "Expected ceil to round up")

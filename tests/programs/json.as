@@ -36,7 +36,7 @@ assert(
 let again = json.parse(json.text(v, 4))
 assert(json.text(again) == json.text(v), "Expected text to read back the same")
 
-fn reason(text) { try json.parse(text) catch e { e.message } }
+fn reason(text: str) -> any { try json.parse(text) catch e { e.message } }
 assert(reason("") == "json.parse: the text ends early at byte 0", "Expected empty text to fail")
 assert(
     reason("[1,") == "json.parse: the text ends early at byte 3",

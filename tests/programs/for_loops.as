@@ -68,13 +68,13 @@ let makers = []
 for i in 0..3 { makers.push(fn () { i }) }
 assert(makers[0]() == 0 and makers[2]() == 2, "Expected each pass to have its own loop name")
 
-fn in_fun(items) {
+fn in_fun(items: [num]) -> num {
     var total = 0
     for i, x in items { total += i * x }
     return total
 }
 assert(in_fun([5, 6, 7]) == 20, "Expected a for loop inside a function")
-fn first_big(items) {
+fn first_big(items: [num]) -> num? {
     for x in items { when { x > 10 -> { return x } } }
     return nil
 }

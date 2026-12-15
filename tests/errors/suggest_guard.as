@@ -1,3 +1,3 @@
 # a type close to a kind gets a hint
 
-fn half(n: nmu) { n / 2 }
+fn half(n: nmu) -> num { n / 2 }

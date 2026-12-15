@@ -3,7 +3,7 @@
 let cli = import "cli"
 
 let spec = ["verbose": false, "count": 1, "name": "x", "tag": nil]
-fn read(args) { cli.parse(args, spec) }
+fn read(args: [str]) -> map { cli.parse(args, spec) }
 
 let none = read([])
 assert(
@@ -47,8 +47,8 @@ assert(
     "Expected an empty spec"
 )
 
-fn reason(args) { try read(args) catch e { e.message } }
-fn kind(args) { try read(args) catch e { e.data } }
+fn reason(args: [str]) -> any { try read(args) catch e { e.message } }
+fn kind(args: [str]) -> any { try read(args) catch e { e.data } }
 assert(reason(["--nope"]) == "cli.parse: unknown option --nope", "Expected an unknown option")
 assert(reason(["--nope=1"]) == "cli.parse: unknown option --nope", "Expected the name only")
 assert(reason(["-v"]) == "cli.parse: unknown option -v", "Expected a short option to fail")

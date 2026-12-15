@@ -50,7 +50,7 @@ assert(utf8.slice(mixed, 8, 50) == face, "Expected a high clamp")
 assert(utf8.slice("", 0, 1) == "" and utf8.slice("abc", 1, 2) == "b", "Expected ASCII slices")
 assert(utf8.slice(mixed, nil, 2) == "h" + e_acute, "Expected nil to leave out a bound")
 
-fn kind(f, s) { try f(s) catch e { e.data } }
+fn kind(f: fn, s: any) -> any { try f(s) catch e { e.data } }
 assert(kind(utf8.count, "\xFF") == "encoding", "Expected count to fail")
 assert(kind(utf8.points, "a\xC3") == "encoding", "Expected points to fail")
 assert(try utf8.slice("\x80", 0, 1) catch e { e.data } == "encoding", "Expected slice to fail")

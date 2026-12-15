@@ -1,6 +1,6 @@
 # arrays: push three million numbers, then add them up
 
-fn run() {
+fn run() -> int {
     let items = []
     for i in 0..3000000 { items.push(i) }
     var total = 0

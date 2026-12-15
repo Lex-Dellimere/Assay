@@ -26,7 +26,7 @@ let marks = "!#$%&'*+-.^_`|~".bytes()
 let pending = [:]
 let refusal = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 
-fn refuse(who: str, why: str) { error(who + ": " + why, "syntax") }
+fn refuse(who: str, why: str) -> nil { error(who + ": " + why, "syntax") }
 
 fn is_token(word: str) -> bool {
     for b in word {
@@ -61,7 +61,7 @@ fn whole(digits: str) -> int? {
     return when { len(digits) == 0 or len(digits) > 12 -> nil, else -> num(digits) }
 }
 
-fn read_head(conn, who: str) {
+fn read_head(conn: int, who: str) -> array? {
     let first = net.read_line(conn)
     when { first == nil -> { return nil } }
     let headers = [:]
@@ -80,7 +80,7 @@ fn read_head(conn, who: str) {
     return [first, headers]
 }
 
-fn read_exact(conn, count: int, who: str) -> str {
+fn read_exact(conn: int, count: int, who: str) -> str {
     let parts = []
     var left = count
     for left > 0 {
@@ -92,7 +92,7 @@ fn read_exact(conn, count: int, who: str) -> str {
     return parts.join()
 }
 
-fn read_rest(conn, who: str) -> str {
+fn read_rest(conn: int, who: str) -> str {
     let parts = []
     var total = 0
     for {
@@ -105,7 +105,7 @@ fn read_rest(conn, who: str) -> str {
     return parts.join()
 }
 
-fn read_chunks(conn, who: str) -> str {
+fn read_chunks(conn: int, who: str) -> str {
     let parts = []
     var total = 0
     for {
@@ -130,7 +130,7 @@ fn read_chunks(conn, who: str) -> str {
     return parts.join()
 }
 
-fn read_body(conn, headers: map, who: str, limit: int) -> str {
+fn read_body(conn: int, headers: map, who: str, limit: int) -> str {
     let coding = (headers["transfer-encoding"] ?? "").lower()
     let length = headers["content-length"]
     when {
@@ -144,7 +144,7 @@ fn read_body(conn, headers: map, who: str, limit: int) -> str {
     return read_exact(conn, count, who)
 }
 
-fn read_response(conn, method: str, who: str) -> map {
+fn read_response(conn: int, method: str, who: str) -> map {
     let head = read_head(conn, who) ?? error(who + ": the server closed the connection", "closed")
     let [line, headers] = head
     let words = line.split(" ")
@@ -207,9 +207,9 @@ fn ask(options: map) -> map {
     return result
 }
 
-fn listen(port: int, host: str = "127.0.0.1") { net.listen(port, host) }
+fn listen(port: int, host: str = "127.0.0.1") -> int { net.listen(port, host) }
 
-fn read_request(conn) -> map {
+fn read_request(conn: int) -> map {
     let who = "http.accept"
     let head = read_head(conn, who) ?? error(who + ": the connection closed first", "closed")
     let [line, headers] = head

@@ -1,6 +1,6 @@
 # reads json text into values and writes values as json text
 
-fn parse(text: str) {
+fn parse(text: str) -> any {
     var pos = 0, depth = 0
     let n = len(text)
     fn fail(why) { error("json.parse: {why} at byte {pos}", "syntax") }
@@ -120,9 +120,9 @@ fn parse(text: str) {
     return result
 }
 
-fn refuse(why) { error("json.text: " + why, "bad_value") }
+fn refuse(why: str) -> nil { error("json.text: " + why, "bad_value") }
 
-fn write(v, out, indent, depth) {
+fn write(v: any, out: array, indent: int, depth: int) -> nil {
     let kind = type(v)
     let gap = when { indent > 0 -> "\n" + " ".repeat(indent * depth), else -> "" }
     let inner = when { indent > 0 -> gap + " ".repeat(indent), else -> "" }

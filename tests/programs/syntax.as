@@ -1,6 +1,6 @@
 # calls, indexes and properties chain, unary operators nest and functions go where values go
 
-fn twice(f) { fn (v) { f(f(v)) } }
+fn twice(f: fn) -> fn { fn (v) { f(f(v)) } }
 assert(twice(fn (k) { k + 1 })(5) == 7, "Expected a call on the result of a call")
 
 let table = new nil { rows: [[1, 2], [3, 4]], get: fn (row) { self.rows[row] } }
@@ -16,12 +16,12 @@ assert((not 1 > 2) == true, "Expected ! to give a boolean")
 var handler = nil
 handler = fn (v) { v * 2 }
 assert(handler(4) == 8, "Expected a function on the right of an assignment")
-fn make() { return fn () { "made" } }
+fn make() -> fn { return fn () { "made" } }
 assert(make()() == "made", "Expected a function after return")
 let pick = when { true -> fn () { 1 }, else -> fn () { 2 } }
 assert(pick() == 1, "Expected a function as a when value")
 
-fn nothing() { return }
+fn nothing() -> nil { return }
 assert(nothing() == nil, "Expected return alone to give nil")
 var n = 0
 for { n += 1; when { n > 2 -> { break } } }

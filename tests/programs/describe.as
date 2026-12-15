@@ -34,7 +34,7 @@ assert(
     "expected a one byte type to stand alone"
 )
 
-fn reason(f, text) { try f(text) catch e { e.data } }
+fn reason(f: fn, text: any) -> any { try f(text) catch e { e.data } }
 assert(reason(header.decode, "ab") == "size", "expected a failure for text of the wrong size")
 assert(reason(header.decode, "") == "size", "expected a failure for empty text")
 assert(reason(header.decode, "\x00\x00\x00\x00\x7f\xc0\x00\x00") == "range", "expected nan to fail")

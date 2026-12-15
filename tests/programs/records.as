@@ -12,7 +12,7 @@ assert(p.x == 5, "expected a field to take a new value")
 p.y += 1
 assert(p.y == 3, "expected a compound assignment to a field")
 
-fn show(value) { "{value}" }
+fn show(value: any) -> str { "{value}" }
 assert(show(p) == "point \{ x: 5, y: 3 }", "expected a record to print with its type and fields")
 
 type user = {

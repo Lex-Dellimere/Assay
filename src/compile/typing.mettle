@@ -652,6 +652,7 @@ fn define_value(t: Typing*, at: int32, name: int32, init: int32) -> int32 {
   b.col = place_col(at);
   b.constant = true;
   b.open = false;
+  b.named = false;
   var span: Span = { first: t->ast->bindings.push(b), count: 1 };
   return node_at(t, Node.Def(span), at);
 }
@@ -789,6 +790,7 @@ fn tested_body(t: Typing*, index: int32, call: int32, pair: bool) -> int32 {
   b.col = place_col(d.at);
   b.constant = true;
   b.open = false;
+  b.named = false;
   var subject: int32 = tested_part(t, d.at, result, pair);
   var checked: int32 = decoded_or_failure(t, d.at, d.maker, result, subject);
   items.push(node_at(t, Node.Def({ first: t->ast->bindings.push(b), count: 1 }), d.at));
@@ -921,6 +923,41 @@ fn make_alternatives(t: Typing*, roots: Vec<int32>*) {
   }
 }
 
+fn missing_type(t: Typing*, b: BindingNode, f: FunNode) {
+  var who: string = text_of(t, b.name);
+  for k in 0..f.params.count {
+    var param: ParamNode = t->ast->params.data[f.params.first + k];
+    if (param.guard < 0) {
+      var name: string = text_of(t, param.name);
+      var msg: string = "the function '{who}' needs a type for its parameter '{name}'";
+      complain(t, place(param.line, param.col), msg + ", which may be any");
+    }
+  }
+  if (f.result < 0) {
+    var msg: string = "the function '{who}' needs a result type, which may be nil or any";
+    complain(t, place(b.line, b.col), msg);
+  }
+}
+
+// A function that `fn name` defines at the top level gives a type to each parameter and to
+// its result.
+fn require_types(t: Typing*) {
+  for i in 0..t->ast->roots.count {
+    match (t->ast->nodes.data[t->ast->links.data[t->ast->roots.first + i]]) {
+      case Def(span): {
+        for k in 0..span.count {
+          var b: BindingNode = t->ast->bindings.data[span.first + k];
+          var f: FunNode;
+          if (b.named && fun_of(t, b.init, &f)) {
+            missing_type(t, b, f);
+          }
+        }
+      }
+      default: { }
+    }
+  }
+}
+
 // Puts the hidden functions in front of the statements of the unit.
 fn make_tests(t: Typing*) {
   var roots: Vec<int32>;
@@ -967,6 +1004,7 @@ export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) ->
   check_items(t);
   define_layouts(t);
   name_wrappers(t);
+  require_types(t);
   make_tests(t);
   t->wheres.release();
   return state;

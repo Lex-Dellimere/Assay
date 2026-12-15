@@ -29,13 +29,13 @@ assert(test2 == 1, "Expected 1")
 when { a > 0 -> let from_arm = a + 1 }
 when { a < 0 -> let never = 0 }
 assert(from_arm == 2, "Expected a definition that is the whole arm of a when")
-fn in_fun(n) {
+fn in_fun(n: num) -> any {
     when { n > 0 -> let seen = n }
     return seen
 }
 assert(in_fun(3) == 3 and in_fun(0) == nil, "Expected the same in a function")
 
-fn sign(n) {
+fn sign(n: num) -> int {
     when {
         n < 0 -> -1
         n > 0 -> 1
@@ -47,12 +47,12 @@ assert(
     "Expected a when that ends a body to give its value"
 )
 
-fn label(n) {
+fn label(n: num) -> str {
     when { n > 0 -> { let twice = n * 2; "big {twice}" }, else -> "small" }
 }
 assert(label(2) == "big 4" and label(0) == "small", "Expected the last expression of an arm block")
 
-fn nested(n) {
+fn nested(n: num) -> str? {
     try {
         when { n > 0 -> "plus", else -> error("no") }
     } catch e {
@@ -62,7 +62,7 @@ fn nested(n) {
 assert(nested(1) == "plus" and nested(0) == "caught", "Expected a when to give the value of a try")
 
 var count = 0
-fn note(n) {
+fn note(n: num) -> nil {
     when { n > 0 -> { count += n } }
     nil
 }

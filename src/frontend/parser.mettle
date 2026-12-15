@@ -910,7 +910,7 @@ fn parse_guard(p: Parser*) -> int32 {
     g.kind = GUARD_FUN;
   } else if (accept(p, Tk.TIdent)) {
     g.kind = guard_kind(lexeme(p->src, t));
-    g.name = name_id(p, t);
+    g.name = if (g.kind == GUARD_USER) { name_id(p, t) } else { -1 };
   } else {
     report_here(p, "expected a type: a kind such as num, or the name of a type");
     return -1;
@@ -1024,7 +1024,8 @@ fn result_items(
   items: Vec<int32>*
 ) -> int32 {
   var b: BindingNode;
-  var init: int32 = if (value >= 0) { value } else { add(p, Node.NilLit, c->gives_at.line, c->gives_at.col) };
+  var nothing: int32 = add(p, Node.NilLit, c->gives_at.line, c->gives_at.col);
+  var init: int32 = if (value >= 0) { value } else { nothing };
   b.name = c->result;
   b.pattern = name_node(p, c->result, c->gives_at.line, c->gives_at.col);
   b.init = init;
@@ -1032,6 +1033,7 @@ fn result_items(
   b.col = c->gives_at.col;
   b.constant = true;
   b.open = body;
+  b.named = false;
   var defs: Vec<BindingNode>;
   defs.push(b);
   items->push(add(p, Node.Def(keep_bindings(p, &defs)), c->gives_at.line, c->gives_at.col));
@@ -1163,6 +1165,7 @@ fn parse_fn_statement(p: Parser*) -> int32 {
   b.col = name.col;
   b.constant = true;
   b.open = false;
+  b.named = true;
   b.init = parse_function(p, open);
   if (b.init < 0) {
     return -1;
@@ -1622,6 +1625,7 @@ fn bind_subjects(
     b.col = open.col;
     b.constant = true;
     b.open = false;
+    b.named = false;
     bound.push(b);
   }
   if (bound.len == 0) {
@@ -2286,6 +2290,7 @@ fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {
   b.col = key.col;
   b.constant = constant;
   b.open = false;
+  b.named = false;
   b.init = value(p);
   if (b.init < 0) {
     return false;

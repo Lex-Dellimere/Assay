@@ -2,8 +2,10 @@
 
 let csv = import "csv"
 
-fn rows(text, sep = ",") { csv.parse(text, sep) }
-fn joined(grid) { grid.map(fn (row) { row.join("|") }).join("/") }
+fn rows(text: str, sep: str = ",") -> array
+    where len(sep) == 1 and sep != "\"" and sep != "\n" and sep != "\r"
+{ csv.parse(text, sep) }
+fn joined(grid: [array]) -> str { grid.map(fn (row) { row.join("|") }).join("/") }
 
 assert(joined(rows("a,b\n1,2\n")) == "a|b/1|2", "Expected two rows")
 assert(joined(rows("a,b\n1,2")) == "a|b/1|2", "Expected a last row with no line break")
@@ -44,7 +46,7 @@ assert(csv.parse(csv.text(sample)).join("|") == sample.join("|"), "Expected a ro
 let tabbed = csv.text(sample, "\t")
 assert(csv.parse(tabbed, "\t").join("|") == sample.join("|"), "Expected a tab trip")
 
-fn reason(text) { try csv.parse(text) catch e { e.message } }
+fn reason(text: str) -> any { try csv.parse(text) catch e { e.message } }
 assert(
     reason("\"abc") == "csv.parse: a quote is never closed at line 1",
     "Expected an open quote"

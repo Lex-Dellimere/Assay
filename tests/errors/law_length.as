@@ -2,5 +2,5 @@
 
 type head = { length: u8 }
 type frame = { head: head, body: bytes(head.length) } where first(it.body) > 0
-fn first(text) { text[0] }
+fn first(text: str) -> int { text[0] }
 print(1)

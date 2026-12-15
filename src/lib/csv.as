@@ -6,16 +6,16 @@ type separator = str where len(it) == 1 and it != "\"" and it != "\n" and it != 
 
 type table = array where is_table(it)
 
-fn is_table(rows: array) {
+fn is_table(rows: array) -> bool {
     rows.all(fn (row) {
         return type(row) == "array" and row.all(fn (field) { type(field) == "string" })
     })
 }
 
-fn fail(why: str, line: int) { error("csv.parse: {why} at line {line}", "syntax") }
+fn fail(why: str, line: int) -> nil { error("csv.parse: {why} at line {line}", "syntax") }
 
 # a field in quotes from text[at]: its text, the index after it and the line breaks inside it
-fn quoted(text, at, comma, line) {
+fn quoted(text: str, at: int, comma: int, line: int) -> array {
     let bytes = []
     var i = at + 1, crossed = 0, open = true
     for open {
@@ -37,7 +37,7 @@ fn quoted(text, at, comma, line) {
 }
 
 # a field without quotes from text[at], in the same form
-fn plain(text, at, comma, line) {
+fn plain(text: str, at: int, comma: int, line: int) -> array {
     var i = at
     for i < len(text) and text[i] != comma and text[i] != '\n' {
         when { text[i] == '"' -> { fail("a quote inside a field", line) } }

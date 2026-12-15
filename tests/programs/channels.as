@@ -17,7 +17,7 @@ box.push(3)
 assert(len(pipe.receive()) == 2, "Expected the value as it was at the send")
 
 # a producer and a consumer with capacity 8
-fn produce(out, count: int) {
+fn produce(out: any, count: int) -> int {
     for i in 0..count { out.send(i) }
     out.close()
     return count
@@ -55,7 +55,7 @@ assert(after == 0, "Expected no pass over a closed and empty channel")
 # with capacity 0 a send waits for a receive
 let meet = channel()
 let answers = channel(0)
-fn double(inbox, outbox) {
+fn double(inbox: any, outbox: any) -> nil {
     for v in inbox { outbox.send(v * 2) }
     outbox.close()
 }
@@ -73,10 +73,10 @@ assert(
 # many producers and many consumers
 let lines = channel(3)
 let sums = channel(8)
-fn emit(out, from: int, count: int) {
+fn emit(out: any, from: int, count: int) -> nil {
     for i in from..from + count { out.send(i) }
 }
-fn absorb(inbox, outbox) {
+fn absorb(inbox: any, outbox: any) -> nil {
     var acc = 0
     for v in inbox { acc += v }
     outbox.send(acc)
@@ -93,7 +93,7 @@ for t in absorbers { t.wait() }
 assert(grand == 179700, "Expected each value to reach one consumer")
 
 # channels and task values cross to tasks and through channels
-fn relay(inbox) {
+fn relay(inbox: any) -> nil {
     let reply = inbox.receive()
     let job = inbox.receive()
     reply.send(job.wait() + 1)
@@ -113,7 +113,7 @@ same.send(back)
 assert(same.receive() == back and back != same, "Expected one channel to equal itself")
 
 # a task that ends closes nothing: the channel lives while a value holds it
-fn leave(out) { out.send("left") }
+fn leave(out: any) -> nil { out.send("left") }
 let kept = channel(1)
 spawn leave(kept).wait()
 assert(kept.receive() == "left", "Expected the value after its sender ended")

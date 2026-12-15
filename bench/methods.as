@@ -1,6 +1,6 @@
 # method calls: six million calls that read a property through self
 
-fn run() {
+fn run() -> int {
     let zoo = new nil {
         a: 1,
         b: 2,

@@ -45,7 +45,7 @@ assert(url.unescape("a%20b%2fx%C3%A9") == "a b/x\xC3\xA9", "Expected an unescape
 assert(url.unescape("a+b") == "a+b", "Expected a plus to stay")
 check all s: str -> url.unescape(url.escape(s)) == s
 
-fn same(text) { url.text(url.parse(text)) == text }
+fn same(text: str) -> bool { url.text(url.parse(text)) == text }
 assert(same("http://ann@example.com:8080/a/b?x=1&y=a%20b#top"), "Expected a round trip")
 assert(same("mailto:a@b.c") and same("/p?q=1"), "Expected two round trips")
 assert(same("file:///etc/hosts"), "Expected a file url to round trip")
@@ -59,8 +59,8 @@ assert(
     "Expected an escaped query"
 )
 
-fn reason(text) { try url.parse(text) catch e { e.message } }
-fn kind(text) { try url.parse(text) catch e { e.data } }
+fn reason(text: str) -> any { try url.parse(text) catch e { e.message } }
+fn kind(text: str) -> any { try url.parse(text) catch e { e.data } }
 assert(kind("a b") == "syntax" and kind("a\n") == "syntax", "Expected a space to fail")
 assert(
     reason("http://h/a b") == "url.parse: a space or control byte at byte 10",

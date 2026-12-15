@@ -10,7 +10,7 @@ let seq = new nil {
     }
 }
 
-fn make_seq(initial, step) {
+fn make_seq(initial: num, step: num) -> object {
     new seq {
         curr: initial,
         s: step

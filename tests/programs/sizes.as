@@ -9,7 +9,7 @@ assert(frame.size == nil and frame.min_size == 4, "expected only the fixed part 
 assert(bytes.hex(frame.encode(one)) == "01000361626309", "expected the body between head and tail")
 assert(frame.decode(frame.encode(one)) == one, "expected the frame to round trip")
 
-fn reason(f, text) { try f(text) catch e { e.data } }
+fn reason(f: fn, text: any) -> any { try f(text) catch e { e.data } }
 assert(reason(frame.decode, "\x01\x00\x03abc") == "size", "expected a short text to fail")
 assert(reason(frame.decode, "\x01\x00\x03abc\x09\x00") == "size", "expected a long text to fail")
 assert(reason(frame.decode, "\x01\xff\xffabc\x09") == "size", "expected a size past the text")

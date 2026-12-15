@@ -1,6 +1,6 @@
 # a map pattern needs each of its keys
 
-fn place(entry) {
+fn place(entry: any) -> num {
     let { x, y } = entry
     return x + y
 }

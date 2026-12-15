@@ -1,6 +1,6 @@
 # sort: 300000 numbers from a fixed generator, in the order the library sorts them
 
-fn run() {
+fn run() -> int {
     let items = []
     var seed = 42
     for i in 0..300000 {

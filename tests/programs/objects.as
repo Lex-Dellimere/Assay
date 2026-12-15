@@ -18,7 +18,7 @@ let child = new plain { x: 1 }
 assert(child.x == 1, "Expected a property next to a small trait")
 assert(child.tag == 0, "Expected a trait property")
 
-fn get(o) { o.x }
+fn get(o: object) -> any { o.x }
 let p1 = new nil { x: 1 }, p2 = new nil { y: 0, x: 2 }, p3 = new nil { z: 0, y: 0, x: 3 }
 var n = 0
 var total = 0

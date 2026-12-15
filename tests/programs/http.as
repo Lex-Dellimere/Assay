@@ -6,12 +6,12 @@ let time = import "time", json = import "json"
 let server = http.listen(0)
 let port = net.port(server)
 
-fn dial() {
+fn dial() -> int {
     let conn = net.connect("127.0.0.1", port)
     net.timeout(conn, 3)
     return conn
 }
-fn slurp(conn) {
+fn slurp(conn: int) -> str {
     let text = []
     for {
         let piece = net.read(conn)
@@ -20,7 +20,7 @@ fn slurp(conn) {
     }
     return text.join()
 }
-fn ask(text) {
+fn ask(text: str) -> array {
     let conn = dial()
     net.write(conn, text)
     let got = http.accept(server)
@@ -117,7 +117,7 @@ net.close(c8)
 net.close(c9)
 net.close(server)
 
-fn start(script) {
+fn start(script: str) -> str {
     let spare = net.listen(0)
     let at = net.port(spare)
     net.close(spare)
@@ -132,7 +132,7 @@ fn start(script) {
     }
     return "http://127.0.0.1:" + str(at)
 }
-fn reason(f) { try f() catch e { [e.data, e.message] } }
+fn reason(f: fn) -> array { try f() catch e { [e.data, e.message] } }
 
 let raw = start("tests/modules/http_raw.as")
 let plain_reply = http.get(raw + "/plain")
@@ -238,7 +238,7 @@ assert(
 net.close(expecting)
 assert(http.get(app + "/quit")["body"] == "bye", "Expected the server to say bye")
 
-fn kind(f) { try f() catch e { e.data } }
+fn kind(f: fn) -> any { try f() catch e { e.data } }
 assert(kind(fn () { http.get("https://example.com/") }) == "no_tls", "Expected no_tls")
 assert(
     kind(fn () { http.get("HTTPS://example.com/") }) == "no_tls",

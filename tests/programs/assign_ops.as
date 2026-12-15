@@ -8,7 +8,7 @@ n /= 4
 n %= 4
 assert(n == 2, "Expected each operator on a top level name")
 
-fn make() {
+fn make() -> fn {
     var count = 0
     return fn (by) { count += by; return count }
 }
@@ -16,7 +16,7 @@ let step = make()
 step(2)
 assert(step(3) == 5, "Expected += on a name of the enclosing function")
 
-fn bump() { n += 1 }
+fn bump() -> num { n += 1 }
 bump()
 assert(n == 3, "Expected += on a top level name inside a function")
 
@@ -38,7 +38,7 @@ m["k"] *= 21
 assert(m["k"] == 42, "Expected compound assignment on a map entry")
 
 var calls = 0
-fn pick() { calls += 1; return a }
+fn pick() -> array { calls += 1; return a }
 pick()[0] += 5
 assert(calls == 1 and a[0] == 5, "Expected the target to be evaluated once")
 
@@ -47,5 +47,5 @@ text += "b"
 assert(text == "ab", "Expected += to join strings")
 
 var later = fn () { var v = 1; v += later_value(); return v }
-fn later_value() { 41 }
+fn later_value() -> int { 41 }
 assert(later() == 42, "Expected the right side of += to be a call")

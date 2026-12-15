@@ -185,7 +185,8 @@ export struct TryNode {
 }
 
 // `pattern` is the Name node of the name to define, or a Pattern node, and then `name` is -1.
-// `open` is set for a value whose kind the kind pass cannot tell from its node.
+// `open` is set for a value whose kind the kind pass cannot tell from its node. `named` is
+// set for the constant that `fn name` defines.
 export struct BindingNode {
   name: int32;
   pattern: int32;
@@ -194,6 +195,7 @@ export struct BindingNode {
   col: int32;
   constant: bool;
   open: bool;
+  named: bool;
 }
 
 // `[a, b, ...rest]` or `{x, y: py}`, which takes a value apart. Each field holds the pattern

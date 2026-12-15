@@ -12,8 +12,8 @@ fn clamp(n: num, low: num = 0, high: num = 1) -> num {
         else -> n
     }
 }
-fn safe_first(items: array) { when { len(items) == 0 -> nil, else -> items[0] } }
-fn must_be_set(key: str, table: map) { table[key] ?? error("no " + key, "missing") }
+fn safe_first(items: array) -> any { when { len(items) == 0 -> nil, else -> items[0] } }
+fn must_be_set(key: str, table: map) -> any { table[key] ?? error("no " + key, "missing") }
 
 check fact(5) == 120
 check shout("hey") == "HEY!"
@@ -23,7 +23,7 @@ check all n: num, low: num, high: num -> low > high or clamp(n, low, high) >= lo
 check all items: array -> safe_first(items) == nil == (len(items) == 0)
 
 var runs = 0
-fn counted(n: int) { runs += 1; return n }
+fn counted(n: int) -> int { runs += 1; return n }
 counted(1)
 assert(runs == 1, "Expected the check pass to leave no trace in the program")
 

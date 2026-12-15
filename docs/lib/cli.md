@@ -33,7 +33,7 @@ and for a value given to a flag. The message names the option.
 let cli = import "cli"
 
 let spec = ["verbose": false, "count": 1, "out": "a.txt"]
-fn run(args) { try cli.parse(args, spec) catch e { e.message } }
+fn run(args: [str]) -> any { try cli.parse(args, spec) catch e { e.message } }
 
 print(run(["--verbose", "--count", "3", "one", "--out=b.txt", "--", "--two"]))
 print(run([]))

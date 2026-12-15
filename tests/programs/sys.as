@@ -2,8 +2,8 @@
 
 let sys = import "sys", fs = import "fs", os = import "os"
 
-fn whole(x) { type(x) == "number" and x == (x | 0) }
-fn first_line(path) { fs.read(path).trim() }
+fn whole(x: any) -> bool { type(x) == "number" and x == (x | 0) }
+fn first_line(path: str) -> str { fs.read(path).trim() }
 
 assert(whole(sys.cpus()) and sys.cpus() >= 1, "Expected at least one cpu")
 let listed = fs.read("/proc/cpuinfo").split("\n").filter(fn (l) { l.starts("processor") })

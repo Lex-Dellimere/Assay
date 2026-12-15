@@ -2,7 +2,7 @@
 
 let term = import "term", sys = import "sys", os = import "os", fs = import "fs"
 
-fn run(file, input, args = []) { os.run([sys.exe(), file].concat(args), input) }
+fn run(file: str, input: str, args: array = []) -> map { os.run([sys.exe(), file].concat(args), input) }
 
 let keys = "a\x1b[A\x1b[B\x1b[C\x1b[D\x1b[H\x1b[F\x1b[3~\x1b[5~\x1b[6~\x1b[1~\x1b[4~" +
     "\x1bOP\x1bOQ\x1b[24~\x1b[1;5A\x1b[11~\x1b[17~\x1bOH\r\n\t \x7f\x08\x01\x1a\xc3\xa9" +
@@ -25,14 +25,14 @@ assert(run(child, "")["out"].ends("keys\n"), "Expected no keys from no input")
 assert(run(child, "\x1b")["out"].ends("keys escape\n"), "Expected a lone escape")
 
 let script = "/usr/bin/script"
-fn on_terminal(mode, input) {
+fn on_terminal(mode: str, input: str) -> str {
     let program = sys.exe() + " tests/modules/term_pty.as " + mode
     let command = "stty rows 24 cols 80; " + program + "; stty -a"
     let wait = when { len(input) > 0 -> 1, else -> 0 }
     let shell = "(sleep {wait}; printf '{input}') | {script} -qec '{command}' /dev/null"
     return os.run(["sh", "-c", shell])["out"]
 }
-fn restored(text) { text.has(" icanon") and text.has(" echo ") and not text.has("-icanon") }
+fn restored(text: str) -> bool { text.has(" icanon") and text.has(" echo ") and not text.has("-icanon") }
 
 when {
     fs.exists(script) -> {

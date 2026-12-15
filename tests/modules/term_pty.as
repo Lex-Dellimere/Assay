@@ -2,7 +2,7 @@
 
 let term = import "term", os = import "os"
 
-fn say(text) { print("{text}\r") }
+fn say(text: str) -> nil { print("{text}\r") }
 
 term.raw(true)
 term.cursor(false)

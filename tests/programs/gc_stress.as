@@ -1,6 +1,6 @@
 # garbage is collected while live objects, closures and arrays survive
 
-fn keep(v) {
+fn keep(v: any) -> fn {
     fn get() { v }
     return get
 }
@@ -31,5 +31,5 @@ assert(count == 10000, "Expected 10000 survivors")
 assert(sum == 495000, "Expected the survivor values to be intact")
 assert(same, "Expected closures to keep their captured objects")
 
-fn depth(n) { when { n == 0 -> 0, else -> 1 + depth(n - 1) } }
+fn depth(n: int) -> int where n >= 0 { when { n == 0 -> 0, else -> 1 + depth(n - 1) } }
 assert(depth(1000) == 1000, "Expected deep recursion")

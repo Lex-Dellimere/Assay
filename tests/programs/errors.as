@@ -17,7 +17,7 @@ let missing = try fs.read("/no/such/file") catch e { e }
 assert(missing.data == "not_found", "Expected the kind of a library failure as data")
 assert(missing.message.starts("fs.read: "), "Expected the name of the function in the message")
 
-fn deep(n) { when { n == 0 -> error("bottom", n), else -> deep(n - 1) + 1 } }
+fn deep(n: int) -> int where n >= 0 { when { n == 0 -> error("bottom", n), else -> deep(n - 1) + 1 } }
 let from_calls = try deep(5) catch e { e }
 assert(from_calls.message == "bottom", "Expected a failure from six calls down")
 assert(len(from_calls.trace) == 7, "Expected a trace entry for each call and the top level")
@@ -57,7 +57,7 @@ for i in 0..6 {
 assert(picked.join(",") == "0,3" and runs == 1, "Expected break and continue to leave a try")
 assert(try error("after the loop") catch e { "ok" } == "ok", "Expected try to work after them")
 
-fn early(x) {
+fn early(x: num) -> str {
     try {
         when { x > 0 -> { return "positive" } }
         error("not positive")
@@ -71,7 +71,7 @@ assert(
 )
 assert(try error("still caught") catch e { "yes" } == "yes", "Expected return to leave its try")
 
-fn make() {
+fn make() -> nil {
     var held = 5
     fn get() { held }
     held = 6

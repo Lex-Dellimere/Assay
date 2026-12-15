@@ -27,7 +27,7 @@ assert(len("ab{n}cd") == 5 and "{n}!".repeat(2) == "3!3!", "Expected operators a
 assert("{n}" + "{n}" == "33" and "{n}" < "{n + 1}", "Expected two of them in one expression")
 
 var calls = []
-fn note(tag) { calls.push(tag); return tag }
+fn note(tag: any) -> any { calls.push(tag); return tag }
 assert("{note("a")} {note("b")} {note("c")}" == "a b c", "Expected each value in its place")
 assert(calls.join("") == "abc", "Expected the parts to run from left to right, once each")
 

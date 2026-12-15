@@ -12,7 +12,7 @@ let h = head { kind: pong, n: 7 }
 assert(bytes.hex(head.encode(h)) == "020007", "expected the number of the alternative")
 assert(head.decode("\x03\x00\x09") == head { kind: data, n: 9 }, "expected an alternative back")
 
-fn reason(f, text) { try f(text) catch e { e.data } }
+fn reason(f: fn, text: any) -> any { try f(text) catch e { e.data } }
 assert(reason(head.decode, "\x04\x00\x09") == "range", "expected a number with no alternative")
 assert(reason(head.decode, "\x00\x00\x09") == "range", "expected zero to fail")
 

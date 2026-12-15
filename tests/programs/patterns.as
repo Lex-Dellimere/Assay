@@ -35,7 +35,7 @@ for low < high { plain += 1; low += step }
 assert(low == 11 and plain == 5, "Expected var to make names that can change")
 
 var made = 0
-fn make() { made += 1; return [made, made * 2, made * 3] }
+fn make() -> array { made += 1; return [made, made * 2, made * 3] }
 let [m1, m2, m3] = make()
 assert(made == 1 and m1 + m2 + m3 == 6, "Expected the value to be evaluated once")
 
@@ -58,7 +58,7 @@ check norm([1, 2]) == 20
 check all v: vec2 -> norm(v) >= 0
 assert(norm([3, 4]) == 100, "Expected patterns in a function")
 
-fn swap(two) {
+fn swap(two: array) -> fn where len(two) == 2 {
     let [left, right] = two
     return fn () { [right, left] }
 }

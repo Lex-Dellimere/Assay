@@ -2,7 +2,7 @@
 
 let regex = import "regex", time = import "time"
 
-fn show(m) {
+fn show(m: map?) -> str where m == nil or m.has("groups") {
     when { m == nil -> { return "none" } }
     var out = "{m["start"]} {m["end"]}"
     for g in m["groups"] { out += when { g == nil -> " -", else -> " <" + g + ">" } }
@@ -10,7 +10,7 @@ fn show(m) {
 }
 
 # find must give the start, the end and each group as written in the third argument
-fn expect(pattern, subject, wanted) {
+fn expect(pattern: any, subject: any, wanted: any) -> nil {
     let got = show(regex.find(pattern, subject))
     assert(got == wanted, "Expected {pattern} on {subject} to give {wanted}, not {got}")
 }
@@ -378,7 +378,7 @@ assert(
 assert(regex.test("", "") and not regex.test("a", ""), "Expected test on the empty text")
 
 # all
-fn spans(pattern, subject) {
+fn spans(pattern: str, subject: str) -> str {
     let places = []
     for m in regex.all(pattern, subject) { places.push("{m["start"]}-{m["end"]}") }
     return places.join(" ")
@@ -441,7 +441,7 @@ assert(len(regex.split("x", "abc")) == 1, "Expected the whole text without a mat
 assert(regex.split("(,)|(;)", "a,b;c").join("|") == "a|b|c", "Expected only the pieces")
 
 # bad patterns
-fn reason(pattern) { try regex.test(pattern, "") catch e { e.message } }
+fn reason(pattern: str) -> any { try regex.test(pattern, "") catch e { e.message } }
 let problems = [
     ["a(b", "a group does not end at byte 3"],
     ["a)b", "no group is open at byte 1"],

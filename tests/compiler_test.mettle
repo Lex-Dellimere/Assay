@@ -45,73 +45,89 @@ fn name_of(prog: Program*, index: int32) -> string {
 
 fn main() -> int32 {
   compiles("literals", "let a = 1, b = 2.5, c = \"s\", d = 'x', e = nil, f = true");
-  compiles("closure over a parameter", "fn f(n) {{ fn () {{ n } }; f(1)");
-  compiles("later definition", "fn f() {{ g() }; fn g() {{ 1 }");
+  compiles("closure over a parameter", "fn f(n: int) -> fn {{ fn () {{ n } }; f(1)");
+  compiles("later definition", "fn f() -> int {{ g() }; fn g() -> int {{ 1 }");
   compiles("native call", "assert(true, \"ok\"); print(\"x\")");
   compiles("var can change", "var x = 1; x = 2; x += 1");
-  compiles("captured var can change", "fn f() {{ var n = 0; return fn () {{ n += 1 } }");
+  compiles("captured var can change", "fn f() -> fn {{ var n = 0; return fn () {{ n += 1 } }");
   compiles("compound assign to a property", "let o = new nil {{ n: 1 }; o.n += 1");
   compiles("compound assign to an item", "let a = [1]; a[0] *= 2");
   compiles("two blocks define one name", "{{ let x = 1; x }; {{ let x = 2; x }");
   compiles("definition as a when arm of the top level", "when {{ true -> let x = 1 }; x");
   compiles("array pattern", "let [a, b] = [1, 2]; var [c, ...d] = [a, b]; c = len(d)");
   compiles("object pattern", "let {{ x, y: z } = [\"x\": 1, \"y\": 2]; x + z");
-  compiles("nested pattern", "fn f(v) {{ let [a, {{ b: [c] }] = v; return a + c }");
-  compiles("pattern names in a later function", "fn f() {{ a + b }; let [a, b] = [1, 2]");
+  compiles("nested pattern", "fn f(v: any) -> any {{ let [a, {{ b: [c] }] = v; return a + c }");
+  compiles("pattern names in a later function", "fn f() -> int {{ a + b }; let [a, b] = [1, 2]");
   compiles("two loops define one name", "for x in [1] {{ }; for x in [2] {{ }");
   compiles("caught error name", "let r = try 1 catch e {{ e.message }");
   compiles("built in module", "let m = import \"array\"");
-  compiles("function sees its own name", "fn f(n) {{ f(n) }");
-  compiles("type from a later line", "fn f(n: nat) {{ n }; type nat = int where it >= 0");
+  compiles("function sees its own name", "fn f(n: int) -> any {{ f(n) }");
+  compiles("type from a later line", "fn f(n: nat) -> nat {{ n }; type nat = int where it >= 0");
   compiles("name read by a closure", "{{ let x = 1; fn f() {{ x }; f() }");
   compiles("var changed by a closure", "{{ var x = 1; fn f() {{ x = 2 }; f(); x }");
   compiles("compound assignment reads its name", "{{ var x = 1; x += 1 }");
   compiles("name used as a trait", "{{ let T = new nil {{ }; new T {{ } }");
-  rejects("function used as a type", "fn g(n) {{ true }; fn f(n: g) {{ n }");
+  rejects("function used as a type", "fn g(n: any) -> bool {{ true }; fn f(n: g) -> any {{ n }");
+  rejects("function with no types", "fn f(a) {{ a }");
+  rejects("function with no result type", "fn f(a: int) {{ a }");
+  compiles("function with any", "fn f(a: any) -> any {{ a }");
+  compiles(
+    "function with no name needs no types",
+    "let f = fn (a) {{ a }; fn g() -> any {{ fn h(a) {{ a }; h }"
+  );
   compiles("array and map types", "fn f(a: [int], m: [str: [num]]) -> [str] {{ [] }");
-  compiles("choice without numbers", "type s = a | b; fn f(x: s) {{ when x {{ a -> 1, b -> 2 } }");
-  rejects("choice that misses an alternative", "type s = a | b; fn f(x: s) {{ when x {{ a -> 1 } }");
+  compiles(
+    "choice without numbers",
+    "type s = a | b; fn f(x: s) -> int {{ when x {{ a -> 1, b -> 2 } }"
+  );
+  rejects(
+    "choice that misses an alternative",
+    "type s = a | b; fn f(x: s) -> int {{ when x {{ a -> 1 } }"
+  );
   rejects("alternative of two choices", "type s = a | b; type t = b | c");
-  rejects("when with too few patterns", "fn f(a, b) {{ when a, b {{ 1 -> 2 } }");
-  compiles("when with subjects", "fn f(a, b) {{ when a, b {{ 1, any -> 2, else -> 3 } }");
+  rejects("when with too few patterns", "fn f(a: any, b: any) -> int {{ when a, b {{ 1 -> 2 } }");
+  compiles(
+    "when with subjects",
+    "fn f(a: any, b: any) -> int {{ when a, b {{ 1, any -> 2, else -> 3 } }"
+  );
   compiles("where and gives", "fn f(a: int) -> int where a > 0 gives r: r > a {{ a + 1 }");
   rejects("gives without a name", "fn f(a: int) -> int gives a > 0 {{ a }");
   rejects("gives without a test", "fn f(a: int) -> int gives r: {{ a }");
   rejects("where that is no condition", "fn f(a: int) -> int where a {{ a }");
-  rejects("unknown item type", "fn f(a: [nat]) {{ a }");
-  rejects("map type without values", "fn f(a: [int:]) {{ a }");
+  rejects("unknown item type", "fn f(a: [nat]) -> any {{ a }");
+  rejects("map type without values", "fn f(a: [int:]) -> any {{ a }");
   rejects("type that names itself", "type a = b; type b = a");
   rejects("type named as a kind", "type int = num");
   rejects("type defined twice", "type a = int; type a = num");
   rejects("value named as a type", "type a = int; let a = 1");
-  rejects("type inside a function", "fn f() {{ type a = int }");
+  rejects("type inside a function", "fn f() -> nil {{ type a = int }");
   compiles("top level names may stay unused", "let x = 1; var y = 2");
-  compiles("parameter may stay unused", "fn f(a) {{ 1 }");
+  compiles("parameter may stay unused", "fn f(a: any) -> int {{ 1 }");
   compiles("loop names may stay unused", "for k, v in [:] {{ }");
   compiles("catch name may stay unused", "let r = try 1 catch e {{ 2 }");
 
   rejects("unknown name", "x");
-  rejects("unknown name in function", "fn f() {{ y }");
+  rejects("unknown name in function", "fn f() -> any {{ y }");
   rejects("unknown trait", "let o = new Missing {{ a: 1 }");
-  rejects("unknown type", "fn f(n: nope) {{ n }");
+  rejects("unknown type", "fn f(n: nope) -> any {{ n }");
   rejects("assign to native", "assert = 1");
-  rejects("assign to a call", "fn f() {{ 1 }; f() = 2");
+  rejects("assign to a call", "fn f() -> int {{ 1 }; f() = 2");
   rejects("assign to a constant", "let x = 1; x = 2");
-  rejects("assign to a parameter", "fn f(a) {{ a = 1 }");
+  rejects("assign to a parameter", "fn f(a: int) -> int {{ a = 1 }");
   rejects("assign to a loop name", "for x in [1] {{ x = 2 }");
-  rejects("duplicate parameter", "fn f(a, a) {{ a }");
-  rejects("name hides an outer name", "let x = 1; fn f() {{ let x = 2; return x }");
-  rejects("parameter hides a name", "let x = 1; fn f(x) {{ x }");
+  rejects("duplicate parameter", "fn f(a: any, a: any) -> any {{ a }");
+  rejects("name hides an outer name", "let x = 1; fn f() -> int {{ let x = 2; return x }");
+  rejects("parameter hides a name", "let x = 1; fn f(x: any) -> any {{ x }");
   rejects("name hides a built in", "let print = 3");
   rejects("name defined twice", "let x = 1; let x = 2");
   rejects("name used after its block", "{{ let x = 1; x }; x");
   rejects("name defined twice through a when arm", "let x = 1; when {{ true -> let x = 2 }");
   rejects("name defined again after a when arm", "when {{ true -> let x = 1 }; let x = 2");
   rejects("pattern defines a name twice", "let [a, a] = [1, 2]");
-  rejects("pattern hides a name", "let a = 1; fn f(v) {{ let {{ a } = v }");
+  rejects("pattern hides a name", "let a = 1; fn f(v: any) -> nil {{ let {{ a } = v }");
   rejects("pattern hides a built in", "let [str] = [1]");
   rejects("assign to a constant of a pattern", "let [a, b] = [1, 2]; a = 3");
-  rejects("pattern name inside its own value", "fn f() {{ let [a, b] = [1, a] }");
+  rejects("pattern name inside its own value", "fn f() -> nil {{ let [a, b] = [1, a] }");
   rejects("rest before the end of a pattern", "let [...a, b] = [1, 2]");
   rejects("two dots in a pattern", "let [a, ..b] = [1, 2]");
   rejects("rest in an object pattern", "let {{ a, ...b } = [:]");
@@ -119,9 +135,9 @@ fn main() -> int32 {
   rejects("pattern without a value", "let [a, b]");
   rejects("loop name used after the loop", "for x in [1] {{ }; x");
   rejects("name used before its definition", "let y = x; let x = 1");
-  rejects("value that reads its own name", "fn f() {{ let x = x }");
+  rejects("value that reads its own name", "fn f() -> nil {{ let x = x }");
   rejects("name never used", "{{ let x = 1 }");
-  rejects("name never used in a function", "fn f() {{ let x = 1; return 2 }");
+  rejects("name never used in a function", "fn f() -> int {{ let x = 1; return 2 }");
   rejects("name assigned and never read", "{{ var x = 1; x = 2 }");
   rejects("var that never changes", "{{ var x = 1; x }");
   rejects("function that only calls itself", "{{ fn f() {{ f() } }");
@@ -130,11 +146,11 @@ fn main() -> int32 {
   rejects("two values in one place of a string", "let s = \"a {{1 2}\"");
   rejects("value in a module name", "let m = import \"ma{{1}th\"");
   rejects("break outside a loop", "break");
-  rejects("check inside a function", "fn f() {{ check true }");
+  rejects("check inside a function", "fn f() -> nil {{ check true }");
   rejects("missing module", "let m = import \"no/such/module\"");
 
   var prog: Program;
-  build("fn f() {{ 1 }; fn g() {{ 2 }; f(); g()", &prog);
+  build("fn f() -> int {{ 1 }; fn g() -> int {{ 2 }; f(); g()", &prog);
   t_eq("function count", (int64)prog.protos.len, 3);
   t_str("first name", name_of(&prog, 0), "f");
   t_str("second name", name_of(&prog, 1), "g");
@@ -144,13 +160,13 @@ fn main() -> int32 {
   t_eq("functions the checker reads", (int64)prog.checked.len, 2);
 
   var args: Program;
-  build("fn f(a: int, b: str? = nil, c = 3) -> bool {{ c }", &args);
+  build("fn f(a: int, b: str? = nil, c: any = 3) -> bool {{ c }", &args);
   var f = &args.protos.data[0];
   t_eq("arity", (int64)f->arity, 3);
   t_eq("required", (int64)f->required, 1);
   t_eq("kind guard", (int64)f->guards[0], (int64)GUARD_INT);
   t_eq("guard that lets nil through", (int64)f->guards[1], (int64)(GUARD_STR + GUARD_OR_NIL));
-  t_eq("no guard", (int64)f->guards[2], (int64)GUARD_NONE);
+  t_eq("guard that lets all through", (int64)f->guards[2], (int64)GUARD_ANY);
   t_eq("result guard", (int64)f->guards[3], (int64)GUARD_BOOL);
   t_eq("defaults", count_op(&args, Op.Default), 2);
   t_ok("the call tests the kinds", f->guarded);
@@ -158,7 +174,7 @@ fn main() -> int32 {
   t_eq("test of the result", count_op(&args, Op.GuardReturn), 1);
 
   var named: Program;
-  build("type nat = int where it >= 0; fn f(n: nat) {{ n }", &named);
+  build("type nat = int where it >= 0; fn f(n: nat) -> nat {{ n }", &named);
   t_ok("named type", named.protos.data[1].guards[0] >= GUARD_TYPE);
   t_eq("test of a named type", count_op(&named, Op.GuardTest), 1);
 
@@ -167,7 +183,7 @@ fn main() -> int32 {
   t_str("field name", name_of(&methods, 0), "run");
 
   var anon: Program;
-  build("fn f(g) {{ g(1) }; f(fn (x) {{ x })", &anon);
+  build("fn f(g: fn) -> any {{ g(1) }; f(fn (x) {{ x })", &anon);
   t_eq("anonymous function", (int64)anon.protos.data[1].name, -1);
 
   var fused: Program;
@@ -177,16 +193,16 @@ fn main() -> int32 {
   t_eq("no generic add", count_op(&fused, Op.Add), 0);
 
   var local: Program;
-  build("fn f(n) {{ n + 1 }", &local);
+  build("fn f(n: any) -> any {{ n + 1 }", &local);
   t_eq("local and constant in one", count_op(&local, Op.LocalAddInt), 1);
 
   var tight: Program;
-  build("fn f(n) {{ when {{ n < 2 -> n, else -> f(n - 1) } }", &tight);
+  build("fn f(n: any) -> any {{ when {{ n < 2 -> n, else -> f(n - 1) } }", &tight);
   t_eq("local, compare and jump in one", count_op(&tight, Op.JumpLocalNotLtInt), 1);
   t_eq("no jump to a return", count_op(&tight, Op.Jump), 0);
 
   var sums: Program;
-  build("fn f(xs) {{ var t = 0; for x in xs {{ t += x % 3 }; return t }", &sums);
+  build("fn f(xs: any) -> any {{ var t = 0; for x in xs {{ t += x % 3 }; return t }", &sums);
   t_eq("loop takes its next item at the end", count_op(&sums, Op.NextEach), 1);
   t_eq("add and store in one", count_op(&sums, Op.AddSet), 1);
   t_eq("remainder by a constant", count_op(&sums, Op.ModInt), 1);
@@ -196,7 +212,7 @@ fn main() -> int32 {
   t_eq("compare constant", count_op(&compare, Op.LtInt), 1);
 
   var shared: Program;
-  build("let n = 1; fn f() {{ n }", &shared);
+  build("let n = 1; fn f() -> int {{ n }", &shared);
   t_eq("top level names are not upvalues", count_op(&shared, Op.LoadUp), 0);
   t_eq("top level read from a function", count_op(&shared, Op.LoadGlobal), 1);
   t_eq("global count", (int64)shared.global_count, 2);
@@ -228,7 +244,7 @@ fn main() -> int32 {
   t_eq("for over a range", count_op(&loops, Op.ForRange), 1);
 
   var tries: Program;
-  build("fn f() {{ try {{ return 1 } catch e {{ } }", &tries);
+  build("fn f() -> any {{ try {{ return 1 } catch e {{ } }", &tries);
   t_eq("return leaves its try", count_op(&tries, Op.TryLeave), 2);
 
   var claims: Program;

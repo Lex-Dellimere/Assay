@@ -6,7 +6,7 @@ let assay = os.args()[0]
 let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_format"
 
 # what assay prints for the arguments, which must end with status 0
-fn output(arguments) {
+fn output(arguments: array) -> str {
     let result = os.run([assay].concat(arguments))
     when {
         result["status"] != 0 -> { error("assay {arguments} fails:\n{result["err"]}") }

@@ -9,8 +9,8 @@ assert(
     "Expected upper case hex"
 )
 
-fn reason(f, text) { try f(text) catch e { e.message } }
-fn kind(f, text) { try f(text) catch e { e.data } }
+fn reason(f: fn, text: any) -> any { try f(text) catch e { e.message } }
+fn kind(f: fn, text: any) -> any { try f(text) catch e { e.data } }
 assert(
     kind(bytes.unhex, "abc") == "syntax" and kind(bytes.unhex, "zz") == "syntax",
     "Expected hex failures"
@@ -78,7 +78,7 @@ assert(
     "Expected i64 limit"
 )
 
-fn same(format, items) {
+fn same(format: str, items: array) -> bool where len(items) == 3 {
     let back = bytes.unpack(format, bytes.pack(format, items[0], items[1], items[2]))
     return back.join(",") == items.join(",")
 }

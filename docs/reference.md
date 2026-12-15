@@ -186,9 +186,9 @@ parameters before it. Parameters with a default come last.
 `o.f(x)` calls `f` with `self` set to `o`. In any other call `self` is `nil`.
 
 ```assay
-fn greet(name, mark = "!") { "hello " + name + mark }
+fn greet(name: str, mark: str = "!") -> str { "hello " + name + mark }
 
-fn counter() {
+fn counter() -> fn {
     var n = 0
     return fn () { n += 1; return n }
 }
@@ -576,7 +576,7 @@ Each of these gives a value and can stand where a value is expected.
 - `import "name"` gives the value of a module.
 
 ```assay
-fn grade(score) {
+fn grade(score: num) -> str {
     when {
         score >= 90 -> "high"
         score >= 50 -> "pass"
@@ -700,7 +700,7 @@ flowchart LR
 ```assay
 fn square(n: int) -> int { n * n }
 
-fn feed(out, count) {
+fn feed(out: any, count: int) -> nil {
     for i in 0..count { out.send(i) }
     out.close()
 }
@@ -760,14 +760,14 @@ every comment and every line break, so each line holds what its author put on it
 - A string keeps its text, and so does a value inside it.
 
 ```text
-fn   add(a,b){a+b}
+fn   add(a:num,b:num)->num{a+b}
 for i in 0 .. 3{total+=add(i,- 1)}
 ```
 
 `assay -f` prints these two lines as:
 
 ```text
-fn add(a, b) { a + b }
+fn add(a: num, b: num) -> num { a + b }
 for i in 0..3 { total += add(i, -1) }
 ```
 

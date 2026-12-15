@@ -12,7 +12,7 @@ assert("x" == nil == false, "Expected a string to be non nil")
 assert(not false and not not true, "Expected ! to flip a boolean")
 
 var hits = 0
-fn bump() {
+fn bump() -> bool {
     hits = hits + 1
     return true
 }

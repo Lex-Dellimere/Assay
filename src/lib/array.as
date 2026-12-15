@@ -1,6 +1,6 @@
 # the array methods that take a function
 
-fn sort_by(items, less) {
+fn sort_by(items: array, less: fn) -> array {
     let n = len(items)
     var src = items, dst = fill(n, nil), width = 1
     for width < n {

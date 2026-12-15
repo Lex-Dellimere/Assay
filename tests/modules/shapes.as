@@ -3,7 +3,7 @@
 var loads = 0
 loads += 1
 
-fn area(w, h) { w * h }
+fn area(w: num, h: num) -> num { w * h }
 
 new nil {
     area: area,

@@ -1,6 +1,6 @@
 # objects: one and a half million small objects, each used once and dropped
 
-fn run() {
+fn run() -> int {
     let point = new nil { len2: fn () { self.x * self.x + self.y * self.y } }
     var total = 0
     for i in 0..1500000 {

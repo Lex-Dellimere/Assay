@@ -13,5 +13,5 @@ assert(shapes.loads() == 1, "Expected the module to run once")
 assert(import "../modules/early" == "early", "Expected return to give the module value")
 assert(import "../modules/shapes.as" == shapes, "Expected the file name with its ending")
 
-fn in_fun() { (import "../modules/shapes").area(1, 1) }
+fn in_fun() -> num { (import "../modules/shapes").area(1, 1) }
 assert(in_fun() == 1, "Expected import inside a function")

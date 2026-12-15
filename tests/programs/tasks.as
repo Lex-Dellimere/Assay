@@ -39,7 +39,9 @@ for t in parts { parallel += t.wait() }
 assert(parallel == weigh(0, 200000), "Expected the parallel sum to equal the serial sum")
 
 # arguments and results are copied deep
-fn grow(list, dict) {
+fn grow(list: array, dict: map) -> array
+    where len(list) > 0 and type(list[0]) == "array"
+{
     list.push(4)
     list[0].push("in")
     dict["more"] = [list, nil, true, 2.5, "text"]
@@ -57,7 +59,7 @@ assert(grown[1]["more"][4] == "text" and grown[1]["more"][3] == 2.5, "Expected e
 grown[0].push(5)
 assert(len(spawn grow([[0]], [:]).wait()[0]) == 2, "Expected a fresh copy for each task")
 
-fn echo(v) { v }
+fn echo(v: any) -> any { v }
 assert(spawn echo(nil).wait() == nil, "Expected nil to cross")
 assert(spawn echo("").wait() == "" and spawn echo(-0.5).wait() == -0.5, "Expected values")
 assert(
@@ -77,13 +79,13 @@ assert(try refused.wait() catch e { e.message } == "no 3", "Expected the failure
 # a task sees the definitions of the program
 let base = 100
 let table = ["x": 1]
-fn helper(n) { n + base + table["x"] }
+fn helper(n: num) -> num { n + base + table["x"] }
 fn uses(n: int) -> int { helper(n) + len(many) }
 assert(spawn uses(1).wait() == 102, "Expected definitions with their first values")
 
 let math = import "math"
 let shapes = import "../modules/shapes"
-fn with_modules(w: int) { shapes.square(w) + math.floor(2.5) }
+fn with_modules(w: int) -> num { shapes.square(w) + math.floor(2.5) }
 assert(spawn with_modules(3).wait() == 11, "Expected modules inside a task")
 
 # a definition that spawns or waits has no value in a task, and the rest still run
@@ -99,16 +101,16 @@ fn split(n: int) -> int {
     return left.wait() + right.wait()
 }
 assert(spawn split(20).wait() == 6765, "Expected tasks that wait for tasks")
-fn await(t) { t.wait() + 1 }
+fn await(t: any) -> num { t.wait() + 1 }
 assert(spawn await(spawn square(4)).wait() == 17, "Expected a task value to cross")
 
 # the array functions that take a function work in a task
-fn ordered(xs) { xs.sort(fn (a, b) { a < b }).map(fn (x) { x * 2 }) }
+fn ordered(xs: [num]) -> array { xs.sort(fn (a, b) { a < b }).map(fn (x) { x * 2 }) }
 assert(spawn ordered([3, 1, 2]).wait()[2] == 6, "Expected array functions inside a task")
 
 # done says whether a task has ended, without waiting
 let gate = channel()
-fn held(door) { door.receive() }
+fn held(door: any) -> any { door.receive() }
 let waiting = spawn held(gate)
 assert(not waiting.done(), "Expected a task that waits to be unfinished")
 gate.send(5)

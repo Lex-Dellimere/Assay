@@ -35,7 +35,7 @@ fn first_line(text: str) -> str {
 check first_line("  a b \nc") == "a b"
 
 # the version number of a language, or nil when its command is not installed
-fn version_of(lang: map) {
+fn version_of(lang: map) -> str? {
     let words = try first_line(os.run(lang["version"])["out"]).split() catch e { [] }
     let dotted = words.filter(fn (w) { w.has(".") })
     return when {
@@ -105,7 +105,7 @@ fn capital(text: str) -> str { text.slice(0, 1).upper() + text.slice(1) }
 
 check capital("calls") == "Calls" and capital("") == ""
 
-fn name_of(lang) { lang["name"] }
+fn name_of(lang: map) -> str { lang["name"] }
 
 let installed = languages.filter(fn (lang) { version_of(lang) != nil })
 let results = [:]

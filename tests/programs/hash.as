@@ -2,7 +2,7 @@
 
 let hash = import "hash", bytes = import "bytes"
 
-fn want(digest, hex) { bytes.hex(digest) == hex }
+fn want(digest: str, hex: str) -> bool { bytes.hex(digest) == hex }
 let long56 = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
 let digits = "1234567890".repeat(8)
 

@@ -4,7 +4,7 @@ let string = import "string"
 
 let hex_digits = "0123456789ABCDEF"
 
-fn hex_value(b: int) {
+fn hex_value(b: int) -> int? {
     when {
         b >= '0' and b <= '9' -> b - '0'
         b >= 'a' and b <= 'f' -> b - 'a' + 10
@@ -60,7 +60,7 @@ fn cut(text: str, mark: str) -> array {
     ] }
 }
 
-fn fail(why: str) { error("url.parse: " + why, "syntax") }
+fn fail(why: str) -> nil { error("url.parse: " + why, "syntax") }
 
 fn parse_query(text: str) -> map {
     let out = [:]
@@ -76,7 +76,7 @@ fn parse_query(text: str) -> map {
     return out
 }
 
-fn scheme_end(text: str) {
+fn scheme_end(text: str) -> int? {
     for i, b in text {
         let letter = b >= 'a' and b <= 'z' or b >= 'A' and b <= 'Z'
         let more = b >= '0' and b <= '9' or b == '+' or b == '-' or b == '.'
@@ -88,7 +88,7 @@ fn scheme_end(text: str) {
     return nil
 }
 
-fn port_number(digits: str) {
+fn port_number(digits: str) -> int? {
     for b in digits {
         when { b < '0' or b > '9' -> { fail("the port is not a number") } }
     }
@@ -116,7 +116,7 @@ fn split_authority(auth: str) -> array {
     return [user, host, port_number(port ?? "")]
 }
 
-fn scan(text: str) {
+fn scan(text: str) -> nil {
     for i, b in text {
         when {
             b <= 32 or b == 127 -> { fail("a space or control byte at byte {i}") }
@@ -151,9 +151,9 @@ fn parse(text: str) -> map {
     ]
 }
 
-fn maybe(v, kind: str) -> bool { v == nil or type(v) == kind }
+fn maybe(v: any, kind: str) -> bool { v == nil or type(v) == kind }
 
-fn whole_port(v) { v == nil or type(v) == "number" and v == (v | 0) and v >= 0 and v <= 65535 }
+fn whole_port(v: any) -> bool { v == nil or type(v) == "number" and v == (v | 0) and v >= 0 and v <= 65535 }
 
 fn strings(items: array) -> bool { items.all(fn (v) { type(v) == "string" }) }
 

@@ -61,7 +61,12 @@ fn cli_tests() {
     "1",
     "out of memory"
   );
-  cli("depth", "assay --depth 50 -e 'fn f(n) {{ f(n + 1) }; f(0)'", "1", "stack overflow");
+  cli(
+    "depth",
+    "assay --depth 50 -e 'fn f(n: int) -> any {{ f(n + 1) }; f(0)'",
+    "1",
+    "stack overflow"
+  );
   cli("exit", "assay -e '(import \"os\").exit(7)'", "7", "");
   cli("usage", "assay", "2", "no program was given");
   cli("help", "assay -h", "0", "assay -f [-w] FILE...");
@@ -226,6 +231,7 @@ fn project() {
   failure("where_unmet", "where_unmet.as:9:12: error: clamp needs lo <= hi");
   failure("gives_broken", "the result of bump breaks r > n");
   failure("where_condition", "a condition must be true or false, not number");
+  failure("fn_untyped", "the function 'add' needs a type for its parameter 'a', which may be any");
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("size_record", "the test of frame does not hold for");
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");
@@ -294,7 +300,7 @@ fn project() {
   failure("trait_property", "cannot set 'sides': it belongs to a trait of this object");
   failure("trace", "in boom (tests/errors/trace.as:3)");
   failure("unclosed_string", "this string has no closing quote or a bad escape");
-  failure("uncaught", "uncaught.as:3:38: error: negative input");
+  failure("uncaught", "uncaught.as:3:50: error: negative input");
   failure("unknown_name", "unknown name 'total'");
   failure("unused_assigned", "unused_assigned.as:4:9: error: 'latest' is never used");
   failure("unused_name", "unused_name.as:4:9: error: 'held' is never used");

@@ -6,7 +6,7 @@ let server = net.listen(0)
 let port = net.port(server)
 assert(port > 0 and port < 65536, "Expected a port")
 
-fn pair() {
+fn pair() -> array {
     let dialer = net.connect("127.0.0.1", port)
     let answerer = net.accept(server)
     net.timeout(dialer, 2)
@@ -43,7 +43,7 @@ net.close(client)
 assert(net.read(peer) == "", "Expected an empty string at the end of the stream")
 assert(net.read(peer) == "", "Expected the end to stay")
 assert(net.read_line(peer) == nil, "Expected nil at the end of the lines")
-fn closed() {
+fn closed() -> any {
     var kind = nil
     for i in 0..200 {
         when { kind == nil -> {
@@ -93,7 +93,7 @@ assert(
     try net.connect("", 80) catch e { e.data } == "not_found",
     "Expected an empty host to fail"
 )
-fn refusal(host, at) { try net.connect(host, at) catch e { e.data } }
+fn refusal(host: str, at: int) -> any { try net.connect(host, at) catch e { e.data } }
 assert(refusal("no such host", 80) == "not_found", "Expected a bad name")
 assert(refusal("localhost", free_port) == "refused", "Expected localhost to refuse")
 let named = net.connect("localhost", port)

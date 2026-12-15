@@ -4,7 +4,7 @@ type strings = array where it.all(fn (arg) { type(arg) == "string" })
 
 type options = map where is_options(it)
 
-fn is_options(spec: map) {
+fn is_options(spec: map) -> bool {
     fn named(k) {
         return type(k) == "string" and len(k) > 0 and not k.has("=") and not k.starts("-") and
             k != "rest"
@@ -13,7 +13,7 @@ fn is_options(spec: map) {
     return spec.keys().all(named) and spec.values().all(fn (v) { kinds.has(type(v)) })
 }
 
-fn fail(why: str) { error("cli.parse: " + why, "usage") }
+fn fail(why: str) -> nil { error("cli.parse: " + why, "usage") }
 
 fn is_option(arg: str) -> bool { len(arg) >= 2 and arg[0] == '-' }
 
@@ -26,7 +26,7 @@ fn split(arg: str, spec: map) -> array {
     return [name, when { eq == nil -> nil, else -> body.slice(eq + 1) }]
 }
 
-fn flag(name: str, given) {
+fn flag(name: str, given: any) -> bool {
     when {
         given == nil -> true
         else -> fail("--" + name + " takes no value")
@@ -34,7 +34,7 @@ fn flag(name: str, given) {
 }
 
 # the text of a value as the kind of its default asks
-fn typed(name: str, start, raw: str) {
+fn typed(name: str, start: any, raw: str) -> any {
     let number = num(raw)
     return when {
         type(start) != "number" -> raw
@@ -44,7 +44,7 @@ fn typed(name: str, start, raw: str) {
 }
 
 # reads the option at args[at] into out and gives the index of the last argument it took
-fn option(args, at, spec, out) {
+fn option(args: array, at: int, spec: map, out: map) -> int {
     let [name, given] = split(args[at], spec)
     let flagged = type(spec[name]) == "boolean"
     let last = when { flagged or given != nil -> at, else -> at + 1 }

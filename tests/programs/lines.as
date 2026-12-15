@@ -34,7 +34,7 @@ let first = items
 [0]
 assert(len(first) == 3, "Expected a line that starts with [ to start a statement")
 
-fn two() { 2 }
+fn two() -> int { 2 }
 let kept = two
 (1)
 assert(type(kept) == "function", "Expected a line that starts with ( to start a statement")
@@ -68,7 +68,7 @@ let sign = when {
 }
 assert(sign == "above", "Expected a line that ends with -> to go on")
 
-fn pick(n) {
+fn pick(n: num) -> str {
     when {
         n < 0 -> return "negative"
         n == 0 -> { return "zero" }
@@ -78,8 +78,8 @@ fn pick(n) {
 assert(pick(-1) == "negative" and pick(0) == "zero", "Expected return in an arm")
 assert(pick(1) == "positive", "Expected the last expression of a body to be its value")
 
-fn nothing() { return }
-fn stops(from) { var n = from; for { when { n > 2 -> break }; n += 1 } n }
+fn nothing() -> nil { return }
+fn stops(from: int) -> int { var n = from; for { when { n > 2 -> break }; n += 1 } n }
 assert(nothing() == nil and stops(0) == 3, "Expected return and break alone before a brace")
 
 let caught = try error("no")
