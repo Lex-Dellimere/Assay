@@ -48,3 +48,19 @@ assert(
     "expected a failure for a field that breaks its type"
 )
 assert(kind.encode(2) == "\x02" and kind.decode("\x03") == 3, "expected a narrowed type to encode")
+
+type part = { a: u16, b: u8 }
+type whole = { x: part little, y: part, z: u16 } big
+let w = whole { x: part { a: 1, b: 2 }, y: part { a: 1, b: 2 }, z: 3 }
+assert(
+    bytes.hex(whole.encode(w)) == "0100020001020003",
+    "expected a field to override the order it inherits"
+)
+assert(whole.decode(whole.encode(w)) == w, "expected parts of both orders to round trip")
+
+type nibbles = { hi: u4, lo: u4 }
+type pair_of = { f: nibbles, g: nibbles, h: u8 }
+let np = pair_of { f: nibbles { hi: 1, lo: 2 }, g: nibbles { hi: 3, lo: 4 }, h: 5 }
+assert(pair_of.size == 3, "expected the nibbles to fill whole bytes")
+assert(bytes.hex(pair_of.encode(np)) == "123405", "expected whole bytes inline")
+assert(pair_of.decode("\x12\x34\x05") == np, "expected inline parts to decode")
