@@ -113,6 +113,8 @@ fn project() {
   program("esc_strings");
   program("deep_calls");
   program("describe");
+  program("choices");
+  program("sizes");
   program("errors");
   program("files");
   program("for_loops");
@@ -169,6 +171,7 @@ fn project() {
   example("words");
   example("average");
   example("packet");
+  example("frame");
 
   formatted("messy");
 
@@ -208,6 +211,17 @@ fn project() {
   failure("describe_encode_narrowed", "'v' of kind.encode must be kind, not 9");
   failure("describe_encode_alone", "u16 has no layout of its own");
   failure("describe_decode_text", "header.decode: the argument must be a string, not number");
+  failure("choice_repeat", "another alternative has this number");
+  failure("choice_as", "expected 'as' and the type that holds the alternatives");
+  failure("size_record", "the test of frame does not hold for");
+  failure("size_unknown", "'lenght' is not a field before the one that this size is for");
+  failure("size_later", "'length' is not a field before the one that this size is for");
+  failure("size_items", "must hold items that are whole bytes of a fixed size");
+  failure("size_items_test", "the items of an array cannot have a test of their own");
+  failure("size_outside", "a size from fields can only follow the name of a field of a record");
+  failure("size_encode", "of frame.encode must be frame, not frame");
+  failure("decode_at_position", "the position must be a whole number from 0, not 0.5");
+  failure("law_length", "the law of frame breaks: decode of the bytes 0000 faults");
   failure("law_hostile", "the law of pick breaks: decode of the bytes ff faults");
   failure("behaviour_other", "object has no property 'norm'");
   failure("record_test", "the test of range does not hold for range {{ low: 3, high: 1 }");

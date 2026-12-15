@@ -64,10 +64,15 @@ export const GUARD_TYPE: int32 = 65536;
 // its own `shape`. `layout` is the entry in the layouts of the program for a type that lies
 // in whole bytes, or one of the LAYOUT numbers. `order` is the byte order a record says. A type
 // with a layout of its own in whole bytes has the hidden functions `encoder` and `decoder` in
-// the global slots `encode_slot` and `decode_slot`.
+// the global slots `encode_slot` and `decode_slot`, and `decode_at` for `decode_at`. The type
+// of `bytes(size)` is a BYTES and that of `[items; size]` an ITEMS of the guard `a`. Each has
+// `ops` operations of a size from `calc` in the calcs of the program, or -1 for `calc` until
+// the unit has worked them out.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
+export const TYPE_BYTES: int32 = 3;
+export const TYPE_ITEMS: int32 = 4;
 
 export struct TypeDef {
   form: int32;
@@ -86,8 +91,12 @@ export struct TypeDef {
   order: int32;
   encoder: int32;
   decoder: int32;
+  decode_at: int32;
+  calc: int32;
+  ops: int32;
   encode_slot: int32;
   decode_slot: int32;
+  decode_at_slot: int32;
   tested: bool;
   steady: bool;
 }
@@ -107,11 +116,17 @@ export struct RecordField {
 
 // One step of a layout. A LEAF reads or writes the bits `width` wide at bit `shift` of byte
 // `offset` of the bytes, as the property `slot` of the record at hand, or as the value itself
-// for a slot below 0. ENTER starts the record in property `slot`, whose objects have the shape
-// `shape`, and EXIT ends it. `big` is set for the most significant byte first.
+// for a slot below 0. `field` is the entry of the field in the fields of the program, or -1.
+// ENTER starts the record in property `slot`, whose objects have the shape `shape`, and EXIT
+// ends it. `big` is set for the most significant byte first. BYTES holds the string of the
+// property `slot` at `offset`, and ITEMS the array of it, whose items lie in the layout `sub`.
+// Both are as long as the size of the type `calc` says, and what comes after them lies
+// from `offset` 0 at their end.
 export const STEP_LEAF: int32 = 0;
 export const STEP_ENTER: int32 = 1;
 export const STEP_EXIT: int32 = 2;
+export const STEP_BYTES: int32 = 3;
+export const STEP_ITEMS: int32 = 4;
 
 export struct Step {
   op: int32;
@@ -120,9 +135,41 @@ export struct Step {
   shift: int32;
   width: int32;
   shape: int32;
+  field: int32;
+  calc: int32;
+  sub: int32;
   signed: bool;
   big: bool;
   float: bool;
+}
+
+// One operation of a size, which a stack machine runs on the fields before the one it sizes.
+// NUM pushes `num`. FIELD pushes the field `a` of the record at hand and PROP the property `a`
+// of the record on top. NEG and BIN work on the numbers on top: `a` is a CALC_ operator for BIN.
+// `field` is the entry in the fields of the program that FIELD and PROP read, or -1.
+export const CALC_NUM: int32 = 0;
+export const CALC_FIELD: int32 = 1;
+export const CALC_PROP: int32 = 2;
+export const CALC_NEG: int32 = 3;
+export const CALC_BIN: int32 = 4;
+export const CALC_ADD: int32 = 0;
+export const CALC_SUB: int32 = 1;
+export const CALC_MUL: int32 = 2;
+export const CALC_DIV: int32 = 3;
+export const CALC_MOD: int32 = 4;
+export const CALC_AND: int32 = 5;
+export const CALC_XOR: int32 = 6;
+export const CALC_OR: int32 = 7;
+export const CALC_SHL: int32 = 8;
+export const CALC_SHR: int32 = 9;
+
+export const CALC_STACK: int32 = 64;
+
+export struct CalcOp {
+  op: int32;
+  a: int32;
+  field: int32;
+  num: float64;
 }
 
 // A function of the top level whose first parameter is a record type. `v.name(...)` on a
@@ -136,12 +183,18 @@ export struct Behaviour {
   unit: int32;
 }
 
-// The steps `first` to `first + count` of the program that lay out a type in `size` bytes.
+// The steps `first` to `first + count` of the program that lay out a type in `size` bytes. A
+// `dynamic` layout has steps whose size comes from fields, and `size` is the bytes that lie
+// before and between them.
 export struct Layout {
   size: int32;
   first: int32;
   count: int32;
+  dynamic: bool;
 }
+
+// True for a layout that holds whole bytes.
+export fn lay_bytes(l: Layout) -> bool = l.size > 0 || l.dynamic;
 
 // `guards` holds a guard for each parameter, then the guard of the result. `guarded` is set
 // when a call has to test the kind of an argument. `kernel` is 0, or 1 plus the index of the
@@ -308,6 +361,7 @@ export struct Program {
   behaviours: Vec<Behaviour>;
   layouts: Vec<Layout>;
   steps: Vec<Step>;
+  calcs: Vec<CalcOp>;
   builtin_types: int32;
   laws_from: int32;
   session_types: int32;
@@ -448,7 +502,13 @@ export fn type_text(p: Program*, ref: int32) -> string {
   if (!is_type(ref)) {
     return guard_text(ref);
   }
-  var name: string = p->names.text(p->types.data[type_at(ref)].name);
+  var t: TypeDef = p->types.data[type_at(ref)];
+  var name: string = p->names.text(t.name);
+  if (t.form == TYPE_BYTES) {
+    name = "bytes";
+  } else if (t.form == TYPE_ITEMS) {
+    name = "[{type_text(p, t.a)}]";
+  }
   return if (takes_nil(ref)) { "nil or {name}" } else { name };
 }
 

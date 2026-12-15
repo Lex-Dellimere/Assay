@@ -324,6 +324,28 @@ print(p, u.name, p == point { x: 5, y: 2 })
 - The small values of a record type are the combinations of the small values of its fields,
   up to 240 spread evenly.
 
+## Choices
+
+A choice gives a number to each alternative and names the type that holds the numbers.
+
+```assay
+type kind = ping: 1 | pong: 2 | data: 3 as u8
+type head = { kind: kind, length: u16 } big
+
+print(ping, data, head.decode("\x03\x00\x09"))
+print(try head.decode("\x04\x00\x09") catch e { e.data })
+```
+
+- Each alternative is a constant of the file that has its number. A number is a literal and
+  may be negative. Two alternatives of one choice cannot have the same number, and a name
+  cannot be an alternative of two choices.
+- The word `as` and the type after it are required. The choice is that type narrowed by the
+  test that `it` is the number of an alternative, so it has the layout of that type and may
+  be a field of a record.
+- Decoding bytes that hold no alternative fails with the data `"range"`.
+- The items of an array cannot have a type with a test of its own, so a choice is not an
+  item type.
+
 ## Types that have a layout
 
 The built in types `u8 u16 u32 i8 i16 i32` hold whole numbers in the range of their width. `f32`
@@ -351,21 +373,69 @@ A record whose fields all have a layout has one: the fields in order, with no pa
 - A record used as a field takes the order of the record it sits in, unless it says its own,
   and a record that sits in another one needs no order of its own. One field may say its own
   order after its type, as in `gain: f32 little`. The innermost word wins.
+- A record used as a field is placed inline. Its steps join the steps of the record that holds
+  it, and encode, decode and the laws of the whole run those steps once.
 - A field whose type lets nil through, or that has no layout, gives its record no layout.
 - A type wider than a byte has no layout by itself, since it has no byte order. `u8`, `i8`
   and any record with a layout have one.
 
+## Sizes from fields
+
+`bytes(n)` is the type of a string of `n` bytes and `[T; n]` the type of an array of `n`
+items of type `T`. In a record field, `n` is an expression over the fields before it.
+
+```assay
+let bytes = import "bytes"
+
+type head = { kind: u8, length: u16 } big
+type frame = { head: head, body: bytes(head.length), tail: u8 }
+type point = { x: i16, y: i16 }
+type shape = { count: u8, points: [point; count] } big
+
+let f = frame { head: head { kind: 1, length: 3 }, body: "abc", tail: 9 }
+print(frame.size, frame.min_size, bytes.hex(frame.encode(f)))
+print(try frame.decode("\x01\x00\x09abc\x07") catch e { e.data })
+
+let s = shape { count: 2, points: [point { x: 1, y: -2 }, point { x: 3, y: 4 }] }
+print(bytes.hex(shape.encode(s)), shape.decode(shape.encode(s)) == s)
+```
+
+- A size is made of names of earlier fields, `.` to reach a field of a record field, numbers,
+  parentheses, unary `-` and the operators `+ - * / % & | ^ << >>`. A function call or any
+  other operator is an error at load, and so is a name that is no field before the sized one.
+  The bit operators work on 32 bit integers, as they do in a program.
+- The size has to come to a whole number from 0 up. Anything else fails decode with the data
+  `"size"`, and a value whose size differs from its field fails its type.
+- A sized field has no fixed place after it, so what follows lies from the end of the sized
+  field. `T.size` is `nil` for a type with a sized field and `T.min_size` is the bytes that
+  lie around the sized fields.
+- An array item is a type from `u8` up in whole bytes or a record with a fixed size, and has no
+  test of its own. It takes the byte order of the record that holds the array, unless the field
+  says its own after the closing bracket, as in `items: [u16; n] little`.
+- A record with a sized field is tested when it is made, since the size of one field depends
+  on the others. Changing a field later can break that relation, and `encode` then refuses the
+  value.
+- Decode checks each size against the bytes left before it reads or makes anything, and fails
+  with the data `"size"` when they do not suffice. The text of `T.decode` must be used up
+  exactly.
+
 ## Descriptions
 
-The name of a type in an expression gives its description, an object with four properties.
+The name of a type in an expression gives its description, an object with six properties.
 
 - `T.size` is the number of bytes of the layout, or `nil` for a type without a layout of its
-  own.
+  own or with sizes that come from fields.
+- `T.min_size` is the bytes of the fixed parts of the layout. It equals `T.size` when that is
+  not `nil`.
 - `T.fields` is an array of the names of the fields of a record. It is empty for other types.
 - `T.encode(v)` gives the bytes of `v` as a string. A value that is not of `T` is a fault.
-- `T.decode(text)` gives the value that the bytes in `text` stand for. Text of another size
-  than `T.size` fails with the data `"size"`. A field that breaks its type, including its
-  `where` test or a NaN in a float field, fails with the data `"range"`.
+- `T.decode(text)` gives the value that the bytes in `text` stand for. Text that is not as
+  long as the layout says fails with the data `"size"`. A field that breaks its type, including
+  its `where` test or a NaN in a float field, fails with the data `"range"`.
+- `T.decode_at(text, at)` reads a value that starts at byte `at` of `text` and gives the array
+  `[value, next]`, where `next` is the byte after it. Bytes after that value are left alone, so a
+  stream of values is read by calling it again with `next`. It fails as `T.decode` does, and a
+  position that is no whole number from 0 is a fault. It is the only partial decode.
 
 ```assay
 let bytes = import "bytes"
@@ -377,6 +447,18 @@ let wire = packet.encode(packet { kind: 2, seq: 258 })
 print(bytes.hex(wire), packet.decode(wire))
 print(try packet.decode("\x09\x00\x01") catch e { e.data })
 print(try packet.decode("\x02") catch e { e.data })
+```
+
+```assay
+type frame = { size: u8, body: bytes(size) }
+
+let stream = "\x02ab\x00\x01c"
+var at = 0
+for at < len(stream) {
+    let [item, next] = frame.decode_at(stream, at)
+    print(at, item.body)
+    at = next
+}
 ```
 
 A name of a type cannot be the name of a variable. A parameter typed with a record type tests
@@ -400,6 +482,11 @@ runs, with nothing written.
 - `decode` of hostile text gives a value of the type or fails, and never faults. The hostile
   texts are the empty text, one byte short, one byte long, all bytes 0x00, all bytes 0xFF, and
   each encoded small value with one byte flipped, at most 240 spread evenly.
+
+For a type with sizes from fields, the check pass also decodes a few encoded small values with
+each field that a size reads set to 0, to the number of bytes left after that field, to one
+more than that and to the greatest number its type holds. Each of them gives a value or fails
+with `"size"`, and none reads past the end of the text.
 
 A broken law stops the program like any check, and the error shows the value or the bytes that
 broke it. A `where` test that faults on some bytes breaks the second law.

@@ -70,11 +70,15 @@ export struct FieldNode {
 }
 
 // What a value must be. `kind` is a GUARD number and `name` the type for GUARD_USER.
-// `or_nil` lets nil through as well. `ref` is the type as the machine reads it.
+// `or_nil` lets nil through as well. `ref` is the type as the machine reads it. `size` is the
+// node of the size in `bytes(size)` or `[items; size]`, which has the guard `elem` for its
+// items, and is -1 for any other guard.
 export struct GuardNode {
   kind: int32;
   name: int32;
   ref: int32;
+  size: int32;
+  elem: int32;
   line: int32;
   col: int32;
   or_nil: bool;
@@ -103,14 +107,24 @@ export struct FunNode {
 
 // A `type` statement: a guard in `Ast.guards` and the test on `it` after `where`, or -1. A
 // record has no guard: `fields` is a span of `Ast.params`, each with the guard of its type.
-// `index` is its entry in the types of the program, or -1 before it has one.
+// `index` is its entry in the types of the program, or -1 before it has one. A choice has
+// the alternatives `alts` of `Ast.alts`, and the test that its value is one of them.
 export struct TypeNode {
   name: int32;
   guard: int32;
   test: int32;
   fields: Span;
+  alts: Span;
   order: int32;
   index: int32;
+  line: int32;
+  col: int32;
+}
+
+// An alternative of a choice: its name and the node of its value.
+export struct AltNode {
+  name: int32;
+  value: int32;
   line: int32;
   col: int32;
 }
@@ -223,6 +237,7 @@ export struct Ast {
   bindings: Vec<BindingNode>;
   guards: Vec<GuardNode>;
   types: Vec<TypeNode>;
+  alts: Vec<AltNode>;
   names: Interner*;
   strings: Interner*;
   roots: Span;
@@ -239,6 +254,8 @@ export struct Ast {
     none.kind = GUARD_NONE;
     none.name = -1;
     none.ref = GUARD_NONE;
+    none.size = -1;
+    none.elem = -1;
     none.or_nil = false;
     return if (i >= 0) { this.guards.data[i] } else { none };
   }

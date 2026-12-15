@@ -1,0 +1,115 @@
+// Runs the operations of a size over the fields of a record, in the machine of no other part.
+import "std/math";
+import "../compile/bytecode";
+import "heap";
+import "value";
+
+fn arithmetic(op: int32, x: float64, y: float64, out: float64*) -> bool {
+  if (op == CALC_ADD) {
+    *out = x + y;
+  } else if (op == CALC_SUB) {
+    *out = x - y;
+  } else if (op == CALC_MUL) {
+    *out = x * y;
+  } else if (op == CALC_DIV && y != 0.0) {
+    *out = x / y;
+  } else if (op == CALC_MOD && y != 0.0) {
+    *out = fmod(x, y);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+fn bitwise(op: int32, x: float64, y: float64) -> float64 {
+  var a: int32 = floor_to_i32(x);
+  var b: int32 = floor_to_i32(y);
+  if (op == CALC_AND) {
+    return (float64)(a & b);
+  }
+  if (op == CALC_XOR) {
+    return (float64)(a ^ b);
+  }
+  if (op == CALC_OR) {
+    return (float64)(a | b);
+  }
+  return (float64)(if (op == CALC_SHL) { a << (b & 31) } else { a >> (b & 31) });
+}
+
+fn combine(op: int32, x: float64, y: float64, out: float64*) -> bool {
+  if (op <= CALC_MOD) {
+    return arithmetic(op, x, y, out);
+  }
+  *out = bitwise(op, x, y);
+  return true;
+}
+
+fn run_binary(stack: Value*, top: int32*, op: int32) -> bool {
+  var at: int32 = *top;
+  var x: float64 = 0.0;
+  if (at < 2 || !is_num(stack[at - 1]) || !is_num(stack[at - 2])) {
+    return false;
+  }
+  if (!combine(op, as_num(stack[at - 2]), as_num(stack[at - 1]), &x)) {
+    return false;
+  }
+  stack[at - 2] = v_num(x);
+  *top = at - 1;
+  return true;
+}
+
+fn run_prop(h: Heap*, stack: Value*, top: int32, slot: int32) -> bool {
+  if (top < 1 || !is_obj(stack[top - 1])) {
+    return false;
+  }
+  stack[top - 1] = h->objs.data[id_of(stack[top - 1])].props[slot];
+  return true;
+}
+
+fn run_neg(stack: Value*, top: int32) -> bool {
+  if (top < 1 || !is_num(stack[top - 1])) {
+    return false;
+  }
+  stack[top - 1] = v_num(-as_num(stack[top - 1]));
+  return true;
+}
+
+fn run_step(h: Heap*, props: Value*, c: CalcOp, stack: Value*, top: int32*) -> bool {
+  if (c.op == CALC_BIN) {
+    return run_binary(stack, top, c.a);
+  }
+  if (c.op == CALC_PROP) {
+    return run_prop(h, stack, *top, c.a);
+  }
+  if (c.op == CALC_NEG) {
+    return run_neg(stack, *top);
+  }
+  stack[*top] = if (c.op == CALC_NUM) { v_num(c.num) } else { props[c.a] };
+  *top = *top + 1;
+  return true;
+}
+
+// Works out the size of `count` operations from `first` of the calcs of the program, over
+// the properties `props` of the record at hand. Returns false for anything but a whole number
+// that is not negative.
+export fn calc_size(
+  p: Program*,
+  h: Heap*,
+  props: Value*,
+  first: int32,
+  count: int32,
+  out: float64*
+) -> bool {
+  var stack: Value[64];
+  var top = 0;
+  for i in 0..count {
+    if (!run_step(h, props, p->calcs.data[first + i], &stack[0], &top)) {
+      return false;
+    }
+  }
+  if (top != 1 || !is_num(stack[0])) {
+    return false;
+  }
+  *out = as_num(stack[0]);
+  return *out >= 0.0 && *out < 4611686018427387904.0 && is_whole(*out);
+}

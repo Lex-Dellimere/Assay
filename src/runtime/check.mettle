@@ -7,6 +7,7 @@ import "../compile/bytecode";
 import "../common/diag";
 import "../common/vec";
 import "heap";
+import "calc";
 import "holds";
 import "maps";
 import "natives";
@@ -107,34 +108,130 @@ fn passes(ck: Checker*, slot: int32, v: Value) -> bool {
   return is_fun(test) && probe(ck, test, &arg, 1) && is_true(ck->vm->result);
 }
 
+const FILL_LIMIT: float64 = 8.0;
+
+fn filled_bytes(h: Heap*, n: int32, seed: int32) -> Value {
+  var out: Vec<uint8>;
+  for i in 0..n {
+    out.push((uint8)((seed * 7 + i * 37 + 1) & 255));
+  }
+  var made: Value = new_str(h, out.data, n);
+  out.release();
+  return made;
+}
+
+fn filled_items(h: Heap*, elems: int32, n: int32, seed: int32) -> Value {
+  var list: int32 = new_array(h, n);
+  var count: int32 = h->objs.data[elems].item_len;
+  for i in 0..n {
+    array_push(h, list, h->objs.data[elems].items[(seed + i) % count]);
+  }
+  return v_obj(list);
+}
+
+// Builds the value of a field that a size gives, as long as that size says, or fails when it
+// is too long for a small value or has no item to fill it with.
+fn sized_value(
+  ck: Checker*,
+  ty: TypeDef,
+  props: Value*,
+  elems: int32,
+  seed: int32,
+  out: Value*
+) -> bool {
+  var h = &ck->vm->heap;
+  var n: float64 = 0.0;
+  if (!calc_size(ck->vm->prog, h, props, ty.calc, ty.ops, &n) || n > FILL_LIMIT) {
+    return false;
+  }
+  if (ty.form == TYPE_BYTES) {
+    *out = filled_bytes(h, (int32)n, seed);
+    return true;
+  }
+  if (n > 0.0 && h->objs.data[elems].item_len == 0) {
+    return false;
+  }
+  *out = filled_items(h, elems, (int32)n, seed);
+  return true;
+}
+
+// The small values of a field, or of the items of a field that a size gives.
+fn field_values(ck: Checker*, guard: int32, list: int32, depth: int32) -> bool {
+  var p: Program* = ck->vm->prog;
+  if (!is_sized(p, guard)) {
+    return candidates(ck, guard, list, depth + 1);
+  }
+  var ty: TypeDef = p->types.data[type_at(guard)];
+  return ty.form == TYPE_BYTES || candidates(ck, ty.a, list, depth + 1);
+}
+
+// Sets property `k` of `props` from the list `lists[k]`, taking `pick` apart as a number whose
+// digits are the choices. Returns false when no value fits.
+fn pick_field(
+  ck: Checker*,
+  t: TypeDef,
+  lists: int32*,
+  k: int32,
+  props: Value*,
+  pick: int64*,
+  seed: int32
+) -> bool {
+  var h = &ck->vm->heap;
+  var guard: int32 = ck->vm->prog->fields.data[t.first + k].guard;
+  if (is_sized(ck->vm->prog, guard)) {
+    var ty: TypeDef = ck->vm->prog->types.data[type_at(guard)];
+    return sized_value(ck, ty, props, lists[k], seed, &props[k]);
+  }
+  var count: int64 = (int64)h->objs.data[lists[k]].item_len;
+  props[k] = h->objs.data[lists[k]].items[*pick % count];
+  *pick = *pick / count;
+  return true;
+}
+
+fn spread_of(ck: Checker*, t: TypeDef, lists: int32*) -> int64 {
+  var h = &ck->vm->heap;
+  var total: int64 = 1;
+  for k in 0..t.count {
+    var guard: int32 = ck->vm->prog->fields.data[t.first + k].guard;
+    if (!is_sized(ck->vm->prog, guard)) {
+      total = total * (int64)h->objs.data[lists[k]].item_len;
+      total = if (total > 1000000) { 1000000 } else { total };
+    }
+  }
+  return total;
+}
+
 // Fills the array `out` with a record for each of an even spread of the combinations of the
-// small values of its fields, as many as a function gets calls.
+// small values of its fields, as many as a function gets calls. A field that a size gives is
+// made as long as the fields before it say, and a combination with a size that is too long
+// for a small value is left out.
 fn record_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
   var h = &ck->vm->heap;
   var lists: int32[16];
-  var total: int64 = 1;
   if (t.count > 16) {
     return false;
   }
   for k in 0..t.count {
     lists[k] = new_array(h, 0);
     array_push(h, ck->pool, v_obj(lists[k]));
-    if (!candidates(ck, ck->vm->prog->fields.data[t.first + k].guard, lists[k], depth + 1)) {
+    if (!field_values(ck, ck->vm->prog->fields.data[t.first + k].guard, lists[k], depth)) {
       return false;
     }
-    total = total * (int64)h->objs.data[lists[k]].item_len;
-    total = if (total > 1000000) { 1000000 } else { total };
   }
+  var total: int64 = spread_of(ck, t, &lists[0]);
   var cases: int64 = if (total < (int64)CASES) { total } else { (int64)CASES };
   for n in 0..cases {
     var pick: int64 = n * (total / cases);
     var props: Value* = props_for(t.count);
+    var ok = true;
     for k in 0..t.count {
-      var count: int64 = (int64)h->objs.data[lists[k]].item_len;
-      props[k] = h->objs.data[lists[k]].items[pick % count];
-      pick = pick / count;
+      ok = ok && pick_field(ck, t, &lists[0], k, props, &pick, (int32)n);
     }
-    array_push(h, out, v_obj(new_obj(h, t.shape, -1, props)));
+    if (ok) {
+      array_push(h, out, v_obj(new_obj(h, t.shape, -1, props)));
+    } else {
+      free(props);
+    }
   }
   return true;
 }
@@ -335,6 +432,7 @@ fn run_claim(ck: Checker*, thunk: Value) {
 
 const HEX: string = "0123456789abcdef";
 const HOSTILE_FIXED: int32 = 5;
+const MAX_BASES: int32 = 6;
 
 fn hex_of(buf: uint8*, n: int32) -> string {
   var out: Vec<uint8>;
@@ -355,13 +453,6 @@ fn lay_of(ck: Checker*, index: int32) -> Layout {
   return ck->vm->prog->layouts.data[ck->vm->prog->types.data[index].layout];
 }
 
-fn encoded(ck: Checker*, lay: Layout, v: Value) -> uint8* {
-  var buf: cstring = malloc((int64)lay.size + 1);
-  mem_zero(buf, (int64)lay.size + 1);
-  wire_encode(ck->vm->prog, &ck->vm->heap, lay, v, (uint8*)buf);
-  return (uint8*)buf;
-}
-
 fn law_complain(ck: Checker*, index: int32, msg: string) {
   var d: TypeDef = ck->vm->prog->types.data[index];
   var name: string = ck->vm->prog->names.text(d.name);
@@ -376,12 +467,14 @@ fn same_value(ck: Checker*, a: Value, b: Value) -> bool {
 // Checks that decoding the bytes of a small value gives the value back.
 fn round_trips(ck: Checker*, index: int32, v: Value) -> bool {
   var lay: Layout = lay_of(ck, index);
-  var buf: uint8* = encoded(ck, lay, v);
+  var len: int32 = 0;
+  var next: int32 = 0;
+  var buf: uint8* = wire_encode(ck->vm->prog, &ck->vm->heap, lay, v, &len, 0);
   var back: Value = v_nil();
-  var ok: bool = wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, &back);
-  ok = ok && same_value(ck, v, back);
+  var status: int32 = wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, len, 0, &back, &next);
+  var ok: bool = status == WIRE_OK && next == len && same_value(ck, v, back);
   if (!ok) {
-    var bytes: string = hex_of(buf, lay.size);
+    var bytes: string = hex_of(buf, len);
     law_complain(ck, index, "decode(encode({value_text(ck, v)})) is not that value, "
       + "the bytes are {bytes}");
   }
@@ -389,30 +482,26 @@ fn round_trips(ck: Checker*, index: int32, v: Value) -> bool {
   return ok;
 }
 
-// Fills `buf`, of `lay.size + 1` bytes, with the hostile text number `k` and gives its length.
-fn hostile_text(ck: Checker*, lay: Layout, values: int32, k: int32, buf: uint8*) -> int32 {
-  var h: Heap* = &ck->vm->heap;
-  mem_zero((cstring)buf, (int64)lay.size + 1);
-  if (k == 0 || k == 1) {
-    return if (k == 0) { 0 } else { lay.size - 1 };
-  }
-  if (k == 2 || k == 3) {
-    return if (k == 2) { lay.size + 1 } else { lay.size };
-  }
+// The hostile text number `k` that does not come from a value: too short, too long, or all ones.
+fn fixed_text(lay: Layout, k: int32, len: int32*) -> uint8* {
+  var buf: uint8* = alloc_zeroed((int64)lay.size + 2);
+  var lens: int32[5] = [0, lay.size - 1, lay.size + 1, lay.size, lay.size];
+  *len = lens[k];
   if (k == 4) {
-    for i in 0..lay.size {
-      buf[i] = 255;
-    }
-    return lay.size;
+    mem_fill((cstring)buf, 255, (int64)lay.size);
   }
-  var from: uint8* = encoded(ck, lay, h->objs.data[values].items[k - HOSTILE_FIXED]);
-  for i in 0..lay.size {
-    buf[i] = from[i];
+  return buf;
+}
+
+// The bytes of a small value with one byte turned over, picked by `k`.
+fn flipped_text(ck: Checker*, index: int32, values: int32, k: int32, len: int32*) -> uint8* {
+  var h: Heap* = &ck->vm->heap;
+  var v: Value = h->objs.data[values].items[k];
+  var buf: uint8* = wire_encode(ck->vm->prog, h, lay_of(ck, index), v, len, 0);
+  if (*len > 0) {
+    buf[k % *len] = buf[k % *len] ^ 255;
   }
-  var flip: int32 = (k - HOSTILE_FIXED) % lay.size;
-  buf[flip] = buf[flip] ^ 255;
-  free((cstring)from);
-  return lay.size;
+  return buf;
 }
 
 // True unless the test of the type faults on the decoded value.
@@ -425,12 +514,19 @@ fn test_survives(ck: Checker*, index: int32, v: Value) -> bool {
   return probe(ck, ck->vm->globals[slot], &arg, 1) || ck->vm->raised != RAISE_FAULT;
 }
 
-// Decodes one hostile text. It has to give a value of the type or fail, and never fault.
+// Decodes one hostile text. It has to give a value of the type or fail, never read past its
+// end and never fault.
 fn survives(ck: Checker*, index: int32, buf: uint8*, len: int32) -> bool {
-  var lay: Layout = lay_of(ck, index);
   var out: Value = v_nil();
-  if (len != lay.size || !wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, &out)) {
+  var next: int32 = 0;
+  var lay: Layout = lay_of(ck, index);
+  var status: int32 = wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, len, 0, &out, &next);
+  if (status != WIRE_OK) {
     return true;
+  }
+  if (next > len) {
+    law_complain(ck, index, "decode of the bytes {hex_of(buf, len)} reads past their end");
+    return false;
   }
   if (test_survives(ck, index, out)) {
     return true;
@@ -440,20 +536,24 @@ fn survives(ck: Checker*, index: int32, buf: uint8*, len: int32) -> bool {
   return false;
 }
 
-fn check_hostile(ck: Checker*, index: int32, values: int32) {
-  var lay: Layout = lay_of(ck, index);
+fn check_hostile(ck: Checker*, index: int32, values: int32) -> bool {
   var total: int32 = HOSTILE_FIXED + ck->vm->heap.objs.data[values].item_len;
   var cases: int32 = if (total < CASES) { total } else { CASES };
-  var buf: cstring = malloc((int64)lay.size + 2);
   var n = 0;
   var ok = true;
   while (ok && n < cases) {
     var pick: int32 = (int32)((int64)n * (int64)total / (int64)cases);
-    var len: int32 = hostile_text(ck, lay, values, pick, (uint8*)buf);
-    ok = survives(ck, index, (uint8*)buf, len);
+    var len: int32 = 0;
+    var buf: uint8* = if (pick < HOSTILE_FIXED) {
+      fixed_text(lay_of(ck, index), pick, &len)
+    } else {
+      flipped_text(ck, index, values, pick - HOSTILE_FIXED, &len)
+    };
+    ok = survives(ck, index, buf, len);
+    free((cstring)buf);
     n = n + 1;
   }
-  free(buf);
+  return ok;
 }
 
 fn check_round_trips(ck: Checker*, index: int32, values: int32) -> bool {
@@ -466,22 +566,103 @@ fn check_round_trips(ck: Checker*, index: int32, values: int32) -> bool {
   return true;
 }
 
-// Proves the laws of a type that lies in bytes on its small values.
+// True when a size of the layout reads the field `field`.
+fn sizes_read(p: Program*, lay: Layout, field: int32) -> bool {
+  for i in 0..lay.count {
+    var s: Step = p->steps.data[lay.first + i];
+    if (s.calc >= 0 && calc_reads(p, p->types.data[s.calc], field)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn calc_reads(p: Program*, t: TypeDef, field: int32) -> bool {
+  for k in 0..t.ops {
+    if (p->calcs.data[t.calc + k].field == field) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The length number `n` for the size field `s`, which lies at byte `at` of `len` bytes: 0,
+// the bytes left after the field, one more than that, and the greatest number the field holds.
+fn hostile_length(n: int32, s: Step, at: int32, len: int32) -> float64 {
+  var left: float64 = (float64)(len - at - leaf_bytes(s));
+  var top: float64 = leaf_max(s);
+  var picks: float64[4] = [0.0, left, left + 1.0, top];
+  return if (picks[n] > top) { top } else { picks[n] };
+}
+
+// Decodes a copy of the bytes `from` with each hostile length written over the size field `s`
+// that lies at byte `at`.
+fn poked_cases(ck: Checker*, index: int32, from: uint8*, len: int32, s: Step, at: int32) -> bool {
+  var ok = true;
+  for n in 0..4 {
+    var copy: uint8* = malloc((int64)len + 1);
+    mem_copy((cstring)copy, (cstring)from, (int64)len);
+    wire_poke(copy + (at - s.offset), s, hostile_length(n, s, at, len));
+    ok = ok && survives(ck, index, copy, len);
+    free((cstring)copy);
+  }
+  return ok;
+}
+
+// Tries each hostile length on each field that a size reads. `marks` holds the byte of each
+// step in the bytes `from`.
+fn size_cases(ck: Checker*, index: int32, from: uint8*, len: int32, marks: int32*) -> bool {
+  var p: Program* = ck->vm->prog;
+  var lay: Layout = lay_of(ck, index);
+  var ok = true;
+  var i = 0;
+  while (ok && i < lay.count) {
+    var s: Step = p->steps.data[lay.first + i];
+    if (s.op == STEP_LEAF && !s.float && sizes_read(p, lay, s.field)) {
+      ok = poked_cases(ck, index, from, len, s, marks[i]);
+    }
+    i = i + 1;
+  }
+  return ok;
+}
+
+// For a layout with sizes, decodes a few small values with the size fields made hostile.
+fn check_lengths(ck: Checker*, index: int32, values: int32) {
+  var h: Heap* = &ck->vm->heap;
+  var lay: Layout = lay_of(ck, index);
+  var count: int32 = h->objs.data[values].item_len;
+  var bases: int32 = if (count < MAX_BASES) { count } else { MAX_BASES };
+  var marks: int32* = alloc_zeroed((int64)lay.count * 4);
+  var ok = true;
+  var i = 0;
+  while (ok && lay.dynamic && i < bases) {
+    var len: int32 = 0;
+    var v: Value = h->objs.data[values].items[i * count / bases];
+    var from: uint8* = wire_encode(ck->vm->prog, h, lay, v, &len, marks);
+    ok = size_cases(ck, index, from, len, marks);
+    free((cstring)from);
+    i = i + 1;
+  }
+  free((cstring)marks);
+}
+
+// Proves the laws of a type that lies in bytes on its small values. The small values leave
+// out the test of the type itself, which only a decoded value has to pass.
 fn check_laws_of(ck: Checker*, index: int32) {
   var h: Heap* = &ck->vm->heap;
   var values: int32 = new_array(h, 0);
   array_push(h, ck->pool, v_obj(values));
-  if (!candidates(ck, type_ref(index, false), values, 0)) {
+  if (!base_values(ck, ck->vm->prog->types.data[index], values, 0)) {
     return;
   }
-  if (check_round_trips(ck, index, values)) {
-    check_hostile(ck, index, values);
+  if (check_round_trips(ck, index, values) && check_hostile(ck, index, values)) {
+    check_lengths(ck, index, values);
   }
 }
 
 fn has_own_layout(ck: Checker*, index: int32) -> bool {
   var d: TypeDef = ck->vm->prog->types.data[index];
-  return d.layout >= 0 && ck->vm->prog->layouts.data[d.layout].size > 0;
+  return d.layout >= 0 && lay_bytes(ck->vm->prog->layouts.data[d.layout]);
 }
 
 fn check_laws(ck: Checker*) {

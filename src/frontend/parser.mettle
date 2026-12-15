@@ -797,6 +797,8 @@ fn parse_record(p: Parser*) -> int32 {
   g.kind = GUARD_USER;
   g.name = name_id(p, name);
   g.ref = GUARD_NONE;
+  g.size = -1;
+  g.elem = -1;
   g.line = name.line;
   g.col = name.col;
   g.or_nil = false;
@@ -825,6 +827,45 @@ fn guard_kind(text: string) -> int32 {
   return GUARD_USER;
 }
 
+// True at `bytes(`, which starts a size of bytes.
+fn at_bytes(p: Parser*) -> bool = at_word(p, "bytes") && peek_kind(p) == Tk.TLParen;
+
+// The size up to the token `close`, which ends the guard.
+fn parse_size(p: Parser*, g: GuardNode*, close: Tk) -> bool {
+  g->size = parse_binary(p, OR_LEVEL);
+  if (g->size < 0) {
+    return false;
+  }
+  if (!accept(p, close)) {
+    report_here(p, "expected the end of this size");
+    return false;
+  }
+  return true;
+}
+
+// `[items; size]`, after its opening bracket.
+fn parse_items(p: Parser*, g: GuardNode*) -> bool {
+  g->elem = parse_guard(p);
+  if (g->elem < 0) {
+    return false;
+  }
+  if (!accept(p, Tk.TSemi)) {
+    report_here(p, "expected ';' and the size of the items, as in [u8; count]");
+    return false;
+  }
+  return parse_size(p, g, Tk.TRBrack);
+}
+
+// `bytes(size)` or `[items; size]`.
+fn parse_sized(p: Parser*, g: GuardNode*) -> bool {
+  if (accept(p, Tk.TLBrack)) {
+    return parse_items(p, g);
+  }
+  bump(p);
+  bump(p);
+  return parse_size(p, g, Tk.TRParen);
+}
+
 // A kind such as `num` or the name of a type, and a `?` after it to let nil through. Returns
 // its place in the guards of the tree, or -1 after an error.
 fn parse_guard(p: Parser*) -> int32 {
@@ -832,9 +873,16 @@ fn parse_guard(p: Parser*) -> int32 {
   var g: GuardNode;
   g.name = -1;
   g.ref = GUARD_NONE;
+  g.size = -1;
+  g.elem = -1;
   g.line = t.line;
   g.col = t.col;
-  if (accept(p, Tk.TKwNil)) {
+  if (at(p, Tk.TLBrack) || at_bytes(p)) {
+    g.kind = GUARD_USER;
+    if (!parse_sized(p, &g)) {
+      return -1;
+    }
+  } else if (accept(p, Tk.TKwNil)) {
     g.kind = GUARD_NIL;
   } else if (accept(p, Tk.TKwFn)) {
     g.kind = GUARD_FUN;
@@ -1680,13 +1728,115 @@ fn parse_record_type(p: Parser*, node: TypeNode*) -> bool {
   return ok;
 }
 
+// True at `name:`, which starts the alternatives of a choice.
+fn at_choice(p: Parser*) -> bool = at(p, Tk.TIdent) && peek_kind(p) == Tk.TColon;
+
+// The number after the name of an alternative, as a node.
+fn parse_alt_value(p: Parser*, node: Node*, number: float64*) -> bool {
+  var minus: bool = accept(p, Tk.TMinus);
+  var t: Token = p->cur;
+  var sign: float64 = if (minus) { -1.0 } else { 1.0 };
+  if (accept(p, Tk.TInt)) {
+    *node = Node.IntLit(if (minus) { -t.value } else { t.value });
+    *number = sign * (float64)t.value;
+  } else if (accept(p, Tk.TNum)) {
+    *node = Node.NumLit(sign * t.real);
+    *number = sign * t.real;
+  } else {
+    report_here(p, "expected the number of this alternative");
+    return false;
+  }
+  return true;
+}
+
+fn has_number(values: Vec<float64>*, number: float64) -> bool {
+  for i in 0..values->len {
+    if (values->data[i] == number) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn parse_alt(p: Parser*, values: Vec<float64>*) -> bool {
+  var key: Token = p->cur;
+  var value: Node;
+  var number: float64 = 0.0;
+  if (!accept(p, Tk.TIdent) || !accept(p, Tk.TColon)) {
+    report_here(p, "expected the name of an alternative and ':' before its number");
+    return false;
+  }
+  if (!parse_alt_value(p, &value, &number)) {
+    return false;
+  }
+  if (has_number(values, number)) {
+    report(p, key.line, key.col, "another alternative has this number");
+    return false;
+  }
+  values->push(number);
+  var alt: AltNode;
+  alt.name = name_id(p, key);
+  alt.value = add(p, value, key.line, key.col);
+  alt.line = key.line;
+  alt.col = key.col;
+  p->ast->alts.push(alt);
+  return true;
+}
+
+fn alt_is(p: Parser*, alt: AltNode) -> int32 {
+  var it: int32 = add(p, Node.Name(p->ast->names->intern("it")), alt.line, alt.col);
+  var value: int32 = add(p, p->ast->nodes.data[alt.value], alt.line, alt.col);
+  var same: BinaryNode = { op: BinOp.OpEq, lhs: it, rhs: value };
+  return add(p, Node.Binary(same), alt.line, alt.col);
+}
+
+// The test that `it` is the number of one of the alternatives.
+fn choice_test(p: Parser*, alts: Span) -> int32 {
+  var test: int32 = -1;
+  for i in 0..alts.count {
+    var alt: AltNode = p->ast->alts.data[alts.first + i];
+    var same: int32 = alt_is(p, alt);
+    var either: BinaryNode = { op: BinOp.OpOr, lhs: test, rhs: same };
+    test = if (test < 0) { same } else { add(p, Node.Binary(either), alt.line, alt.col) };
+  }
+  return test;
+}
+
+// The alternatives `a: 1 | b: 2` and the type `as u8` that holds them.
+fn parse_choice(p: Parser*, node: TypeNode*) -> bool {
+  var values: Vec<float64>;
+  node->alts.first = p->ast->alts.len;
+  var ok: bool = parse_alt(p, &values);
+  while (ok && accept(p, Tk.TPipe)) {
+    ok = parse_alt(p, &values);
+  }
+  values.release();
+  node->alts.count = p->ast->alts.len - node->alts.first;
+  if (ok && !at_word(p, "as")) {
+    report_here(p, "expected 'as' and the type that holds the alternatives, as in 'as u8'");
+    return false;
+  }
+  if (!ok) {
+    return false;
+  }
+  bump(p);
+  node->guard = parse_guard(p);
+  node->test = choice_test(p, node->alts);
+  return node->guard >= 0;
+}
+
 // The type after `type name =` and the test after `where`.
 fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
   node->test = -1;
   node->guard = -1;
   node->fields.first = 0;
   node->fields.count = 0;
+  node->alts.first = 0;
+  node->alts.count = 0;
   node->order = ORDER_NONE;
+  if (at_choice(p)) {
+    return parse_choice(p, node);
+  }
   if (accept(p, Tk.TLBrace)) {
     if (!parse_record_type(p, node)) {
       return false;

@@ -222,6 +222,44 @@ The name of a type in an expression gives its description. `header.size` is the 
 values into bytes and back. Bytes of the wrong size fail with the data `"size"`, and a field that
 breaks its type fails with the data `"range"`.
 
+A record may be a field of another record. Its bytes lie inline, and it takes the byte order of
+the record that holds it unless it says its own. A choice gives a number to each alternative and
+may be a field too. It lies in bytes as the type after `as`, and a number that is no alternative
+fails to decode with the data `"range"`.
+
+```assay
+let bytes = import "bytes"
+
+type kind = ping: 1 | pong: 2 | data: 3 as u8
+type head = { kind: kind, length: u16 }
+type message = { head: head, body: bytes(head.length), tail: u8 } big
+
+let m = message { head: head { kind: data, length: 3 }, body: "abc", tail: 7 }
+print(message.size, message.min_size, bytes.hex(message.encode(m)))
+print(try message.decode("\x03\x00\x05abc\x07") catch e { e.data })
+```
+
+`bytes(head.length)` is a string whose size comes from a field before it, and `[point; count]`
+is an array of that many items. Such a type has no fixed size, so `message.size` is `nil` and
+`message.min_size` is the bytes around the sized fields. Decode checks every size against the
+bytes left and fails with the data `"size"` before it reads anything. The laws try lengths of 0, the bytes left, one more than that and the greatest
+number the length field holds.
+
+`T.decode_at(text, at)` reads one value that starts at byte `at` and gives `[value, next]`, so a
+stream of values is read by calling it again with `next`.
+
+```assay
+type item = { size: u8, body: bytes(size) }
+
+let stream = "\x02ab\x00\x01c"
+var at = 0
+for at < len(stream) {
+    let [one, next] = item.decode_at(stream, at)
+    print(at, one.body)
+    at = next
+}
+```
+
 ```mermaid
 flowchart LR
   desc["type header = { ... } big"] ==> check["tests of each value"]
@@ -233,7 +271,9 @@ flowchart LR
 Before the program runs, the check pass proves for each type with a layout that
 `decode(encode(v)) == v` on small values, and that `decode` of hostile bytes gives a value of the
 type or fails and never faults. The [packet example](../examples/packet.as) puts a header, a
-message kind and a method together.
+message kind and a method together, and the [frame example](../examples/frame.as) reads three
+frames of a protocol from one string, each with a sync byte, a header, a body, and a crc that a
+`where` test on the frame checks.
 
 ## Errors
 
