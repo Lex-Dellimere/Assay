@@ -972,6 +972,8 @@ struct Contract {
   result: int32;
   at: Token;
   gives_at: Token;
+  test_lx: Lexer;
+  test_cur: Token;
 }
 
 // Reads a test and keeps its source text.
@@ -995,6 +997,8 @@ fn parse_gives(p: Parser*, c: Contract*) -> bool {
     return false;
   }
   c->result = name_id(p, name);
+  c->test_lx = p->lx;
+  c->test_cur = p->cur;
   return parse_test(p, &c->gives, &c->gives_text);
 }
 
@@ -1013,6 +1017,21 @@ fn parse_contract(p: Parser*, c: Contract*) -> bool {
 
 fn needs_node(p: Parser*, test: int32, text: int32, gives: bool, at: Token) -> int32 {
   return add(p, Node.Needs({ test: test, text: text, gives: gives }), at.line, at.col);
+}
+
+// Reads the test of the `gives` again, so that each place that tests a result has nodes of its
+// own: the passes keep what they learn about a node with the node.
+fn gives_again(p: Parser*, c: Contract*) -> int32 {
+  var lx: Lexer = p->lx;
+  var cur: Token = p->cur;
+  var prev: Token = p->prev;
+  p->lx = c->test_lx;
+  p->cur = c->test_cur;
+  var made: int32 = parse_binary(p, OR_LEVEL);
+  p->lx = lx;
+  p->cur = cur;
+  p->prev = prev;
+  return made;
 }
 
 // Adds `let r = value`, the test of the result and the node that reads `r`, to `items`.
@@ -1037,7 +1056,7 @@ fn result_items(
   var defs: Vec<BindingNode>;
   defs.push(b);
   items->push(add(p, Node.Def(keep_bindings(p, &defs)), c->gives_at.line, c->gives_at.col));
-  items->push(needs_node(p, c->gives, c->gives_text, true, c->gives_at));
+  items->push(needs_node(p, gives_again(p, c), c->gives_text, true, c->gives_at));
   return name_node(p, c->result, c->gives_at.line, c->gives_at.col);
 }
 
