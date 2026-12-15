@@ -305,20 +305,25 @@ fn value(p: Parser*) -> int32 {
   return made;
 }
 
+// True for a property or an item, which an assignment can fill.
+fn is_slot(p: Parser*, id: int32) -> bool {
+  match (p->ast->nodes.data[id]) {
+    case Member(m): {
+      return true;
+    }
+    case Index(pair): {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
 fn slot_assign(p: Parser*, id: int32) -> bool {
   match (p->ast->nodes.data[id]) {
     case Assign(a): {
-      match (p->ast->nodes.data[a.dest]) {
-        case Member(m): {
-          return true;
-        }
-        case Index(pair): {
-          return true;
-        }
-        default: {
-          return false;
-        }
-      }
+      return is_slot(p, a.dest);
     }
     default: {
       return false;
