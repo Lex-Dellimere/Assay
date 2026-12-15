@@ -1628,6 +1628,22 @@ fn at_word(p: Parser*, word: string) -> bool {
   return at(p, Tk.TIdent) && lexeme(p->src, p->cur) == word;
 }
 
+// The word `big` or `little` that says a byte order, on the line of what came before.
+fn take_order(p: Parser*) -> int32 {
+  if (p->cur.nl) {
+    return ORDER_NONE;
+  }
+  if (at_word(p, "big")) {
+    bump(p);
+    return ORDER_BIG;
+  }
+  if (at_word(p, "little")) {
+    bump(p);
+    return ORDER_LITTLE;
+  }
+  return ORDER_NONE;
+}
+
 fn parse_field_type(p: Parser*, out: Vec<ParamNode>*) -> bool {
   var key: Token = p->cur;
   if (!accept(p, Tk.TIdent)) {
@@ -1644,6 +1660,7 @@ fn parse_field_type(p: Parser*, out: Vec<ParamNode>*) -> bool {
   field.col = key.col;
   field.init = -1;
   field.guard = parse_guard(p);
+  field.order = if (field.guard >= 0) { take_order(p) } else { ORDER_NONE };
   out->push(field);
   return field.guard >= 0;
 }
@@ -1659,6 +1676,7 @@ fn parse_record_type(p: Parser*, node: TypeNode*) -> bool {
   p->soft = p->soft - 1;
   ok = ok && accept(p, Tk.TRBrace);
   node->fields = keep_params(p, &items);
+  node->order = if (ok) { take_order(p) } else { ORDER_NONE };
   return ok;
 }
 
@@ -1668,6 +1686,7 @@ fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
   node->guard = -1;
   node->fields.first = 0;
   node->fields.count = 0;
+  node->order = ORDER_NONE;
   if (accept(p, Tk.TLBrace)) {
     if (!parse_record_type(p, node)) {
       return false;

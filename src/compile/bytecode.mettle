@@ -62,7 +62,7 @@ export const GUARD_TYPE: int32 = 65536;
 // of a `steady` type stays of that type for good. `at` is where its unit `unit` wrote it.
 // A record has `count` fields from `first` in the fields of the program and the objects of
 // its own `shape`. `layout` is the entry in the layouts of the program for a type that lies
-// in bytes, or one of the LAYOUT numbers.
+// in whole bytes, or one of the LAYOUT numbers. `order` is the byte order a record says.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
@@ -81,6 +81,7 @@ export struct TypeDef {
   count: int32;
   shape: int32;
   layout: int32;
+  order: int32;
   tested: bool;
   steady: bool;
 }
@@ -89,11 +90,13 @@ export const LAYOUT_NONE: int32 = -1;
 export const LAYOUT_BUSY: int32 = -2;
 export const LAYOUT_PENDING: int32 = -3;
 
-// A field of a record type: its name, the guard of its type and the type that owns it.
+// A field of a record type: its name, the guard of its type, the type that owns it and the
+// byte order it says.
 export struct RecordField {
   name: int32;
   guard: int32;
   owner: int32;
+  order: int32;
 }
 
 // One step of a layout. A LEAF reads or writes the bits `width` wide at bit `shift` of byte

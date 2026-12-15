@@ -197,6 +197,8 @@ fn project() {
     "layout_straddle",
     "the byte that ends at the field 'a' of header leaves 3 of its 8 bits"
   );
+  failure("layout_order", "header holds u16 length, so say big or little after its braces");
+  failure("layout_order_nested", "inner holds u16 a, so say big or little after its braces");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");

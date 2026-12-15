@@ -81,6 +81,7 @@ fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int
   d.count = 0;
   d.shape = -1;
   d.layout = LAYOUT_PENDING;
+  d.order = ORDER_NONE;
   d.kinds = ALL_KINDS;
   d.at = at;
   d.unit = t->unit;
@@ -173,13 +174,14 @@ fn define_record(t: Typing*, node: TypeNode) {
   for k in 0..node.fields.count {
     var f: ParamNode = t->ast->params.data[node.fields.first + k];
     keys[k] = f.name;
-    prog->fields.push({ name: f.name, guard: field_ref(t, f), owner: node.index });
+    prog->fields.push({ name: f.name, guard: field_ref(t, f), owner: node.index, order: f.order });
     if (k > 0 && has_name(keys.data, k, f.name)) {
       complain(t, place(f.line, f.col), "the field '{text_of(t, f.name)}' is defined twice");
     }
   }
   var d: TypeDef* = &prog->types.data[node.index];
   d->a = GUARD_OBJECT;
+  d->order = node.order;
   d->first = first;
   d->count = node.fields.count;
   d->shape = shape_direct(&prog->shapes, keys.data, node.fields.count);
@@ -208,19 +210,43 @@ fn field_place(t: Typing*, field: int32) -> int32 {
   return t->prog->types.data[owner].at;
 }
 
+// True when a field of another record of the unit has the type `index`, so that the record
+// can take its byte order from where it sits.
+fn used_as_field(t: Typing*, index: int32) -> bool {
+  for k in 0..t->prog->fields.len {
+    var f: RecordField = t->prog->fields.data[k];
+    if (f.owner != index && base_of(t->prog, f.guard) == index) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn fault_text(t: Typing*, fault: LayoutFault) -> string {
+  var f: RecordField = t->prog->fields.data[fault.field];
+  var owner: string = text_of(t, t->prog->types.data[f.owner].name);
+  var name: string = text_of(t, f.name);
+  if (fault.kind == FAULT_UNFILLED) {
+    return "the byte that ends at the field '{name}' of {owner} leaves {fault.bits} of its 8 "
+      + "bits unfilled";
+  }
+  var wide: string = type_text(t->prog, f.guard);
+  return "{owner} holds {wide} {name}, so say big or little after its braces";
+}
+
 // Works out the layout of each type of the unit. A byte that bit fields leave unfilled is an
-// error at the field after which it ends.
+// error, and so is a field wider than a byte in a record that has no byte order and sits in
+// no other record.
 fn define_layouts(t: Typing*) {
   for i in t->own..t->prog->types.len {
     var fault: LayoutFault;
+    fault.kind = FAULT_NONE;
     fault.field = -1;
     fault.bits = 0;
     layout_of(t->prog, i, &fault);
-    if (fault.field >= 0) {
-      var f: RecordField = t->prog->fields.data[fault.field];
-      var owner: string = text_of(t, t->prog->types.data[f.owner].name);
-      complain(t, field_place(t, fault.field), "the byte that ends at the field "
-        + "'{text_of(t, f.name)}' of {owner} leaves {fault.bits} of its 8 bits unfilled");
+    var quiet: bool = fault.kind == FAULT_NEEDS_ORDER && used_as_field(t, i);
+    if (fault.kind != FAULT_NONE && !quiet) {
+      complain(t, field_place(t, fault.field), fault_text(t, fault));
     }
   }
 }
