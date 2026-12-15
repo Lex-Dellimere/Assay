@@ -139,6 +139,14 @@ export struct FitsNode {
 
 // `subjects` holds a Name node for each subject of `when a, b { }`, and is empty for a when
 // that has none.
+// A test that a function holds: `text` is the source of the test. For `gives` the test is on
+// the result, else on the parameters.
+export struct NeedsNode {
+  test: int32;
+  text: int32;
+  gives: bool;
+}
+
 export struct CondNode {
   arms: Span;
   subjects: Span;
@@ -177,6 +185,7 @@ export struct TryNode {
 }
 
 // `pattern` is the Name node of the name to define, or a Pattern node, and then `name` is -1.
+// `open` is set for a value whose kind the kind pass cannot tell from its node.
 export struct BindingNode {
   name: int32;
   pattern: int32;
@@ -184,6 +193,7 @@ export struct BindingNode {
   line: int32;
   col: int32;
   constant: bool;
+  open: bool;
 }
 
 // `[a, b, ...rest]` or `{x, y: py}`, which takes a value apart. Each field holds the pattern
@@ -231,7 +241,8 @@ export enum Node {
   ExprStmt(int32),
   Spawn(int32),
   TypeDecl(int32),
-  Fits(FitsNode)
+  Fits(FitsNode),
+  Needs(NeedsNode)
 }
 
 export struct Ast {

@@ -447,6 +447,10 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
       pick = pick / count;
     }
     var ok: bool = probe(ck, f, &args[0], argc);
+    if (!ok && vm->raised == RAISE_UNMET) {
+      ck->calls = ck->calls - 1;
+      continue;
+    }
     if (!ok && (vm->raised == RAISE_LIMIT || vm->raised == RAISE_SKIP)) {
       return TRY_STOPPED;
     }

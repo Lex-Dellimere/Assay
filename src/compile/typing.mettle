@@ -651,6 +651,7 @@ fn define_value(t: Typing*, at: int32, name: int32, init: int32) -> int32 {
   b.line = place_line(at);
   b.col = place_col(at);
   b.constant = true;
+  b.open = false;
   var span: Span = { first: t->ast->bindings.push(b), count: 1 };
   return node_at(t, Node.Def(span), at);
 }
@@ -787,6 +788,7 @@ fn tested_body(t: Typing*, index: int32, call: int32, pair: bool) -> int32 {
   b.line = place_line(d.at);
   b.col = place_col(d.at);
   b.constant = true;
+  b.open = false;
   var subject: int32 = tested_part(t, d.at, result, pair);
   var checked: int32 = decoded_or_failure(t, d.at, d.maker, result, subject);
   items.push(node_at(t, Node.Def({ first: t->ast->bindings.push(b), count: 1 }), d.at));

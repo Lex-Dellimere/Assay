@@ -46,6 +46,7 @@ export const RAISE_FAULT: int32 = 1;
 export const RAISE_LIMIT: int32 = 2;
 export const RAISE_SKIP: int32 = 3;
 export const RAISE_PARK: int32 = 4;
+export const RAISE_UNMET: int32 = 5;
 
 // `mods` holds a tomb for each module that is not loaded. `fuel` counts down on calls and
 // backward jumps, and `halt` names why it was set to run out. `task` marks the machine of a
@@ -241,6 +242,30 @@ fn brief(vm: Vm*, v: Value) -> string {
     return fail(vm, vm->frames.data[vm->frames.len - 1].ip - 1, msg);
   }
   return fail(vm, inst, msg);
+}
+
+// Fails a test of a function. A parameter test is the fault of the call, so the error points
+// there, and the check pass sets the combination aside when the function is its own call.
+@noinline fn needs_fail(vm: Vm*, inst: Inst*) -> bool {
+  var names: Interner* = &vm->prog->names;
+  var proto: Proto* = proto_of(vm, &vm->frames.data[vm->frames.len - 1]);
+  var who: string = if (proto->name >= 0) { names->text(proto->name) } else { "this function" };
+  var text: string = vm->prog->strings.text(inst->a);
+  if (who[0] == '#') {
+    who = str_slice(who, 1, (int64)who.length - 1);
+  }
+  if (inst->b == 1) {
+    return fail(vm, inst, "the result of {who} breaks {text}");
+  }
+  var asked: bool = vm->checking && vm->frames.len == 2;
+  if (vm->frames.len > 2) {
+    vm->frames.len = vm->frames.len - 1;
+    fail(vm, vm->frames.data[vm->frames.len - 1].ip - 1, "{who} needs {text}");
+  } else {
+    fail(vm, inst, "{who} needs {text}");
+  }
+  vm->raised = if (asked) { RAISE_UNMET } else { RAISE_FAULT };
+  return false;
 }
 
 // Fails a value that a field of a record cannot hold. `field` is its entry in the fields.
@@ -1423,6 +1448,14 @@ fn run_loop(vm: Vm*) -> bool {
         top = top - 1;
         if (!is_true(top[0])) {
           return guard_fail(vm, inst, if (inst->a == 0) { top[-1] } else { bp[inst->a] });
+        }
+      }
+      case Op.Needs: {
+        top = top - 1;
+        if (is_false(top[0])) {
+          return needs_fail(vm, inst);
+        } else if (!is_true(top[0])) {
+          return cond_fail(vm, inst, top[0]);
         }
       }
       case Op.TypeValue: {

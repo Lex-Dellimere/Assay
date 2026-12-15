@@ -115,6 +115,7 @@ fn project() {
   program("describe");
   program("choices");
   program("lists");
+  program("contracts");
   program("choice_words");
   program("sizes");
   program("errors");
@@ -222,6 +223,9 @@ fn project() {
   failure("when_missing_bool", "name does not answer false");
   failure("when_missing_number", "pick does not answer pong");
   failure("when_patterns", "this when has 2 subjects, so each arm needs 2 patterns");
+  failure("where_unmet", "where_unmet.as:9:12: error: clamp needs lo <= hi");
+  failure("gives_broken", "the result of bump breaks r > n");
+  failure("where_condition", "a condition must be true or false, not number");
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("size_record", "the test of frame does not hold for");
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");

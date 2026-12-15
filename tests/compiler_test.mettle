@@ -74,6 +74,10 @@ fn main() -> int32 {
   rejects("alternative of two choices", "type s = a | b; type t = b | c");
   rejects("when with too few patterns", "fn f(a, b) {{ when a, b {{ 1 -> 2 } }");
   compiles("when with subjects", "fn f(a, b) {{ when a, b {{ 1, any -> 2, else -> 3 } }");
+  compiles("where and gives", "fn f(a: int) -> int where a > 0 gives r: r > a {{ a + 1 }");
+  rejects("gives without a name", "fn f(a: int) -> int gives a > 0 {{ a }");
+  rejects("gives without a test", "fn f(a: int) -> int gives r: {{ a }");
+  rejects("where that is no condition", "fn f(a: int) -> int where a {{ a }");
   rejects("unknown item type", "fn f(a: [nat]) {{ a }");
   rejects("map type without values", "fn f(a: [int:]) {{ a }");
   rejects("type that names itself", "type a = b; type b = a");

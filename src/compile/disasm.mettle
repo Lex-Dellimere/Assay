@@ -59,6 +59,9 @@ fn operand_text(p: Program*, inst: Inst) -> string {
     case Op.GuardTest: {
       return "slot {inst.a} by {type_text(p, inst.b)}";
     }
+    case Op.Needs: {
+      return "\"{p->strings.text(inst.a)}\"";
+    }
     case Op.Fits: {
       return "is {type_text(p, inst.b)}";
     }

@@ -729,7 +729,8 @@ struct Infer {
 @noinline fn walk_binding(s: Infer*, bi: int32) -> int32 {
   var b: BindingNode = s->ast->bindings.data[bi];
   s->naming = if (is_fun(s, b.init)) { b.name } else { -1 };
-  return walk(s, b.init);
+  var kind: int32 = walk(s, b.init);
+  return if (b.open) { MAY_UNKNOWN } else { kind };
 }
 
 // The names a node defines go out of sight when it ends. A let keeps its names for the block
@@ -829,6 +830,10 @@ struct Infer {
     case Fits(f): {
       walk(s, f.value);
       kind = MAY_BOOL;
+    }
+    case Needs(n): {
+      need_bool(s, id, n.test, walk(s, n.test));
+      kind = MAY_NIL;
     }
     case Check(v): {
       walk(s, v);

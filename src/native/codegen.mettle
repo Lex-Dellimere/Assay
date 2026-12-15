@@ -549,6 +549,9 @@ fn gen_stmt(g: Gen*, id: int32, d: int32, used: bool) {
         }
       }
     }
+    case Needs(n): {
+      gen_jump(g, n.test, false, g->bail, d);
+    }
     default: {
       gen(g, id, d);
     }

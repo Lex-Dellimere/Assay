@@ -29,7 +29,8 @@ const NAMES: int32 = 2;
 const ROUND: int32 = 4;
 
 // `prev` is the piece before this one and `last` the token before it, which skips comments.
-// `glue` is set when a call or an index may follow `last` with no space.
+// `glue` is set when a call or an index may follow `last` with no space. `test_word` is set
+// while the piece at hand is the word `where` or `gives`.
 struct Format {
   src: string;
   out: Vec<uint8>;
@@ -40,6 +41,7 @@ struct Format {
   last_mark: uint8;
   last_tk: Tk;
   glue: bool;
+  test_word: bool;
   indent: int32;
 }
 
@@ -154,6 +156,9 @@ fn goes_on(f: Format*, tk: Tk, kind: int32, mark: uint8) -> bool {
   if (f->last == NONE || mark == '{') {
     return false;
   }
+  if (f->test_word) {
+    return true;
+  }
   if (kind == DOT || kind == BINARY || joins(tk)) {
     return true;
   }
@@ -264,6 +269,7 @@ fn copy_gap(f: Format*, at: int32, limit: int32, breaks: int32*) -> int32 {
   while (at < limit && (is_blank(src[at]) || src[at] == '#')) {
     if (src[at] == '#') {
       var stop: int32 = comment_end(src, at);
+      f->test_word = false;
       piece(f, Tk.TEof, COMMENT, at, stop, *breaks);
       *breaks = 0;
       at = stop;
@@ -299,6 +305,8 @@ fn trim_end(out: Vec<uint8>*) {
   }
 }
 
+fn is_test_word(word: string) -> bool = word == "where" || word == "gives";
+
 fn layout(src: string) -> string {
   var f: Format;
   var lx: Lexer = lexer_new(src);
@@ -315,6 +323,7 @@ fn layout(src: string) -> string {
     }
     var mark: uint8 = src[at];
     var kind: int32 = kind_of(mark, lx.pos - at, is_value(t.kind), has_operand(&f, breaks));
+    f.test_word = t.kind == Tk.TIdent && is_test_word(lexeme(src, t));
     piece(&f, t.kind, kind, at, lx.pos, breaks);
     track(&f, t.kind, kind, mark);
     at = lx.pos;

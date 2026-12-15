@@ -200,6 +200,7 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     }
     case Op.Pop:
     case Op.FieldGuard:
+    case Op.Needs:
     case Op.GuardTest:
     case Op.AddCheck:
     case Op.CheckEq:
@@ -1401,6 +1402,12 @@ fn item_value(c: Compiler*, id: int32) {
   }
 }
 
+// Runs the test of a function and stops with a fault when it is false.
+fn compile_needs(c: Compiler*, n: NeedsNode, at: int32) {
+  expr(c, n.test);
+  emit(c, Op.Needs, n.text, if (n.gives) { 1 } else { 0 }, at);
+}
+
 // Runs a statement and leaves nothing on the stack.
 fn discard(c: Compiler*, id: int32) {
   if (c->abort) {
@@ -1427,6 +1434,9 @@ fn discard(c: Compiler*, id: int32) {
     }
     case Check(claim): {
       report(c, id, "a check must stand at the top level of a file");
+    }
+    case Needs(n): {
+      compile_needs(c, n, at);
     }
     case Block(items): {
       compile_block(c, id, items, false);
@@ -1999,6 +2009,10 @@ fn expr(c: Compiler*, id: int32) {
     case Fits(f): {
       expr(c, f.value);
       emit(c, Op.Fits, 0, f.ref, at);
+    }
+    case Needs(n): {
+      compile_needs(c, n, at);
+      emit(c, Op.PushNil, 0, 0, at);
     }
     case TypeDecl(t): {
       emit(c, Op.PushNil, 0, 0, at);

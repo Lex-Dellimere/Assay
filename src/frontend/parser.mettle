@@ -32,6 +32,7 @@ struct Parser {
   soft: int32;
   in_arm: bool;
   word: Token;
+  returns: Vec<int32>;
 }
 
 @noinline fn report(p: Parser*, line: int32, col: int32, msg: string) {
@@ -961,7 +962,150 @@ fn parse_params(p: Parser*, close: Tk, out: Span*) -> bool {
   return ok;
 }
 
-// `(name: type = default, ...) -> type { body }` after `fn` and the name.
+// The tests after the result type of a function: `where` on the parameters and `gives` on the
+// result, which `result` names. `at` is the token that starts them.
+struct Contract {
+  needs: int32;
+  needs_text: int32;
+  gives: int32;
+  gives_text: int32;
+  result: int32;
+  at: Token;
+  gives_at: Token;
+}
+
+// Reads a test and keeps its source text.
+fn parse_test(p: Parser*, test: int32*, text: int32*) -> bool {
+  var first: Token = p->cur;
+  *test = parse_binary(p, OR_LEVEL);
+  if (*test < 0) {
+    return false;
+  }
+  var length: int32 = p->prev.start + p->prev.len - first.start;
+  *text = p->ast->strings->intern(str_slice(p->src, (int64)first.start, (int64)length));
+  return true;
+}
+
+fn parse_gives(p: Parser*, c: Contract*) -> bool {
+  c->gives_at = p->cur;
+  bump(p);
+  var name: Token = p->cur;
+  if (!accept(p, Tk.TIdent) || !accept(p, Tk.TColon)) {
+    report_here(p, "expected a name for the result and ':' before its test, as in gives r: r > 0");
+    return false;
+  }
+  c->result = name_id(p, name);
+  return parse_test(p, &c->gives, &c->gives_text);
+}
+
+fn parse_contract(p: Parser*, c: Contract*) -> bool {
+  c->needs = -1;
+  c->gives = -1;
+  c->at = p->cur;
+  if (at_word(p, "where")) {
+    bump(p);
+    if (!parse_test(p, &c->needs, &c->needs_text)) {
+      return false;
+    }
+  }
+  return !at_word(p, "gives") || parse_gives(p, c);
+}
+
+fn needs_node(p: Parser*, test: int32, text: int32, gives: bool, at: Token) -> int32 {
+  return add(p, Node.Needs({ test: test, text: text, gives: gives }), at.line, at.col);
+}
+
+// Adds `let r = value`, the test of the result and the node that reads `r`, to `items`.
+fn result_items(
+  p: Parser*,
+  c: Contract*,
+  value: int32,
+  body: bool,
+  items: Vec<int32>*
+) -> int32 {
+  var b: BindingNode;
+  var init: int32 = if (value >= 0) { value } else { add(p, Node.NilLit, c->gives_at.line, c->gives_at.col) };
+  b.name = c->result;
+  b.pattern = name_node(p, c->result, c->gives_at.line, c->gives_at.col);
+  b.init = init;
+  b.line = c->gives_at.line;
+  b.col = c->gives_at.col;
+  b.constant = true;
+  b.open = body;
+  var defs: Vec<BindingNode>;
+  defs.push(b);
+  items->push(add(p, Node.Def(keep_bindings(p, &defs)), c->gives_at.line, c->gives_at.col));
+  items->push(needs_node(p, c->gives, c->gives_text, true, c->gives_at));
+  return name_node(p, c->result, c->gives_at.line, c->gives_at.col);
+}
+
+// Turns `return v` into a block that tests `v` and returns it.
+fn guard_return(p: Parser*, c: Contract*, id: int32) {
+  var items: Vec<int32>;
+  match (p->ast->nodes.data[id]) {
+    case Ret(value): {
+      var read: int32 = result_items(p, c, value, false, &items);
+      var line: int32 = p->ast->lines.data[id];
+      items.push(add(p, Node.Ret(read), line, p->ast->cols.data[id]));
+      p->ast->nodes.data[id] = Node.Block(keep_links(p, &items));
+    }
+    default: { }
+  }
+}
+
+// True for a block whose last statement is a `return`, which gives the value of the body.
+fn ends_in_return(p: Parser*, body: int32) -> bool {
+  match (p->ast->nodes.data[body]) {
+    case Block(items): {
+      if (items.count == 0) {
+        return false;
+      }
+      match (p->ast->nodes.data[p->ast->links.data[items.first + items.count - 1]]) {
+        case Ret(value): {
+          return true;
+        }
+        default: {
+          return false;
+        }
+      }
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// Adds the body, which gives the value of the function, with the test of that value if the
+// body ends in a value and the function has one.
+fn body_items(p: Parser*, c: Contract*, body: int32, items: Vec<int32>*) {
+  if (c->gives < 0) {
+    items->push(add(p, Node.ExprStmt(body), c->at.line, c->at.col));
+  } else if (ends_in_return(p, body)) {
+    items->push(body);
+  } else {
+    var read: int32 = result_items(p, c, body, true, items);
+    items->push(add(p, Node.ExprStmt(read), c->gives_at.line, c->gives_at.col));
+  }
+}
+
+// The body of a function with its tests: the test on the parameters, the body with its value
+// tested, and in each `return` the value that it gives tested.
+fn apply_contract(p: Parser*, c: Contract*, body: int32, mark: int32) -> int32 {
+  var items: Vec<int32>;
+  if (c->needs >= 0) {
+    items.push(needs_node(p, c->needs, c->needs_text, false, c->at));
+  }
+  body_items(p, c, body, &items);
+  for i in mark..p->returns.len {
+    if (c->gives >= 0) {
+      guard_return(p, c, p->returns.data[i]);
+    }
+  }
+  return add(p, Node.Block(keep_links(p, &items)), c->at.line, c->at.col);
+}
+
+// `(name: type = default, ...) -> type where test gives name: test { body }` after `fn` and
+// the name.
 fn parse_function(p: Parser*, open: Token) -> int32 {
   var node: FunNode;
   node.result = -1;
@@ -981,10 +1125,16 @@ fn parse_function(p: Parser*, open: Token) -> int32 {
     node.result = parse_guard(p);
     ok = node.result >= 0;
   }
-  if (!ok) {
+  var c: Contract;
+  if (!ok || !parse_contract(p, &c)) {
     return -1;
   }
+  var mark: int32 = p->returns.len;
   node.body = parse_body(p, true);
+  if (node.body >= 0 && (c.needs >= 0 || c.gives >= 0)) {
+    node.body = apply_contract(p, &c, node.body, mark);
+  }
+  p->returns.len = mark;
   if (node.body < 0) {
     return -1;
   }
@@ -1012,6 +1162,7 @@ fn parse_fn_statement(p: Parser*) -> int32 {
   b.line = name.line;
   b.col = name.col;
   b.constant = true;
+  b.open = false;
   b.init = parse_function(p, open);
   if (b.init < 0) {
     return -1;
@@ -1470,6 +1621,7 @@ fn bind_subjects(
     b.line = open.line;
     b.col = open.col;
     b.constant = true;
+    b.open = false;
     bound.push(b);
   }
   if (bound.len == 0) {
@@ -1646,7 +1798,9 @@ fn parse_return(p: Parser*) -> int32 {
   if (made < 0 || !end_statement(p, "this return")) {
     return -1;
   }
-  return add(p, Node.Ret(made), open.line, open.col);
+  var id: int32 = add(p, Node.Ret(made), open.line, open.col);
+  p->returns.push(id);
+  return id;
 }
 
 // The value after `try`. A block is read as a statement, so `valued` decides its value.
@@ -2131,6 +2285,7 @@ fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {
   b.line = key.line;
   b.col = key.col;
   b.constant = constant;
+  b.open = false;
   b.init = value(p);
   if (b.init < 0) {
     return false;

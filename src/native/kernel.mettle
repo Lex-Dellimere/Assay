@@ -474,6 +474,9 @@ fn stmt(s: Scan*, id: int32, d: int32) -> int32 {
     case Check(claim): {
       return K_NO;
     }
+    case Needs(n): {
+      return if (value(s, n.test, d) == K_BOOL) { K_NIL } else { K_NO };
+    }
     default: {
       k = value(s, id, d);
     }
