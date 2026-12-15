@@ -168,6 +168,7 @@ fn project() {
   example("sort");
   example("words");
   example("average");
+  example("packet");
 
   formatted("messy");
 
@@ -209,6 +210,7 @@ fn project() {
   failure("describe_decode_text", "header.decode: the argument must be a string, not number");
   failure("law_hostile", "the law of pick breaks: decode of the bytes ff faults");
   failure("behaviour_other", "object has no property 'norm'");
+  failure("record_test", "the test of range does not hold for range {{ low: 3, high: 1 }");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");

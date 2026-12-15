@@ -175,6 +175,63 @@ A function with no types on its parameters is not tried, so its mistakes show on
 line runs. `assay -c file.as` runs the load and the check and prints how many functions it
 tried.
 
+## Describing data
+
+A record type names its fields and their types. A record is made with the name of its type.
+
+```assay
+type point = { x: num, y: num }
+
+let p = point { x: 1, y: 2 }
+p.x = 5
+print(p, p == point { x: 5, y: 2 })
+```
+
+A field that is missing, extra or of the wrong type is an error that names the field. A
+function written beside the type becomes a method of it when its first parameter has the type of
+the record.
+
+```assay
+type point = { x: num, y: num }
+
+fn norm(v: point) -> num { v.x * v.x + v.y * v.y }
+
+print(point { x: 3, y: 4 }.norm())
+```
+
+The types `u8 u16 u32 i8 i16 i32 f32 f64` and the bit fields `u1` to `u7` also say how a value
+lies in bytes. A record of such types has a layout, and the word `big` or `little` after its
+braces says the byte order.
+
+```assay
+let bytes = import "bytes"
+
+type kind = u8 where it < 4
+type header = { version: u4, flags: u4, kind: kind, length: u16 } big
+
+let wire = header.encode(header { version: 1, flags: 0, kind: 2, length: 300 })
+print(header.size, bytes.hex(wire))
+print(header.decode(wire))
+```
+
+The name of a type in an expression gives its description. `header.size` is the number of bytes,
+`header.fields` lists the names of the fields, and `header.encode` and `header.decode` turn
+values into bytes and back. Bytes of the wrong size fail with the data `"size"`, and a field that
+breaks its type fails with the data `"range"`.
+
+```mermaid
+flowchart LR
+  desc["type header = { ... } big"] ==> check["tests of each value"]
+  desc ==> enc["header.encode"]
+  desc ==> dec["header.decode"]
+  desc ==> laws["laws proved before the run"]
+```
+
+Before the program runs, the check pass proves for each type with a layout that
+`decode(encode(v)) == v` on small values, and that `decode` of hostile bytes gives a value of the
+type or fails and never faults. The [packet example](../examples/packet.as) puts a header, a
+message kind and a method together.
+
 ## Errors
 
 An error is one of two kinds.

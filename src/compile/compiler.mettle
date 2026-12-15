@@ -854,6 +854,9 @@ fn compile_record(c: Compiler*, id: int32, lit: RecordNode) {
     emit_field_guard(c, f.guard, 0, d.first + k + 1, place(given.line, given.col));
   }
   emit(c, Op.MakeObject, d.shape, 0, at);
+  if (d.tested) {
+    emit_field_guard(c, type_ref(index, false), 0, -1, at);
+  }
 }
 
 fn compile_cond(c: Compiler*, id: int32, cn: CondNode) {
@@ -1101,7 +1104,7 @@ fn compile_jump(c: Compiler*, id: int32, value: int32, is_break: bool) {
 }
 
 // Emits the call of the hidden function `maker` on a value and the test of its answer. nil
-// passes a type that takes it. A `field` above 0 is 1 plus the record field the value is for.
+// passes a type that takes it. A `field` above 0 is 1 plus the record field the value is for, and -1 stands for a whole record.
 fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, field: int32, at: int32) {
   var value: int32 = slot;
   var skip = -1;

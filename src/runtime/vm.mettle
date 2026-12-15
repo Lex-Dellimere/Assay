@@ -225,6 +225,9 @@ fn brief(vm: Vm*, v: Value) -> string {
   if (inst->c > 0) {
     return field_fail(vm, inst, inst->c - 1, v);
   }
+  if (inst->c < 0) {
+    return fail(vm, inst, "the test of {want} does not hold for {brief(vm, v)}");
+  }
   if (inst->a == 0) {
     return fail(vm, inst, "the result of {who} must be {want}, not {brief(vm, v)}");
   }
