@@ -114,5 +114,5 @@ than Node in six. [docs/benchmarks.md](docs/benchmarks.md) has every program and
 
 ## License
 
-Assay is a rewrite of [Lepton-Lang](https://github.com/DrkWithT/Lepton-Lang) by DrkWithT. That
+Assay started as a rewrite of [Lepton-Lang](https://github.com/DrkWithT/Lepton-Lang) by DrkWithT. That
 repository has no license file, and this one has none.
