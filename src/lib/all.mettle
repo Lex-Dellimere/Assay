@@ -3,6 +3,7 @@ import "../compile/bytecode";
 import "../runtime/natives";
 import "list";
 import "math";
+import "regex";
 import "sys";
 import "text";
 
@@ -21,6 +22,7 @@ export fn natives_all(p: Program*) {
   p->modules.data[array].source = ARRAY_TEXT;
   p->modules.data[array].triggers = "sort map filter fold each any all";
   natives_math(p);
+  natives_regex(p);
   natives_sys(p);
   var json: int32 = natives_json(p);
   p->modules.data[json].source = JSON_TEXT;

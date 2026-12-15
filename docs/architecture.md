@@ -8,7 +8,7 @@ dependency on a C library.
 ```mermaid
 flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
-  lib["lib/<br/>string, array, map, math,<br/>io, fs, time, os, json"] ==> runtime
+  lib["lib/<br/>string, array, map, math,<br/>io, fs, time, os, json, regex"] ==> runtime
   compile["compile/<br/>bytecode, compiler, disasm"] ==> frontend & runtime
   frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common
   runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common

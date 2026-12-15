@@ -8,7 +8,7 @@ flowchart LR
   builtins["built in functions<br/>assert printf fmt str num type error"]
   always["always visible"] ==> builtins
   always ==> methods["methods<br/>string, array, map"]
-  import["import \"name\""] ==> math & io & fs & time & os & json
+  import["import \"name\""] ==> math & io & fs & time & os & json & regex
 ```
 
 - [Built in functions](builtins.md)
@@ -21,6 +21,7 @@ flowchart LR
 - [time](time.md)
 - [os](os.md)
 - [json](json.md)
+- [regex](regex.md)
 
 A library function that gets an argument of the wrong kind raises a fault, which ends the
 program. A function that depends on the world outside the program raises a failure when that

@@ -366,9 +366,9 @@ with a caret under the column, and one line for each active call.
 
 ## Modules
 
-`import "name"` gives a built in module when `name` is one of `string`, `array`, `map`, `math`,
-`io`, `fs`, `time`, `os` and `json`. Any other name is a path to a file, relative to the file
-that imports it, with `.as` added when it is missing.
+`import "name"` gives a built in module when `name` is one of the [library](lib/README.md).
+Any other name is a path to a file, relative to the file that imports it, with `.as` added
+when it is missing.
 
 - A module file runs once, the first time a program reaches an import of it. Each later import
   gives the same value.

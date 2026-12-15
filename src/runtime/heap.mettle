@@ -64,6 +64,7 @@ export struct Heap {
   string_trait: int32;
   map_trait: int32;
   error_shape: int32;
+  regexes: rawptr;
   max_bytes: int64;
   strs: Vec<HStr>;
   free_strs: Vec<int32>;
@@ -107,6 +108,7 @@ export fn heap_new() -> Heap {
   h.string_trait = -1;
   h.map_trait = -1;
   h.error_shape = -1;
+  h.regexes = 0;
   h.max_bytes = NO_LIMIT;
   return h;
 }
