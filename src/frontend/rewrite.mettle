@@ -1,0 +1,368 @@
+// Turns a tree of the syntax with `;` into the tree the syntax by line gives for the same
+// program: a loop with a step becomes a loop that ends its body with the step, and printf
+// and fmt become print and strings that hold values.
+import "std/conv";
+import "std/io";
+import "ast";
+import "../common/interner";
+import "../common/vec";
+
+struct Rewrite {
+  ast: Ast*;
+  prints: bool;
+  refused: int32;
+}
+
+fn refuse(rw: Rewrite*, id: int32, what: string) {
+  rw->refused = rw->refused + 1;
+  println_err("line {rw->ast->lines.data[id]}: convert by hand: {what}");
+}
+
+fn is_nil_node(rw: Rewrite*, id: int32) -> bool {
+  match (rw->ast->nodes.data[id]) {
+    case NilLit: {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn link_of(rw: Rewrite*, items: Span, i: int32) -> int32 {
+  return rw->ast->links.data[items.first + i];
+}
+
+fn walk_span(rw: Rewrite*, items: Span, step: int32) {
+  for i in 0..items.count {
+    walk(rw, link_of(rw, items, i), step);
+  }
+}
+
+// A statement made here has line 0, which says that no source text stands for it.
+fn made(rw: Rewrite*, n: Node) -> int32 {
+  return rw->ast->add(n, 0, 0);
+}
+
+// `continue` in a loop with a step becomes `{ step; continue }`.
+fn walk_continue(rw: Rewrite*, id: int32, value: int32, step: int32) {
+  if (!is_nil_node(rw, value)) {
+    refuse(rw, id, "a continue with a value");
+    return;
+  }
+  if (step < 0) {
+    return;
+  }
+  var items: Vec<int32>;
+  items.push(made(rw, Node.ExprStmt(step)));
+  items.push(made(rw, Node.Continue(value)));
+  rw->ast->nodes.data[id] = Node.Block(rw->ast->link(&items));
+  items.release();
+}
+
+// Moves the step of a loop to the end of its body.
+fn walk_loop(rw: Rewrite*, id: int32, lp: LoopNode, outer: int32) {
+  walk(rw, lp.check, outer);
+  walk(rw, lp.update, outer);
+  if (!is_nil_node(rw, lp.init)) {
+    refuse(rw, id, "a loop with a first value");
+    return;
+  }
+  if (is_nil_node(rw, lp.update)) {
+    walk(rw, lp.body, -1);
+    return;
+  }
+  walk(rw, lp.body, lp.update);
+  var items: Vec<int32>;
+  match (rw->ast->nodes.data[lp.body]) {
+    case Block(old): {
+      for i in 0..old.count {
+        items.push(link_of(rw, old, i));
+      }
+    }
+    default: { }
+  }
+  items.push(made(rw, Node.ExprStmt(lp.update)));
+  rw->ast->nodes.data[lp.body] = Node.Block(rw->ast->link(&items));
+  items.release();
+  var plain: LoopNode = lp;
+  plain.update = made(rw, Node.NilLit);
+  rw->ast->nodes.data[id] = Node.Loop(plain);
+}
+
+fn walk_fields(rw: Rewrite*, fields: Span, step: int32) {
+  for i in 0..fields.count {
+    walk(rw, rw->ast->fields.data[fields.first + i].value, step);
+  }
+}
+
+fn walk_fun(rw: Rewrite*, f: FunNode) {
+  for i in 0..f.params.count {
+    var init: int32 = rw->ast->params.data[f.params.first + i].init;
+    if (init >= 0) {
+      walk(rw, init, -1);
+    }
+  }
+  walk(rw, f.body, -1);
+}
+
+fn walk_cond(rw: Rewrite*, cn: CondNode, step: int32) {
+  for i in 0..cn.arms.count {
+    var arm: ArmNode = rw->ast->arms.data[cn.arms.first + i];
+    if (arm.check >= 0) {
+      walk(rw, arm.check, step);
+    }
+    walk(rw, arm.body, step);
+  }
+}
+
+fn walk_for(rw: Rewrite*, f: ForNode, step: int32) {
+  walk(rw, f.seq, step);
+  if (f.stop >= 0) {
+    walk(rw, f.stop, step);
+  }
+  walk(rw, f.body, -1);
+}
+
+fn walk_def(rw: Rewrite*, bindings: Span, step: int32) {
+  for i in 0..bindings.count {
+    walk(rw, rw->ast->bindings.data[bindings.first + i].init, step);
+  }
+}
+
+// Visits a node and the nodes under it. `step` is the step of the loop a `continue` here
+// belongs to, or -1 when that loop has none.
+fn walk(rw: Rewrite*, id: int32, step: int32) {
+  var node: Node = rw->ast->nodes.data[id];
+  match (node) {
+    case Interp(parts): {
+      walk_span(rw, parts, step);
+    }
+    case ArrayLit(items): {
+      walk_span(rw, items, step);
+    }
+    case MapLit(items): {
+      walk_span(rw, items, step);
+    }
+    case ObjectLit(o): {
+      walk_fields(rw, o.fields, step);
+    }
+    case FunLit(f): {
+      walk_fun(rw, f);
+    }
+    case Member(m): {
+      walk(rw, m.target, step);
+    }
+    case Index(pair): {
+      walk(rw, pair.a, step);
+      walk(rw, pair.b, step);
+    }
+    case Call(call): {
+      walk(rw, call.callee, step);
+      walk_span(rw, call.args, step);
+    }
+    case Unary(u): {
+      walk(rw, u.inner, step);
+    }
+    case Binary(b): {
+      walk(rw, b.lhs, step);
+      walk(rw, b.rhs, step);
+    }
+    case Assign(a): {
+      walk(rw, a.dest, step);
+      walk(rw, a.src, step);
+    }
+    case Cond(cn): {
+      walk_cond(rw, cn, step);
+    }
+    case Loop(lp): {
+      walk_loop(rw, id, lp, step);
+    }
+    case For(f): {
+      walk_for(rw, f, step);
+    }
+    case Try(t): {
+      walk(rw, t.body, step);
+      walk(rw, t.handler, step);
+    }
+    case Check(claim): {
+      walk(rw, claim, step);
+    }
+    case Break(v): {
+      walk(rw, v, step);
+    }
+    case Continue(v): {
+      walk_continue(rw, id, v, step);
+    }
+    case Ret(v): {
+      walk(rw, v, step);
+    }
+    case Def(bindings): {
+      walk_def(rw, bindings, step);
+    }
+    case Block(items): {
+      walk_span(rw, items, step);
+    }
+    case ExprStmt(e): {
+      walk(rw, e, step);
+    }
+    case Spawn(call): {
+      walk(rw, call, step);
+    }
+    default: { }
+  }
+}
+
+fn count_marks(text: string) -> int32 {
+  var n = 0;
+  for i in 0..text.length {
+    if (text[i] == '?') {
+      n = n + 1;
+    }
+  }
+  return n;
+}
+
+// True for a format of marks with one space between them, such as "? ? ?".
+fn only_marks(text: string) -> bool {
+  for i in 0..text.length {
+    var want: uint8 = if (i % 2 == 0) { '?' } else { ' ' };
+    if (text[i] != want) {
+      return false;
+    }
+  }
+  return text.length % 2 == 1;
+}
+
+// A string that holds the arguments where the format has its marks.
+fn string_of(rw: Rewrite*, format: string, args: Span) -> int32 {
+  var parts: Vec<int32>;
+  var start: int64 = 0;
+  var next = 1;
+  for i in 0..format.length + 1 {
+    if (i == format.length || format[i] == '?') {
+      if (i > start) {
+        var piece: string = str_slice(format, start, i - start);
+        parts.push(made(rw, Node.StrLit(rw->ast->strings->intern(piece))));
+      }
+      if (i < format.length) {
+        parts.push(link_of(rw, args, next));
+        next = next + 1;
+      }
+      start = i + 1;
+    }
+  }
+  var span: Span = rw->ast->link(&parts);
+  parts.release();
+  if (args.count == 1) {
+    return made(rw, Node.StrLit(rw->ast->strings->intern(format)));
+  }
+  return made(rw, Node.Interp(span));
+}
+
+fn call_of(rw: Rewrite*, name: string, args: Vec<int32>*) -> Node {
+  var call: CallNode;
+  call.callee = made(rw, Node.Name(rw->ast->names->intern(name)));
+  call.args = rw->ast->link(args);
+  args->release();
+  return Node.Call(call);
+}
+
+// printf("a ?\n", x) becomes print("a {x}"), and printf("? ?\n", x, y) print(x, y).
+fn rewrite_printf(rw: Rewrite*, id: int32, format: string, args: Span) {
+  var n: int64 = (int64)format.length;
+  if (n == 0 || format[n - 1] != '\n') {
+    refuse(rw, id, "a printf that ends without a line break");
+    return;
+  }
+  var line: string = str_slice(format, 0, n - 1);
+  var shown: Vec<int32>;
+  if (only_marks(line)) {
+    for i in 1..args.count {
+      shown.push(link_of(rw, args, i));
+    }
+  } else if (line.length > 0) {
+    shown.push(string_of(rw, line, args));
+  }
+  rw->ast->nodes.data[id] = call_of(rw, "print", &shown);
+}
+
+// fmt("a ?", x) becomes "a {x}", and fmt("?", x) str(x).
+fn rewrite_fmt(rw: Rewrite*, id: int32, format: string, args: Span) {
+  if (format == "?") {
+    var shown: Vec<int32>;
+    shown.push(link_of(rw, args, 1));
+    rw->ast->nodes.data[id] = call_of(rw, "str", &shown);
+    return;
+  }
+  var text: int32 = string_of(rw, format, args);
+  rw->ast->nodes.data[id] = rw->ast->nodes.data[text];
+}
+
+// The name a call names when it is printf or fmt: 1 or 2, and 0 for any other call.
+fn print_kind(rw: Rewrite*, call: CallNode) -> int32 {
+  match (rw->ast->nodes.data[call.callee]) {
+    case Name(name): {
+      var text: string = rw->ast->names->text(name);
+      if (text == "printf") {
+        return 1;
+      }
+      return if (text == "fmt") { 2 } else { 0 };
+    }
+    default: {
+      return 0;
+    }
+  }
+}
+
+fn rewrite_call(rw: Rewrite*, id: int32, call: CallNode) {
+  var kind: int32 = print_kind(rw, call);
+  if (kind == 0) {
+    return;
+  }
+  var format = "";
+  var literal = false;
+  if (call.args.count > 0) {
+    match (rw->ast->nodes.data[link_of(rw, call.args, 0)]) {
+      case StrLit(s): {
+        format = rw->ast->strings->text(s);
+        literal = true;
+      }
+      default: { }
+    }
+  }
+  if (!literal || count_marks(format) != call.args.count - 1) {
+    refuse(rw, id, "a printf or fmt whose format is not plain");
+  } else if (kind == 1) {
+    rewrite_printf(rw, id, format, call.args);
+  } else {
+    rewrite_fmt(rw, id, format, call.args);
+  }
+}
+
+fn rewrite_prints(rw: Rewrite*) {
+  var count: int32 = rw->ast->nodes.len;
+  for id in 0..count {
+    match (rw->ast->nodes.data[id]) {
+      case Call(call): {
+        rewrite_call(rw, id, call);
+      }
+      default: { }
+    }
+  }
+}
+
+// Level 1 rewrites the loops and level 2 the prints as well. Returns the count of places
+// it left for a hand.
+export fn rewrite_tree(ast: Ast*, level: int32) -> int32 {
+  var rw: Rewrite;
+  rw.ast = ast;
+  rw.refused = 0;
+  for i in 0..ast->roots.count {
+    walk(&rw, ast->links.data[ast->roots.first + i], -1);
+  }
+  if (level >= 2) {
+    rewrite_prints(&rw);
+  }
+  return rw.refused;
+}

@@ -10,7 +10,9 @@ import "../common/interner";
 import "../common/near";
 import "../native/codegen";
 import "../native/kernel";
+import "../frontend/grammar";
 import "../frontend/parser";
+import "../frontend/rewrite";
 import "../runtime/shape";
 import "../runtime/value";
 import "../common/vec";
@@ -143,7 +145,12 @@ fn nearest(c: Compiler*, name: int32, words: string) -> string {
 }
 
 @noinline fn unresolved(c: Compiler*, id: int32, name: int32) {
-  report(c, id, "unknown name '{name_text(c, name)}'{nearest(c, name, "")}");
+  var instead: string = borrowed_word(name_text(c, name));
+  if (instead.length > 0 && c->prog->lines) {
+    report(c, id, "Assay has no '{name_text(c, name)}': write {instead}");
+  } else {
+    report(c, id, "unknown name '{name_text(c, name)}'{nearest(c, name, "")}");
+  }
 }
 
 fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
@@ -481,6 +488,34 @@ fn assign_to_op(op: AssignOp) -> Op = switch (op) {
   default: Op.Mod,
 };
 
+fn is_nil_literal(c: Compiler*, id: int32) -> bool {
+  match (c->ast->nodes.data[id]) {
+    case NilLit: {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// `x == nil` and `x != nil` test the value with one instruction. Returns false for any
+// other comparison.
+fn compile_nil_test(c: Compiler*, b: BinaryNode, at: int32) -> bool {
+  if (is_nil_literal(c, b.rhs)) {
+    expr(c, b.lhs);
+  } else if (is_nil_literal(c, b.lhs)) {
+    expr(c, b.rhs);
+  } else {
+    return false;
+  }
+  emit(c, Op.IsNil, 0, 0, at);
+  if (b.op == BinOp.OpNe) {
+    emit(c, Op.Not, 0, 0, at);
+  }
+  return true;
+}
+
 fn compile_binary(c: Compiler*, id: int32, b: BinaryNode) {
   var at: int32 = place_of(c, id);
   if (b.op == BinOp.OpAnd || b.op == BinOp.OpOr || b.op == BinOp.OpCoalesce) {
@@ -495,6 +530,9 @@ fn compile_binary(c: Compiler*, id: int32, b: BinaryNode) {
     var j: int32 = emit(c, jump_op, 0, 0, at);
     expr(c, b.rhs);
     patch(c, j);
+    return;
+  }
+  if ((b.op == BinOp.OpEq || b.op == BinOp.OpNe) && compile_nil_test(c, b, at)) {
     return;
   }
   expr(c, b.lhs);
@@ -837,8 +875,10 @@ fn compile_loop(c: Compiler*, id: int32, lp: LoopNode) {
   var exit_jump: int32 = emit(c, Op.JumpIfFalse, 0, 0, at);
   discard(c, lp.body);
   var update_at: int32 = here(c);
-  expr(c, lp.update);
-  emit(c, Op.Pop, 0, 0, at);
+  if (!is_nil_literal(c, lp.update)) {
+    expr(c, lp.update);
+    emit(c, Op.Pop, 0, 0, at);
+  }
   emit(c, Op.Jump, head, 1, at);
   patch(c, exit_jump);
   leave_loop(c, update_at, at);
@@ -1994,12 +2034,27 @@ fn declare_roots(c: Compiler*, keep: bool) {
   }
 }
 
+// Parses a unit with the parser of its syntax.
+fn parse_unit(prog: Program*, u: Unit, module: int32, ast: Ast*) -> bool {
+  var builtin: bool = module >= 0 && module < prog->builtin_count;
+  if (prog->lines && !builtin) {
+    return parse_lines(u.name, u.src, ast);
+  }
+  if (!parse(u.name, u.src, ast)) {
+    return false;
+  }
+  if (prog->rewrite > 0 && !builtin) {
+    rewrite_tree(ast, prog->rewrite);
+  }
+  return true;
+}
+
 // Parses and compiles a unit to a function that returns the value of its last statement.
 // Returns the function, or -1 when the unit has errors.
 fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -> int32 {
   var ast: Ast = ast_new(&prog->names, &prog->strings);
   var u: Unit = prog->units.data[unit];
-  if (!parse(u.name, u.src, &ast)) {
+  if (!parse_unit(prog, u, module, &ast)) {
     return -1;
   }
   var c: Compiler;

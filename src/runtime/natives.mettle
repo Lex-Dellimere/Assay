@@ -296,6 +296,21 @@ fn native_printf(c: NativeCall*) -> bool {
   return ok;
 }
 
+// print(a, b) writes the text of each argument with one space between them and a line break.
+fn native_print(c: NativeCall*) -> bool {
+  var out: Vec<uint8>;
+  for i in 0..c->argc {
+    if (i > 0) {
+      out.push(' ');
+    }
+    show_into(c->heap, c->args[i], &out, 0);
+  }
+  out.push('\n');
+  write_whole(get_stdout(), out.data, (int64)out.len);
+  out.release();
+  return true;
+}
+
 fn native_fmt(c: NativeCall*) -> bool {
   var out: Vec<uint8>;
   if (!render(c, &out)) {
@@ -434,6 +449,7 @@ export fn natives_core(p: Program*) {
   module_add(p, "");
   member_fn(p, "assert", &native_assert);
   member_out(p, "printf", &native_printf);
+  member_out(p, "print", &native_print);
   member_fn(p, "fmt", &native_fmt);
   member_fn(p, "str", &native_str);
   member_fn(p, "num", &native_num);

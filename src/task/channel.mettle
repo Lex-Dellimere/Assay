@@ -301,6 +301,26 @@ export fn channel_count(ch: Channel*) -> int32 {
   return n;
 }
 
+// len(x) is the count of a string, an array, a map or the messages that wait in a channel.
+fn native_len(c: NativeCall*) -> bool {
+  var h: Heap* = c->heap;
+  var v: Value = if (c->argc == 1) { c->args[0] } else { v_nil() };
+  var count = 0;
+  if (is_str(v)) {
+    count = str_len(h, v);
+  } else if (is_map(v)) {
+    count = map_size(h, v);
+  } else if (is_array(h, v)) {
+    count = h->objs.data[id_of(v)].item_len;
+  } else if (shared_of(h, v, KIND_CHANNEL) != 0) {
+    count = channel_count((Channel*)shared_of(h, v, KIND_CHANNEL));
+  } else {
+    return bad(c, "cannot take the length of {type_of(h, v)}");
+  }
+  c->out = v_num((float64)count);
+  return true;
+}
+
 fn task_done(c: NativeCall*) -> bool {
   var t: Task* = (Task*)self_shared(c, KIND_TASK);
   if (t == 0) {
@@ -405,6 +425,7 @@ fn task_spawn(c: NativeCall*) -> bool {
 // of task and channel values.
 export fn natives_tasks(p: Program*) {
   member_fn(p, "channel", &native_channel);
+  member_fn(p, "len", &native_len);
   var task: int32 = module_add(p, "task");
   member_task(p, "wait", &task_wait);
   member_fn(p, "done", &task_done);

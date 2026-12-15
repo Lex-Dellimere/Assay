@@ -8,6 +8,9 @@ export struct Lexer {
   line: int32;
   col: int32;
   nest: int32;
+  // The syntax where a statement ends with its line and `#` starts a comment.
+  lines: bool;
+  broke: bool;
 }
 
 const MAX_NEST: int32 = 100;
@@ -19,6 +22,14 @@ export fn lexer_new(src: string) -> Lexer {
   lx.line = 1;
   lx.col = 1;
   lx.nest = 0;
+  lx.lines = false;
+  lx.broke = false;
+  return lx;
+}
+
+export fn lexer_by_line(src: string) -> Lexer {
+  var lx: Lexer = lexer_new(src);
+  lx.lines = true;
   return lx;
 }
 
@@ -38,6 +49,7 @@ fn advance(lx: Lexer*) {
   if (peek(lx, 0) == '\n') {
     lx->line = lx->line + 1;
     lx->col = 1;
+    lx->broke = true;
   } else {
     lx->col = lx->col + 1;
   }
@@ -105,6 +117,7 @@ export fn hex_value(c: int32) -> int32 {
   t.value = 0;
   t.real = 0.0;
   t.escaped = false;
+  t.nl = false;
   return t;
 }
 
@@ -128,6 +141,19 @@ fn keyword(text: string) -> Tk {
   return word_kind(KEYWORDS, Tk.TKwDef, text, Tk.TIdent);
 }
 
+// The words of the syntax by line that the table above lacks, in the order of their kinds.
+const LINE_WORDS: string[7] = ["let", "fn", "when", "return", "and", "or", "not"];
+
+fn gone_word(kind: Tk) -> bool {
+  return kind == Tk.TKwDef || kind == Tk.TKwFun || kind == Tk.TKwCond || kind == Tk.TKwLoop
+    || kind == Tk.TKwRet;
+}
+
+fn line_word(text: string) -> Tk {
+  var kind: Tk = word_kind(LINE_WORDS, Tk.TKwLet, text, keyword(text));
+  return if (gone_word(kind)) { Tk.TIdent } else { kind };
+}
+
 export fn lexeme(src: string, t: Token) -> string {
   return str_slice(src, (int64)t.start, (int64)t.len);
 }
@@ -140,7 +166,7 @@ fn lex_word(lx: Lexer*) -> Token {
     advance(lx);
   }
   var t: Token = make(lx, Tk.TIdent, start, line, col);
-  t.kind = keyword(lexeme(lx->src, t));
+  t.kind = if (lx->lines) { line_word(lexeme(lx->src, t)) } else { keyword(lexeme(lx->src, t)) };
   return t;
 }
 
@@ -235,7 +261,7 @@ fn lex_number(lx: Lexer*) -> Token {
 fn scan_escape(lx: Lexer*) -> bool {
   advance(lx);
   var c: int32 = peek(lx, 0);
-  if (is_escape_letter(c)) {
+  if (is_escape_letter(c) || (lx->lines && c == '{')) {
     advance(lx);
     return true;
   }
@@ -286,8 +312,12 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
   var col: int32 = lx->col;
   var depth = 1;
   var why = 4;
+  var open: Tk = if (lx->lines) { Tk.TLBrace } else { Tk.TLParen };
+  var close: Tk = if (lx->lines) { Tk.TRBrace } else { Tk.TRParen };
   advance(lx);
-  advance(lx);
+  if (!lx->lines) {
+    advance(lx);
+  }
   if (lx->nest < MAX_NEST) {
     lx->nest = lx->nest + 1;
     while (depth > 0) {
@@ -295,9 +325,9 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
       if (t->kind == Tk.TEof || t->kind == Tk.TError) {
         break;
       }
-      if (t->kind == Tk.TLParen) {
+      if (t->kind == open) {
         depth = depth + 1;
-      } else if (t->kind == Tk.TRParen) {
+      } else if (t->kind == close) {
         depth = depth - 1;
       }
     }
@@ -314,6 +344,14 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
   *t = make(lx, Tk.TError, start, line, col);
   t->value = why;
   return false;
+}
+
+// True where a value starts inside a string: at `{`, or at `\(` in the syntax with `;`.
+fn starts_value(lx: Lexer*, c: int32) -> bool {
+  if (lx->lines) {
+    return c == '{';
+  }
+  return c == '\\' && peek(lx, 1) == '(';
 }
 
 fn lex_string(lx: Lexer*) -> Token {
@@ -336,7 +374,7 @@ fn lex_string(lx: Lexer*) -> Token {
       closed = true;
       break;
     }
-    if (c == '\\' && peek(lx, 1) == '(') {
+    if (starts_value(lx, c)) {
       if (!skip_value(lx, &t)) {
         return t;
       }
@@ -458,49 +496,84 @@ fn skip_comment(lx: Lexer*) {
   }
 }
 
-export fn lex_next(lx: Lexer*) -> Token {
-  while (true) {
-    if (at_end(lx)) {
-      var t: Token = make(lx, Tk.TEof, lx->pos, lx->line, lx->col + 1);
-      t.len = 1;
-      return t;
-    }
+fn skip_line(lx: Lexer*) {
+  while (!at_end(lx) && peek(lx, 0) != '\n') {
+    advance(lx);
+  }
+}
+
+fn skip_blanks(lx: Lexer*) {
+  while (!at_end(lx)) {
     var c: int32 = peek(lx, 0);
-    var punct: Tk = punctuation(c);
-    if (punct != Tk.TEof) {
-      var start: int32 = lx->pos;
-      var line: int32 = lx->line;
-      var col: int32 = lx->col;
-      advance(lx);
-      if (punct == Tk.TDot && peek(lx, 0) == '.') {
-        advance(lx);
-        punct = Tk.TDotDot;
-      }
-      return make(lx, punct, start, line, col);
-    }
-    if (c == '`') {
+    if (c == '#' && lx->lines) {
+      skip_line(lx);
+    } else if (c == '`' && !lx->lines) {
       skip_comment(lx);
-    } else if (c == '"') {
-      return lex_string(lx);
-    } else if (c == '\'') {
-      return lex_char(lx);
     } else if (is_blank(c)) {
       advance(lx);
-    } else if (c == '0' && (peek(lx, 1) == 'x' || peek(lx, 1) == 'b')) {
-      return lex_based_int(lx);
-    } else if (is_digit_char(c)) {
-      return lex_number(lx);
-    } else if (is_op_char(c)) {
-      return lex_symbol(lx);
-    } else if (is_word_start(c)) {
-      return lex_word(lx);
     } else {
-      var start: int32 = lx->pos;
-      var line: int32 = lx->line;
-      var col: int32 = lx->col;
-      advance(lx);
-      return make(lx, Tk.TError, start, line, col);
+      return;
     }
   }
-  return make(lx, Tk.TEof, lx->pos, lx->line, lx->col);
+}
+
+fn lex_punct(lx: Lexer*, punct: Tk) -> Token {
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  advance(lx);
+  if (punct == Tk.TDot && peek(lx, 0) == '.') {
+    advance(lx);
+    return make(lx, Tk.TDotDot, start, line, col);
+  }
+  return make(lx, punct, start, line, col);
+}
+
+fn lex_unknown(lx: Lexer*) -> Token {
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  advance(lx);
+  return make(lx, Tk.TError, start, line, col);
+}
+
+fn lex_token(lx: Lexer*) -> Token {
+  if (at_end(lx)) {
+    var t: Token = make(lx, Tk.TEof, lx->pos, lx->line, lx->col + 1);
+    t.len = 1;
+    return t;
+  }
+  var c: int32 = peek(lx, 0);
+  var punct: Tk = punctuation(c);
+  if (punct != Tk.TEof) {
+    return lex_punct(lx, punct);
+  }
+  if (c == '"') {
+    return lex_string(lx);
+  }
+  if (c == '\'') {
+    return lex_char(lx);
+  }
+  if (c == '0' && (peek(lx, 1) == 'x' || peek(lx, 1) == 'b')) {
+    return lex_based_int(lx);
+  }
+  if (is_digit_char(c)) {
+    return lex_number(lx);
+  }
+  if (is_op_char(c)) {
+    return lex_symbol(lx);
+  }
+  if (is_word_start(c)) {
+    return lex_word(lx);
+  }
+  return lex_unknown(lx);
+}
+
+export fn lex_next(lx: Lexer*) -> Token {
+  lx->broke = false;
+  skip_blanks(lx);
+  var nl: bool = lx->broke;
+  var t: Token = lex_token(lx);
+  t.nl = nl;
+  return t;
 }

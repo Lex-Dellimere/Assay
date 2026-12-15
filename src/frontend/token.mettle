@@ -10,7 +10,8 @@ export enum Tk {
   TPlus, TMinus, TStar, TSlash, TPercent,
   TAmp, TCaret, TPipe, TShl, TShr,
   TEqEq, TBangEq, TLt, TLe, TGt, TGe, TAndAnd, TOrOr,
-  TAssign, TPlusEq, TMinusEq, TStarEq, TSlashEq, TPercentEq, TBang, THash, TDotDot
+  TAssign, TPlusEq, TMinusEq, TStarEq, TSlashEq, TPercentEq, TBang, THash, TDotDot,
+  TKwLet, TKwFn, TKwWhen, TKwReturn, TKwAnd, TKwOr, TKwNot
 }
 
 export struct Token {
@@ -22,4 +23,6 @@ export struct Token {
   value: int32;
   real: float64;
   escaped: bool;
+  // A line break lies between the token before and this one.
+  nl: bool;
 }

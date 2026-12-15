@@ -1213,7 +1213,7 @@ fn parse_block(p: Parser*, is_expr: bool) -> int32 {
 }
 
 // What to write in place of a word that other languages use to start a statement.
-@noinline fn borrowed_word(word: string) -> string {
+@noinline fn old_borrowed_word(word: string) -> string {
   if (word == "if" || word == "switch" || word == "match") {
     return "cond {{ test: value, else: value }";
   }
@@ -1244,7 +1244,7 @@ fn parse_expr_stmt(p: Parser*) -> int32 {
   var braced: bool = open.kind == Tk.TKwTry && p->prev.kind == Tk.TRBrace;
   if (!accept(p, Tk.TSemi) && !braced) {
     var word: string = if (open.kind == Tk.TIdent) { lexeme(p->src, open) } else { "" };
-    var instead: string = borrowed_word(word);
+    var instead: string = old_borrowed_word(word);
     if (instead.length > 0) {
       report(p, open.line, open.col, "Assay has no '{word}': write {instead}");
     } else {

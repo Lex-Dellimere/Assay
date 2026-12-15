@@ -88,3 +88,29 @@ export fn near_words(n: Near*, words: string) {
 export fn near_hint(n: Near*) -> string {
   return if (n->best.length > 0) { ", did you mean '{n->best}'?" } else { "" };
 }
+
+// What to write in place of a word that other languages use, or "" for any other word.
+export fn borrowed_word(word: string) -> string {
+  if (word == "if" || word == "switch" || word == "match" || word == "cond") {
+    return "when {{ test -> value, else -> value }";
+  }
+  if (word == "else" || word == "elif") {
+    return "an arm inside when {{ }";
+  }
+  if (word == "while" || word == "loop") {
+    return "for test {{ }, or for {{ } with a break";
+  }
+  if (word == "def" || word == "const") {
+    return "let for a constant and var for a name that changes";
+  }
+  if (word == "fun" || word == "func" || word == "function") {
+    return "fn name(a, b) {{ body }";
+  }
+  if (word == "ret") {
+    return "return";
+  }
+  if (word == "printf" || word == "fmt") {
+    return "print(a, b), and \"{{x}\" for a value inside a string";
+  }
+  return "";
+}
