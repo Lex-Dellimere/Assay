@@ -1,0 +1,22 @@
+// Locks for the standard streams: a write comes out whole and one thread reads at a time.
+import "std/io";
+import "std/sync";
+
+var g_output: SyncMutex;
+var g_input: SyncMutex;
+
+export fn write_whole(fp: cstring, bytes: uint8*, n: int64) {
+  if (n > 0) {
+    sync_mutex_lock(&g_output);
+    fwrite((cstring)bytes, 1, n, fp);
+    sync_mutex_unlock(&g_output);
+  }
+}
+
+export fn input_lock() {
+  sync_mutex_lock(&g_input);
+}
+
+export fn input_unlock() {
+  sync_mutex_unlock(&g_input);
+}

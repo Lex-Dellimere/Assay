@@ -1,0 +1,275 @@
+// Values as bytes that no heap owns, and the records that machines share by count.
+import "std/mem";
+import "std/sync";
+import "std/thread";
+import "../compile/bytecode";
+import "../common/vec";
+import "../runtime/heap";
+import "../runtime/maps";
+import "../runtime/value";
+
+const MAX_DEPTH: int32 = 1000;
+const TAG_WORD: uint8 = 0;
+const TAG_TEXT: uint8 = 1;
+const TAG_ARRAY: uint8 = 2;
+const TAG_MAP: uint8 = 3;
+const TAG_SHARED: uint8 = 4;
+
+// A row of values. `shared` lists the tasks and channels the bytes name, and the message
+// holds one count of each.
+export struct Msg {
+  bytes: Vec<uint8>;
+  shared: Vec<rawptr>;
+}
+
+// A queue of pointers. The items wait from `head` on.
+export struct Fifo {
+  items: Vec<rawptr>;
+  head: int32;
+}
+
+export fn fifo_count(f: Fifo*) -> int32 = f->items.len - f->head;
+
+export fn fifo_push(f: Fifo*, x: rawptr) {
+  f->items.push(x);
+}
+
+export fn fifo_pop(f: Fifo*) -> rawptr {
+  var x: rawptr = f->items.data[f->head];
+  var left: int32 = f->items.len - f->head - 1;
+  f->head = f->head + 1;
+  if (left == 0 || (f->head >= 64 && left <= f->head)) {
+    mem_copy((cstring)f->items.data, (cstring)(f->items.data + f->head), (int64)left * 8);
+    f->items.len = left;
+    f->head = 0;
+  }
+  return x;
+}
+
+// Takes `x` out of the queue when it waits there.
+export fn fifo_remove(f: Fifo*, x: rawptr) {
+  var at: int32 = f->head;
+  while (at < f->items.len && f->items.data[at] != x) {
+    at = at + 1;
+  }
+  if (at < f->items.len) {
+    for i in at..f->items.len - 1 {
+      f->items.data[i] = f->items.data[i + 1];
+    }
+    f->items.len = f->items.len - 1;
+  }
+}
+
+export const PARTY_RUNS: int32 = 0;
+export const PARTY_PARKING: int32 = 1;
+export const PARTY_PARKED: int32 = 2;
+export const PARTY_WOKEN: int32 = 3;
+export const PARTY_BLOCKED: int32 = 4;
+export const PARTY_GONE: int32 = 5;
+
+// One machine as the scheduler sees it. A machine of the pool parks: its call ends and runs
+// again after a wake. Any other machine blocks its thread on `cond`. `list` is the waiting
+// list the party stands in, `stuck` says why its wait can never end and `held` keeps the
+// message of a send that parked.
+export struct Party {
+  state: int32;
+  parks: bool;
+  stuck: int32;
+  list: Fifo*;
+  cond: SyncCond;
+  held: Msg*;
+  owner: rawptr;
+}
+
+// The head of a record that several machines hold. `kind` is KIND_TASK or KIND_CHANNEL.
+export struct Shared {
+  refs: int32;
+  kind: int32;
+}
+
+// `queue` holds the waiting messages, `takers` the parties that wait to receive and `givers`
+// those that wait to send.
+export struct Channel {
+  refs: int32;
+  kind: int32;
+  cap: int32;
+  closed: bool;
+  queue: Fifo;
+  takers: Fifo;
+  givers: Fifo;
+}
+
+// `raised` is -1 for a task that gave a value, or the kind of the error that ended it. The
+// result is then the message, the data and the trace, and `file`, `src` and `at` say where.
+export struct Task {
+  refs: int32;
+  kind: int32;
+  args: Msg*;
+  result: Msg*;
+  done: bool;
+  seen: bool;
+  raised: int32;
+  file: string;
+  src: string;
+  at: int32;
+  waiters: Fifo;
+}
+
+export fn shared_keep(raw: rawptr) {
+  atomic_inc_i32(&((Shared*)raw)->refs);
+}
+
+export fn msg_free(m: Msg*) {
+  if (m == 0) {
+    return;
+  }
+  for i in 0..m->shared.len {
+    shared_drop(m->shared.data[i]);
+  }
+  m->bytes.release();
+  m->shared.release();
+  free(m);
+}
+
+// Gives up one count and frees the record with the last one.
+export fn shared_drop(raw: rawptr) {
+  var s: Shared* = (Shared*)raw;
+  if (atomic_dec_i32(&s->refs) > 0) {
+    return;
+  }
+  if (s->kind == KIND_CHANNEL) {
+    var ch: Channel* = (Channel*)raw;
+    while (fifo_count(&ch->queue) > 0) {
+      msg_free((Msg*)fifo_pop(&ch->queue));
+    }
+    ch->queue.items.release();
+    ch->takers.items.release();
+    ch->givers.items.release();
+  } else {
+    var t: Task* = (Task*)raw;
+    msg_free(t->args);
+    msg_free(t->result);
+    t->waiters.items.release();
+  }
+  free(raw);
+}
+
+// A value of the caller's heap for a shared record. The value holds one count.
+export fn shared_value(c: NativeCall*, raw: rawptr) -> Value {
+  var kind: int32 = ((Shared*)raw)->kind;
+  var parent: int32 = if (kind == KIND_TASK) { c->task_trait } else { c->channel_trait };
+  var id: int32 = new_obj(c->heap, 0, parent, props_for(0));
+  var o = &c->heap->objs.data[id];
+  o->kind = kind;
+  o->items = (Value*)raw;
+  shared_keep(raw);
+  return v_obj(id);
+}
+
+fn put_count(m: Msg*, tag: uint8, n: int32) {
+  var count: int32 = n;
+  m->bytes.push(tag);
+  bytes_add(&m->bytes, (uint8*)&count, 4);
+}
+
+// Appends a copy of a value. Returns the empty string, or what cannot leave its machine. The
+// mark of an array or map is set while its items are copied, which finds one that holds itself.
+export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
+  var why = "";
+  if (is_num(v) || is_nil(v) || is_bool(v)) {
+    var word: uint64 = bits_of(v);
+    m->bytes.push(TAG_WORD);
+    bytes_add(&m->bytes, (uint8*)&word, 8);
+    return why;
+  }
+  if (is_str(v)) {
+    var text: string = str_view(h, v);
+    put_count(m, TAG_TEXT, (int32)text.length);
+    bytes_add(&m->bytes, text.chars, text.length);
+    return why;
+  }
+  if (depth >= MAX_DEPTH) {
+    return "a value nested this deeply";
+  }
+  if (is_map(v)) {
+    var cell = &h->maps.data[id_of(v)];
+    if (cell->marked) {
+      return "a map that holds itself";
+    }
+    cell->marked = true;
+    put_count(m, TAG_MAP, cell->used);
+    var e: int32 = map_next(h, v, 0);
+    while (e >= 0 && why.length == 0) {
+      why = msg_add(h, m, map_key_at(h, v, e), depth + 1);
+      if (why.length == 0) {
+        why = msg_add(h, m, map_value_at(h, v, e), depth + 1);
+      }
+      e = map_next(h, v, e + 1);
+    }
+    cell->marked = false;
+    return why;
+  }
+  if (!is_obj(v)) {
+    return "a function";
+  }
+  var o = &h->objs.data[id_of(v)];
+  if (o->kind == KIND_PLAIN) {
+    return "an object";
+  }
+  if (o->kind >= KIND_TASK) {
+    put_count(m, TAG_SHARED, m->shared.len);
+    shared_keep((rawptr)o->items);
+    m->shared.push((rawptr)o->items);
+    return why;
+  }
+  if (o->marked) {
+    return "an array that holds itself";
+  }
+  o->marked = true;
+  put_count(m, TAG_ARRAY, o->item_len);
+  for i in 0..o->item_len {
+    if (why.length == 0) {
+      why = msg_add(h, m, o->items[i], depth + 1);
+    }
+  }
+  o->marked = false;
+  return why;
+}
+
+// Builds the value at `*at` in the caller's heap and moves `*at` past it. It never collects.
+export fn msg_take(c: NativeCall*, m: Msg*, at: int32*) -> Value {
+  var h: Heap* = c->heap;
+  var bytes: uint8* = m->bytes.data;
+  var tag: uint8 = bytes[*at];
+  var n = 0;
+  if (tag == TAG_WORD) {
+    var word: uint64 = 0;
+    mem_copy((cstring)&word, (cstring)bytes + *at + 1, 8);
+    *at = *at + 9;
+    return (Value)word;
+  }
+  mem_copy((cstring)&n, (cstring)bytes + *at + 1, 4);
+  *at = *at + 5;
+  if (tag == TAG_TEXT) {
+    *at = *at + n;
+    return new_str(h, bytes + *at - n, n);
+  }
+  if (tag == TAG_SHARED) {
+    return shared_value(c, m->shared.data[n]);
+  }
+  if (tag == TAG_MAP) {
+    var made: Value = new_map(h);
+    for i in 0..n {
+      var key: Value = msg_take(c, m, at);
+      var value: Value = msg_take(c, m, at);
+      map_set(h, made, key, value);
+    }
+    return made;
+  }
+  var id: int32 = new_array(h, n);
+  for i in 0..n {
+    var item: Value = msg_take(c, m, at);
+    array_push(h, id, item);
+  }
+  return v_obj(id);
+}

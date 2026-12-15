@@ -99,9 +99,18 @@ export fn ic_new() -> Ic {
 
 // A native that returns false sets `error`. `failure` marks an error the program may catch,
 // `plain` keeps the native's name out of the message and `raise` is an error value to raise.
+// `party` is the record the machine waits with, `park` asks to run the call again after a
+// wake, `trace` holds lines to put in front of the trace and `random` the state of math.random.
+// `task_trait` and `channel_trait` are the objects that hold the methods of those values.
 export struct NativeCall {
   prog: Program*;
   heap: Heap*;
+  party: rawptr;
+  park: bool;
+  task_trait: int32;
+  channel_trait: int32;
+  trace: Value;
+  random: uint64;
   args: Value*;
   argc: int32;
   self: Value;
@@ -115,10 +124,12 @@ export struct NativeCall {
 }
 
 // `effect` says what a native does to the world outside the program: nothing, output only,
-// or more. A check drops output and stops at any other effect.
+// or more. A check drops output and stops at any other effect. A native that starts a task or
+// waits for one also stops a definition that runs again inside a task.
 export const EFFECT_NONE: int32 = 0;
 export const EFFECT_OUTPUT: int32 = 1;
 export const EFFECT_WORLD: int32 = 2;
+export const EFFECT_TASK: int32 = 3;
 
 export struct NativeDef {
   module: int32;
@@ -172,6 +183,7 @@ export struct Program {
   kept_names: Vec<int32>;
   kept_slots: Vec<int32>;
   global_names: Vec<int32>;
+  global_vars: Vec<bool>;
   checked: Vec<CheckedFn>;
   global_count: int32;
   builtin_count: int32;
@@ -258,6 +270,11 @@ export fn member_out(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
 // A native that reads or changes the world outside the program.
 export fn member_io(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
   member_with(p, name, call, EFFECT_WORLD);
+}
+
+// A native that starts a task or waits for another one.
+export fn member_task(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
+  member_with(p, name, call, EFFECT_TASK);
 }
 
 export fn member_num(p: Program*, name: string, value: float64) {

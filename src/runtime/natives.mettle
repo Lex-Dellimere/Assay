@@ -3,6 +3,7 @@ import "std/conv";
 import "std/io";
 import "../compile/bytecode";
 import "../common/numtext";
+import "../common/output";
 import "../common/vec";
 import "heap";
 import "maps";
@@ -105,8 +106,10 @@ export fn show_into(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
     }
   } else if (is_map(v) || is_array(h, v)) {
     show_items(h, v, out, depth);
-  } else if (is_obj(v)) {
+  } else if (is_obj(v) && h->objs.data[id_of(v)].kind == KIND_PLAIN) {
     text_add(out, "object({id_of(v)})");
+  } else if (is_obj(v)) {
+    text_add(out, type_of(h, v));
   } else {
     text_add(out, "function");
   }
@@ -287,7 +290,7 @@ fn native_printf(c: NativeCall*) -> bool {
   var out: Vec<uint8>;
   var ok: bool = render(c, &out);
   if (ok) {
-    print(str_from_bytes((cstring)out.data, (int64)out.len));
+    write_whole(get_stdout(), out.data, (int64)out.len);
   }
   out.release();
   return ok;

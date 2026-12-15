@@ -297,6 +297,7 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
     l.slot = c->prog->global_count;
     c->prog->global_count = c->prog->global_count + 1;
     c->prog->global_names.push(name);
+    c->prog->global_vars.push(!constant);
   } else {
     l.slot = fs->next_slot;
     fs->next_slot = fs->next_slot + 1;
@@ -1627,6 +1628,68 @@ fn compile_import(c: Compiler*, id: int32, name: string) {
   }
 }
 
+// True when a def of the top level of this unit binds `name` to a function literal.
+fn defines_function(c: Compiler*, name: int32) -> bool {
+  for i in 0..c->ast->roots.count {
+    match (c->ast->nodes.data[c->ast->links.data[c->ast->roots.first + i]]) {
+      case Def(bindings): {
+        for k in 0..bindings.count {
+          var b: BindingNode = c->ast->bindings.data[bindings.first + k];
+          if (b.name == name) {
+            return b.constant && is_function(c, b.init);
+          }
+        }
+      }
+      default: { }
+    }
+  }
+  return false;
+}
+
+// `spawn f(args)` calls the task starter with the file and the name of `f` before the
+// arguments. A name kept from an earlier piece of a session has line 0 and is tested later.
+fn compile_spawn(c: Compiler*, id: int32, inner: int32) {
+  var at: int32 = place_of(c, id);
+  var call: CallNode;
+  var name = -1;
+  var level = 0;
+  match (c->ast->nodes.data[inner]) {
+    case Call(found): {
+      call = found;
+    }
+    default: { }
+  }
+  match (c->ast->nodes.data[call.callee]) {
+    case Name(found): {
+      name = found;
+    }
+    default: { }
+  }
+  var owner: Local* = find_owner(c, name, &level);
+  var known: bool = owner != 0 && owner->global && owner->constant;
+  var starter: int32 = module_find(c->prog, "task");
+  if (!known || starter < 0 || (owner->line != 0 && !defines_function(c, name))) {
+    report(c, inner, "spawn needs a function that a def of the top level of this file defines");
+    return;
+  }
+  if (call.args.count + 2 >= MAX_ARGS) {
+    report(c, id, "a spawn takes at most 252 arguments");
+    return;
+  }
+  var strings: Interner* = &c->prog->strings;
+  var file: int32 = strings->intern(c->prog->units.data[c->unit].name);
+  var text: int32 = strings->intern(name_text(c, name));
+  var member: int32 = member_find(c->prog, starter, "_spawn");
+  emit(c, Op.PushNative, id_of(c->prog->members.data[member].value), 0, at);
+  emit(c, Op.PushNil, 0, 0, at);
+  emit(c, Op.PushConst, c->prog->consts.push(v_str(file)), 0, at);
+  emit(c, Op.PushConst, c->prog->consts.push(v_str(text)), 0, at);
+  for i in 0..call.args.count {
+    expr(c, c->ast->links.data[call.args.first + i]);
+  }
+  emit(c, Op.CallFn, call.args.count + 2, 0, at);
+}
+
 fn expr(c: Compiler*, id: int32) {
   if (c->abort) {
     return;
@@ -1729,6 +1792,9 @@ fn expr(c: Compiler*, id: int32) {
     }
     case Block(items): {
       compile_block(c, id, items, true);
+    }
+    case Spawn(call): {
+      compile_spawn(c, id, call);
     }
     default: {
       discard(c, id);

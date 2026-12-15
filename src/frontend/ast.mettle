@@ -170,7 +170,8 @@ export enum Node {
   Def(Span),
   Pattern(PatternNode),
   Block(Span),
-  ExprStmt(int32)
+  ExprStmt(int32),
+  Spawn(int32)
 }
 
 export struct Ast {

@@ -15,6 +15,7 @@ import "runtime/heap";
 import "runtime/natives";
 import "runtime/value";
 import "runtime/vm";
+import "task/pool";
 
 const VERSION: string = "0.3.0";
 const MAX_ARGS: int32 = 256;
@@ -70,6 +71,7 @@ fn apply_limits(vm: Vm*, o: Options*) {
   if (o->depth > 0 && o->depth < (int64)DEFAULT_DEPTH) {
     vm->max_frames = (int32)o->depth;
   }
+  tasks_limits(vm->fuel, vm->heap.max_bytes, vm->max_frames);
 }
 
 fn run_text(prog: Program*, name: string, src: string, o: Options*) -> int32 {
@@ -89,9 +91,11 @@ fn run_text(prog: Program*, name: string, src: string, o: Options*) -> int32 {
   }
   vm_forget(vm);
   apply_limits(vm, o);
+  tasks_piece(prog, name, src, false);
   var ok: bool = vm_run(vm, proto);
+  var lost: int32 = tasks_finish(vm);
   fflush(get_stdout());
-  return if (ok) { 0 } else { 1 };
+  return if (ok && lost == 0) { 0 } else { 1 };
 }
 
 // Counts the brackets left open, skipping strings, characters and comments.
@@ -164,6 +168,9 @@ fn run_prompt(prog: Program*, o: Options*) -> int32 {
     var src: string = as_statement(&piece);
     var known: int32 = prog->checked.len;
     var proto: int32 = if (src.length > 0) { compile_more(prog, "input", src) } else { -1 };
+    if (proto >= 0) {
+      tasks_piece(prog, "input", src, true);
+    }
     var sound: bool = proto >= 0 && check_program(vm, proto, known, false);
     if (sound && vm_run(vm, proto) && !is_nil(vm->result)) {
       var shown: Vec<uint8>;
@@ -174,6 +181,7 @@ fn run_prompt(prog: Program*, o: Options*) -> int32 {
     apply_limits(vm, o);
   }
   println("");
+  tasks_finish(vm);
   return 0;
 }
 

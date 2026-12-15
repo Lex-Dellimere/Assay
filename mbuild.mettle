@@ -129,6 +129,8 @@ fn project() {
   program("patterns");
   program("precedence");
   program("regex");
+  program("tasks");
+  program("channels");
   program("strings");
   program("syntax");
   program("text");

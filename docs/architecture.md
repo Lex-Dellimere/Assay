@@ -129,6 +129,13 @@ A collection marks from the stack, the globals, the frames, the open upvalues, t
 modules and the traits, then frees what is unmarked. It runs when live objects pass 10922,
 other cells pass 20000 or held bytes pass 1 MB, and then waits until the live amount doubles.
 
+## Tasks
+
+A task runs on a thread of a pool, with its own machine and heap. It
+loads the program again and runs the definitions of the top level, the way the check pass
+does. A value crosses between tasks as bytes that no heap owns. A channel is a queue of such
+messages under one lock.
+
 ## Tests
 
 ```mermaid

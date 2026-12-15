@@ -13,6 +13,7 @@ import "std/strbuf";
 import "std/time";
 import "../compile/bytecode";
 import "../common/files";
+import "../common/output";
 import "../common/vec";
 import "list";
 import "../runtime/heap";
@@ -29,9 +30,7 @@ fn write_to(c: NativeCall*, fp: cstring) -> bool {
   for i in 0..c->argc {
     show_into(c->heap, c->args[i], &out, 0);
   }
-  if (out.len > 0) {
-    fwrite((cstring)out.data, 1, (int64)out.len, fp);
-  }
+  write_whole(fp, out.data, (int64)out.len);
   out.release();
   return true;
 }
@@ -46,6 +45,7 @@ fn io_read_line(c: NativeCall*) -> bool {
   var out: Vec<uint8>;
   var got = false;
   fflush(get_stdout());
+  input_lock();
   while (fgets((cstring)&chunk[0], 4096, get_stdin()) != 0) {
     got = true;
     var n: int64 = cstr_len((cstring)&chunk[0]);
@@ -57,6 +57,7 @@ fn io_read_line(c: NativeCall*) -> bool {
       break;
     }
   }
+  input_unlock();
   if (out.len > 0 && out.data[out.len - 1] == '\r') {
     out.len = out.len - 1;
   }
@@ -70,6 +71,7 @@ fn io_read_line(c: NativeCall*) -> bool {
 fn io_read_all(c: NativeCall*) -> bool {
   var chunk: uint8[4096];
   var out: Vec<uint8>;
+  input_lock();
   var n: int64 = fread((cstring)&chunk[0], 1, 4096, get_stdin());
   while (n > 0 && (int64)out.len < MAX_FILE) {
     for i in 0..n {
@@ -77,6 +79,7 @@ fn io_read_all(c: NativeCall*) -> bool {
     }
     n = fread((cstring)&chunk[0], 1, 4096, get_stdin());
   }
+  input_unlock();
   c->out = text_done(c->heap, &out);
   return true;
 }

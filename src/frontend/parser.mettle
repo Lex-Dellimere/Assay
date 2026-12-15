@@ -287,6 +287,9 @@ fn parse_literal(p: Parser*) -> int32 {
     case Tk.TKwNew: {
       return parse_new_table(p);
     }
+    case Tk.TKwSpawn: {
+      return parse_spawn(p);
+    }
     case Tk.TLParen: {
       bump(p);
       var inner: int32 = parse_next(p, true);
@@ -1103,6 +1106,25 @@ fn parse_import(p: Parser*) -> int32 {
     return -1;
   }
   return add(p, Node.Pattern(node), line, col);
+}
+
+// `spawn name(args)` holds the call it starts as a task.
+fn parse_spawn(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  var name: Token = p->cur;
+  if (!accept(p, Tk.TIdent) || !at(p, Tk.TLParen)) {
+    report_here(p, "expected the name of a function and its arguments after 'spawn'");
+    return -1;
+  }
+  var paren: Token = p->cur;
+  bump(p);
+  var callee: int32 = add(p, Node.Name(name_id(p, name)), name.line, name.col);
+  var call: int32 = parse_args(p, callee, paren);
+  if (call < 0) {
+    return -1;
+  }
+  return add(p, Node.Spawn(call), open.line, open.col);
 }
 
 fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {

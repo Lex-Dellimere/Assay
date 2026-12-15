@@ -5,8 +5,6 @@ import "../compile/bytecode";
 import "../runtime/natives";
 import "../runtime/value";
 
-var g_random: uint64 = 0;
-
 fn apply(c: NativeCall*, f: fn(float64) -> float64) -> bool {
   var x = 0.0;
   if (!num_arg(c, 0, &x)) {
@@ -86,20 +84,22 @@ fn math_is_nan(c: NativeCall*) -> bool {
   return true;
 }
 
-// xorshift64*, seeded from the clock on first use.
-fn next_random() -> uint64 {
-  if (g_random == 0) {
-    g_random = (uint64)time_unix_ns() | 1;
+// xorshift64*, seeded on first use from the clock and the place of the machine.
+fn next_random(c: NativeCall*) -> uint64 {
+  var x: uint64 = c->random;
+  if (x == 0) {
+    x = ((uint64)time_unix_ns() ^ ((uint64)(int64)(rawptr)c * 2654435761)) | 1;
   }
-  g_random = g_random ^ (g_random >> 12);
-  g_random = g_random ^ (g_random << 25);
-  g_random = g_random ^ (g_random >> 27);
-  return g_random * 2685821657736338717;
+  x = x ^ (x >> 12);
+  x = x ^ (x << 25);
+  x = x ^ (x >> 27);
+  c->random = x;
+  return x * 2685821657736338717;
 }
 
 // random() is a number from 0 up to 1, and random(n) a whole number from 0 up to n.
 fn math_random(c: NativeCall*) -> bool {
-  var unit: float64 = (float64)(next_random() >> 11) / 9007199254740992.0;
+  var unit: float64 = (float64)(next_random(c) >> 11) / 9007199254740992.0;
   var limit = 1.0;
   if (has_arg(c, 0)) {
     if (!num_arg(c, 0, &limit)) {
@@ -116,8 +116,8 @@ fn math_seed(c: NativeCall*) -> bool {
   if (!num_arg(c, 0, &x)) {
     return false;
   }
-  g_random = ((uint64)f64_bits(x) * 2654435761) | 1;
-  next_random();
+  c->random = ((uint64)f64_bits(x) * 2654435761) | 1;
+  next_random(c);
   return true;
 }
 

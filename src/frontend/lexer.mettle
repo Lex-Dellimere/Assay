@@ -109,9 +109,10 @@ export fn hex_value(c: int32) -> int32 {
 }
 
 // Spellings in the order of the matching Tk variants.
-const KEYWORDS: string[20] = [
+const KEYWORDS: string[21] = [
   "def", "fun", "cond", "else", "loop", "break", "continue", "ret",
-  "nil", "true", "false", "new", "self", "var", "for", "in", "try", "catch", "import", "check"
+  "nil", "true", "false", "new", "self", "var", "for", "in", "try", "catch", "import", "check",
+  "spawn"
 ];
 
 @noinline fn word_kind(words: string[], first: Tk, text: string, fallback: Tk) -> Tk {

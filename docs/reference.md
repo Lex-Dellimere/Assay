@@ -364,6 +364,56 @@ printf("?\n", port);
 An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`, the source line
 with a caret under the column, and one line for each active call.
 
+## Tasks and channels
+
+`spawn f(args)` starts the call as a task on another thread and gives a task value at once.
+`f` is the name of a function that a `def` of the top level binds.
+
+```mermaid
+flowchart LR
+  program["program<br/>definitions and variables"] == "arguments, copied" ==> task
+  task["task<br/>definitions only"] == "result, copied" ==> program
+  program <== "messages, copied" ==> channel
+  task <== "messages, copied" ==> channel
+```
+
+- A task has its own values. Arguments, results and messages are copied, so no value is
+  visible to two tasks. Numbers, strings, booleans, nil, arrays, maps, channels and task
+  values can cross. Sending a function or an object is a fault.
+- A task sees every `def` of the top level and no `var` of it. Reading a top level `var` in a
+  task is a fault.
+- `t.wait()` gives the result of the call, and `t.done()` says whether it has ended. A failure
+  in the task comes out of `wait` and `try` catches it. A fault in the task is a fault at
+  `wait`.
+- When the program ends it waits for the tasks that still run, and prints a fault that no
+  `wait` took.
+- `channel(capacity)` makes a channel. `ch.send(v)` waits while the channel is full. With
+  capacity 0, the value when left out, a send waits for a receive.
+- `ch.receive()` waits for a value. On a channel that is closed and empty it raises a failure
+  with the data `"closed"`.
+- `ch.close()` closes the channel. A send on a closed channel is a fault.
+- `for (v in ch) { }` takes values until the channel is closed and empty, and `#ch` is the
+  number of values that wait.
+
+```assay
+def square = fun (n: int): int -> n * n;
+
+def feed = fun (out, count) -> {
+    for (i in 0..count) { out.send(i); }
+    out.close();
+};
+
+def squares = [1, 2, 3].map(fun (n) -> spawn square(n));
+printf("?\n", squares.map(fun (t) -> t.wait()));
+
+def numbers = channel(4);
+def feeder = spawn feed(numbers, 5);
+var total = 0;
+for (v in numbers) { total += v; }
+feeder.wait();
+printf("?\n", total);
+```
+
 ## Modules
 
 `import "name"` gives a built in module when `name` is one of the [library](lib/README.md).

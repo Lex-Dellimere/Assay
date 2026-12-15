@@ -43,9 +43,11 @@ fn value_checks() {
   t_ok("nil equals nil", values_equal(&h, v_nil(), v_nil()));
   t_ok("nil differs from zero", !values_equal(&h, v_nil(), v_num(0.0)));
   t_ok("false differs from zero", !values_equal(&h, v_bool(false), v_num(0.0)));
-  t_ok("same object", values_equal(&h, v_obj(4), v_obj(4)));
-  t_ok("other object", !values_equal(&h, v_obj(4), v_obj(5)));
-  t_ok("object differs from function", !values_equal(&h, v_obj(4), v_fun(4)));
+  var one: Value = v_obj(new_obj(&h, 0, -1, props_for(0)));
+  var two: Value = v_obj(new_obj(&h, 0, -1, props_for(0)));
+  t_ok("same object", values_equal(&h, one, one));
+  t_ok("other object", !values_equal(&h, one, two));
+  t_ok("object differs from function", !values_equal(&h, one, v_fun(0)));
   t_ok("nan differs from itself", !values_equal(&h, v_num(nan), v_num(nan)));
 
   t_ok("number kind", is_num(v_num(-1.5e300)));
@@ -162,7 +164,7 @@ fn string_checks() {
   }
   var shapes: Shapes = shapes_new();
   trace_all(&h, &shapes);
-  sweep(&h);
+  sweep(&h, 0);
   t_str("marked string survives", str_view(&h, keep), "kept");
   t_ok("bytes drop after a sweep", h.bytes < 100);
   var reused: Value = str_new_text(&h, "reused");
@@ -180,12 +182,12 @@ fn heap_checks() {
   var dropped: int32 = new_obj(&h, 0, -1, props_for(0));
   mark_value(&h, v_obj(root));
   trace_all(&h, &shapes);
-  t_eq("survivors", (int64)sweep(&h), 2);
+  t_eq("survivors", (int64)sweep(&h, 0), 2);
   t_ok("dropped cell is free", !h.objs.data[dropped].live);
   t_ok("child stays live", h.objs.data[leaf].live);
   var reused: int32 = new_obj(&h, 0, -1, props_for(0));
   t_eq("freed id is reused", (int64)reused, (int64)dropped);
-  t_eq("nothing marked frees all", (int64)sweep(&h), 0);
+  t_eq("nothing marked frees all", (int64)sweep(&h, 0), 0);
 }
 
 fn main() -> int32 {

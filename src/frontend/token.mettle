@@ -3,7 +3,7 @@ export enum Tk {
   TEof, TError, TIdent, TInt, TNum, TStr, TChar, TInterp,
   TKwDef, TKwFun, TKwCond, TKwElse, TKwLoop, TKwBreak, TKwContinue, TKwRet,
   TKwNil, TKwTrue, TKwFalse, TKwNew, TKwSelf, TKwVar,
-  TKwFor, TKwIn, TKwTry, TKwCatch, TKwImport, TKwCheck,
+  TKwFor, TKwIn, TKwTry, TKwCatch, TKwImport, TKwCheck, TKwSpawn,
   TLParen, TRParen, TLBrace, TRBrace, TLBrack, TRBrack,
   TComma, TColon, TSemi, TDot, TArrow,
   TQuestion, TCoalesce, TTilde,

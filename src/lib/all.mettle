@@ -1,6 +1,7 @@
 // Registers every built in module.
 import "../compile/bytecode";
 import "../runtime/natives";
+import "../task/channel";
 import "list";
 import "math";
 import "regex";
@@ -13,6 +14,7 @@ const JSON_TEXT: string = import_str "json.as";
 export fn natives_all(p: Program*) {
   program_init(p);
   natives_core(p);
+  natives_tasks(p);
   var text: int32 = natives_text(p);
   var array: int32 = natives_array(p);
   var map: int32 = natives_map(p);
