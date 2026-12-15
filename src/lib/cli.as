@@ -41,20 +41,26 @@ fn typed(name: str, start, raw: str) {
     }
 }
 
+# reads the option at args[at] into out and gives the index of the last argument it took
+fn option(args, at, spec, out) {
+    let [name, given] = split(args[at], spec)
+    let flagged = type(spec[name]) == "boolean"
+    let last = when { flagged or given != nil -> at, else -> at + 1 }
+    when { last >= len(args) -> { fail("--" + name + " needs a value") } }
+    out[name] = when {
+        flagged -> flag(name, given)
+        else -> typed(name, spec[name], given ?? args[last])
+    }
+    return last
+}
+
 fn read(args: strings, spec: options) -> map {
     let out = spec.copy(), rest = []
     var at = 0
     for at < len(args) and args[at] != "--" {
-        when { not is_option(args[at]) -> { rest.push(args[at]); { at += 1; continue } } }
-        let [name, given] = split(args[at], spec)
         when {
-            type(spec[name]) == "boolean" -> { out[name] = flag(name, given) }
-            given != nil -> { out[name] = typed(name, spec[name], given) }
-            at + 1 >= len(args) -> { fail("--" + name + " needs a value") }
-            else -> {
-                at += 1
-                out[name] = typed(name, spec[name], args[at])
-            }
+            is_option(args[at]) -> { at = option(args, at, spec, out) }
+            else -> { rest.push(args[at]) }
         }
         at += 1
     }
