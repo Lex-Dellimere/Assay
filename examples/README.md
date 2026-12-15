@@ -25,6 +25,9 @@ Run one with `assay examples/NAME.as`.
 ## Describing data
 
 - [packet.as](packet.as) describes a game packet once and gets its encode, its decode and a method.
+- [register.as](register.as) reads and writes a status register made of bit fields.
+- [inventory.as](inventory.as) restocks a typed map read from json, with a function whose result
+  keeps a promise written with `gives`.
 - [session.as](session.as) reads frames off the wire and moves a connection through its
   states, with every state answering every kind of frame.
 - [frame.as](frame.as) reads three frames from one string, with a body whose size comes from the
