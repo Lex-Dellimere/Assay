@@ -1,12 +1,12 @@
-`strings: build 300000 strings, join them, split the result and change case`
+# strings: build 300000 strings, join them, split the result and change case
 
-def run = fun () -> {
-    def parts = [];
-    for (i in 0..300000) { parts.push("item " + str(i)); }
-    def back = parts.join(",").split(",");
-    var total = 0;
-    for (s in back) { total += #s.upper(); }
-    ret total;
-};
+fn run() {
+    let parts = []
+    for i in 0..300000 { parts.push("item " + str(i)) }
+    let back = parts.join(",").split(",")
+    var total = 0
+    for s in back { total += len(s.upper()) }
+    return total
+}
 
-printf("?\n", run());
+print(run())

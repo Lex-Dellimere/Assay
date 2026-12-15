@@ -34,10 +34,10 @@ fn cli(name: string, cmd: string, status: string, text: string) {
 
 fn cli_tests() {
   var piped = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay";
-  cli("eval", "assay -e 'printf(\"?\", 6 * 7);'", "0", "42");
+  cli("eval", "assay -e 'print(6 * 7)'", "0", "42");
   cli(
     "args",
-    "assay -e 'printf(\"?\", (import \"os\").args());' one two",
+    "assay -e 'print((import \"os\").args())' one two",
     "0",
     "[\"one\", \"two\"]"
   );
@@ -47,27 +47,27 @@ fn cli_tests() {
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
   cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
   cli("dump", "assay -d examples/fib.as", "0", "CallFn");
-  cli("fuel", "assay --fuel 1000 -e 'loop (nil; true; nil) {{ }'", "1", "out of fuel");
+  cli("fuel", "assay --fuel 1000 -e 'for {{ }'", "1", "out of fuel");
   cli(
     "fuel_not_caught",
-    "assay --fuel 1000 -e 'try {{ loop (nil; true; nil) {{ } } catch (e) {{ }'",
+    "assay --fuel 1000 -e 'try {{ for {{ } } catch e {{ }'",
     "1",
     "out of fuel"
   );
   cli(
     "memory",
-    "assay --memory 1 -e 'def a = []; loop (nil; true; nil) {{ a.push(str(#a) + \"01234\"); }'",
+    "assay --memory 1 -e 'let a = []; for {{ a.push(str(len(a)) + \"01234\") }'",
     "1",
     "out of memory"
   );
-  cli("depth", "assay --depth 50 -e 'def f = fun (n) -> f(n + 1); f(0);'", "1", "stack overflow");
-  cli("exit", "assay -e '(import \"os\").exit(7);'", "7", "");
+  cli("depth", "assay --depth 50 -e 'fn f(n) {{ f(n + 1) }; f(0)'", "1", "stack overflow");
+  cli("exit", "assay -e '(import \"os\").exit(7)'", "7", "");
   cli("usage", "assay", "2", "no program was given");
   cli("help", "assay -h", "0", "assay -f [-w] FILE...");
   cli("bad_option", "assay --nope x", "2", "cannot use the option --nope");
   cli("missing_file", "assay tests/none.as", "2", "cannot read tests/none.as");
   cli("version", "assay -v", "0", "assay 0.4.0");
-  cli("prompt", "sh -c 'printf \"def x = 20;\\nx + 1\\n\" | {piped} -i'", "0", "21");
+  cli("prompt", "sh -c 'printf \"let x = 20\\nx + 1\\n\" | {piped} -i'", "0", "21");
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
   cli("native", "sh -c '{piped} tests/native.as {piped}'", "0", "files ran the same both ways");
   cli("native_mark", "assay -d bench/fib.as", "0", "native");
@@ -166,7 +166,7 @@ fn project() {
 
   failure("add_nil", "add_nil.as:4:7: error: cannot add nil and number");
   failure("arity", "add takes 2 arguments but got 1");
-  failure("arm_shadow", "arm_shadow.as:4:23: error: 'total' is already defined on line 3");
+  failure("arm_shadow", "arm_shadow.as:4:25: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
   failure("check_claim", "the left side is 4, the right side is 5");
@@ -182,9 +182,9 @@ fn project() {
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");
   failure("net_closed", "net.write: the connection is closed");
-  failure("no_arm", "no arm of this cond is true");
+  failure("no_arm", "no arm of this when is true");
   failure("pattern_count", "pattern_count.as:4:5: error: expected 2 items, got 3");
-  failure("pattern_key", "pattern_key.as:4:13: error: map has no key \"y\"");
+  failure("pattern_key", "pattern_key.as:4:14: error: map has no key \"y\"");
   failure("pattern_rest", "pattern_rest.as:3:22: error: expected ']': the name after '...'");
   failure("pattern_shadow", "pattern_shadow.as:5:17: error: 'total' is already defined");
   failure("shadow", "'total' is already defined on line 3");
@@ -199,8 +199,8 @@ fn project() {
     "cycle_a.as -> tests/modules/cycle_b.as -> tests/modules/cycle_a.as"
   );
   failure("import_missing", "cannot read the module '../modules/not_there'");
-  failure("interp_extra", "interp_extra.as:3:21: error: expected ')' to close this \\(");
-  failure("interp_open", "interp_open.as:4:19: error: this \\( has no closing ')'");
+  failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
+  failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
   failure("index_range", "index 5 is out of range (0 to 1)");
   failure("loop_over_nil", "cannot loop over nil");
   failure("missing_property", "object has no property 'y'");
@@ -208,23 +208,23 @@ fn project() {
   failure("stack_overflow", "stack overflow");
   failure("string_index", "index 3 is out of range (0 to 2)");
   failure("suggest", "unknown name 'totl', did you mean 'total'?");
-  failure("borrowed_if", "Assay has no 'if': write cond");
-  failure("suggest_builtin", "unknown name 'prntf', did you mean 'printf'?");
+  failure("borrowed_if", "Assay has no 'if': write when");
+  failure("suggest_builtin", "unknown name 'prnt', did you mean 'print'?");
   failure("suggest_guard", "unknown guard 'nmu', did you mean 'num'?");
   failure("suggest_member", "object has no property 'flor', did you mean 'floor'?");
   failure("suggest_method", "array has no property 'psuh', did you mean 'push'?");
   failure("suggest_property", "object has no property 'side', did you mean 'sides'?");
   failure("suggest_set", "object has no property 'nmae', did you mean 'name'?");
   failure("suggest_sort", "array has no property 'sotr', did you mean 'sort'?");
-  failure("syntax", "syntax.as:3:10: error: expected ',' or ';' after this definition");
+  failure("syntax", "syntax.as:3:10: error: expected a line break or ';' after this definition");
   failure("trait_property", "cannot set 'sides': it belongs to a trait of this object");
   failure("trace", "in boom (tests/errors/trace.as:3)");
   failure("unclosed_string", "this string has no closing quote or a bad escape");
-  failure("uncaught", "uncaught.as:3:45: error: negative input");
+  failure("uncaught", "uncaught.as:3:38: error: negative input");
   failure("unknown_name", "unknown name 'total'");
   failure("unused_assigned", "unused_assigned.as:4:9: error: 'latest' is never used");
   failure("unused_name", "unused_name.as:4:9: error: 'held' is never used");
-  failure("var_unchanged", "var_unchanged.as:4:9: error: 'count' never changes, use def");
+  failure("var_unchanged", "var_unchanged.as:4:9: error: 'count' never changes, use let");
   cli_tests();
 }
 

@@ -1,6 +1,6 @@
-`a var of a function that is never assigned again is a load error`
+# a var of a function that is never assigned again is a load error
 
-def tally = fun (items) -> {
-    var count = #items;
-    ret count;
-};
+fn tally(items) {
+    var count = len(items)
+    return count
+}

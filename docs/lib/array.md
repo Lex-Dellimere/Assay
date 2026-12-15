@@ -37,17 +37,17 @@ or `for (i, x in a)` visits the items.
 ## Example
 
 ```assay
-def array = import "array";
+let array = import "array"
 
-def numbers = fun (xs: array) -> xs.all(fun (x) -> type(x) == "number");
+fn numbers(xs: array) { xs.all(fn (x) { type(x) == "number" }) }
 
-def total = fun (xs: numbers): num -> xs.fold(fun (sum, x) -> sum + x, 0);
+fn total(xs: numbers) -> num { xs.fold(fn (sum, x) { sum + x }, 0) }
 
-check total([1, 2, 3]) == 6;
+check total([1, 2, 3]) == 6
 
-def prices = [4.5, 12, 3, 8];
-def cheap = prices.filter(fun (p) -> p < 5).sort();
-printf("? of ? cost less than 5: ?\n", #cheap, #prices, cheap.join(" and "));
-printf("the total is ?\n", total(prices));
-printf("?\n", array.fill(3, 0).push(1).reverse());
+let prices = [4.5, 12, 3, 8]
+let cheap = prices.filter(fn (p) { p < 5 }).sort()
+print("{len(cheap)} of {len(prices)} cost less than 5: {cheap.join(" and ")}")
+print("the total is {total(prices)}")
+print(array.fill(3, 0).push(1).reverse())
 ```

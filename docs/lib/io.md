@@ -12,14 +12,14 @@
 ## Example
 
 ```assay
-def io = import "io";
+let io = import "io"
 
-var count = 0, longest = "";
-loop (nil; true; nil) {
-    def line = io.read_line();
-    cond { ?line: { break; } }
-    count += 1;
-    cond { #line > #longest: { longest = line; } }
+var count = 0, longest = ""
+for {
+    let line = io.read_line()
+    when { line == nil -> { break } }
+    count += 1
+    when { len(line) > len(longest) -> { longest = line } }
 }
-io.write(count, " lines, the longest has ", #longest, " bytes\n");
+io.write(count, " lines, the longest has ", len(longest), " bytes\n")
 ```

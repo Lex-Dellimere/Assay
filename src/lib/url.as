@@ -1,134 +1,146 @@
-`reads and writes the parts of a url`
+# reads and writes the parts of a url
 
-def string = import "string";
+let string = import "string"
 
-def hex_digits = "0123456789ABCDEF";
+let hex_digits = "0123456789ABCDEF"
 
-def hex_value = fun (b: int) -> cond {
-    b >= '0' && b <= '9': b - '0',
-    b >= 'a' && b <= 'f': b - 'a' + 10,
-    b >= 'A' && b <= 'F': b - 'A' + 10,
-    else: nil
-};
+fn hex_value(b: int) {
+    when {
+        b >= '0' and b <= '9' -> b - '0'
+        b >= 'a' and b <= 'f' -> b - 'a' + 10
+        b >= 'A' and b <= 'F' -> b - 'A' + 10
+        else -> nil
+    }
+}
 
-def is_plain = fun (b: int): bool -> {
-    def letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z');
-    ret letter || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~';
-};
+fn is_plain(b: int) -> bool {
+    let letter = b >= 'a' and b <= 'z' or b >= 'A' and b <= 'Z'
+    return letter or b >= '0' and b <= '9' or b == '-' or b == '.' or b == '_' or b == '~'
+}
 
-def escape = fun (text: str): str -> {
-    def out = [];
-    for (b in text) {
-        cond {
-            is_plain(b): { out.push(b); },
-            else: { out.push('%', hex_digits[b >> 4], hex_digits[b & 15]); }
+fn escape(text: str) -> str {
+    let out = []
+    for b in text {
+        when {
+            is_plain(b) -> { out.push(b) }
+            else -> { out.push('%', hex_digits[b >> 4], hex_digits[b & 15]) }
         }
     }
-    ret string.from_bytes(out);
-};
+    return string.from_bytes(out)
+}
 
-def decode = fun (text: str, who: str): str -> {
-    def n = #text;
-    def out = [];
-    var i = 0;
-    loop (nil; i < n; nil) {
-        cond {
-            text[i] == '%': {
-                def hi = cond { i + 2 < n: hex_value(text[i + 1]), else: nil };
-                def lo = cond { i + 2 < n: hex_value(text[i + 2]), else: nil };
-                cond { ?hi || ?lo: { error(fmt("?: bad % escape at byte ?", who, i), "syntax"); } }
-                out.push(hi * 16 + lo);
-                i += 3;
-            },
-            else: { out.push(text[i]); i += 1; }
+fn decode(text: str, who: str) -> str {
+    let n = len(text)
+    let out = []
+    var i = 0
+    for i < n {
+        when {
+            text[i] == '%' -> {
+                let hi = when { i + 2 < n -> hex_value(text[i + 1]), else -> nil }
+                let lo = when { i + 2 < n -> hex_value(text[i + 2]), else -> nil }
+                when { hi == nil or lo == nil -> {
+                    error("{who}: bad % escape at byte {i}", "syntax")
+                } }
+                out.push(hi * 16 + lo)
+                i += 3
+            }
+            else -> { out.push(text[i]); i += 1 }
         }
     }
-    ret string.from_bytes(out);
-};
+    return string.from_bytes(out)
+}
 
-def unescape = fun (text: str): str -> decode(text, "url.unescape");
+fn unescape(text: str) -> str { decode(text, "url.unescape") }
 
-def cut = fun (text: str, mark: str): array -> {
-    def at = text.find(mark);
-    ret cond { ?at: [text, nil], else: [text.slice(0, at), text.slice(at + #mark)] };
-};
+fn cut(text: str, mark: str) -> array {
+    let at = text.find(mark)
+    return when { at == nil -> [text, nil], else -> [
+        text.slice(0, at),
+        text.slice(at + len(mark))
+    ] }
+}
 
-def fail = fun (why: str) -> error("url.parse: " + why, "syntax");
+fn fail(why: str) { error("url.parse: " + why, "syntax") }
 
-def parse_query = fun (text: str): map -> {
-    def out = [:];
-    for (pair in text.split("&")) {
-        cond {
-            #pair > 0: {
-                def [key, value] = cut(pair, "=");
-                def name = decode(key.replace("+", " "), "url.parse");
-                out[name] = decode((value ?? "").replace("+", " "), "url.parse");
+fn parse_query(text: str) -> map {
+    let out = [:]
+    for pair in text.split("&") {
+        when {
+            len(pair) > 0 -> {
+                let [key, value] = cut(pair, "=")
+                let name = decode(key.replace("+", " "), "url.parse")
+                out[name] = decode((value ?? "").replace("+", " "), "url.parse")
             }
         }
     }
-    ret out;
-};
+    return out
+}
 
-def scheme_end = fun (text: str) -> {
-    for (i, b in text) {
-        def letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z');
-        def more = (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.';
-        cond {
-            b == ':': { ret cond { i > 0: i, else: nil }; },
-            !letter && (i == 0 || !more): { ret nil; }
+fn scheme_end(text: str) {
+    for i, b in text {
+        let letter = b >= 'a' and b <= 'z' or b >= 'A' and b <= 'Z'
+        let more = b >= '0' and b <= '9' or b == '+' or b == '-' or b == '.'
+        when {
+            b == ':' -> { return when { i > 0 -> i, else -> nil } }
+            not letter and (i == 0 or not more) -> { return nil }
         }
     }
-    ret nil;
-};
+    return nil
+}
 
-def port_number = fun (digits: str) -> {
-    for (b in digits) {
-        cond { b < '0' || b > '9': { fail("the port is not a number"); } }
+fn port_number(digits: str) {
+    for b in digits {
+        when { b < '0' or b > '9' -> { fail("the port is not a number") } }
     }
-    cond { #digits > 5 || (#digits > 0 && num(digits) > 65535): { fail("the port is too big"); } }
-    ret cond { #digits == 0: nil, else: num(digits) };
-};
+    when { len(digits) > 5 or len(digits) > 0 and num(digits) > 65535 -> {
+        fail("the port is too big")
+    } }
+    return when { len(digits) == 0 -> nil, else -> num(digits) }
+}
 
-def split_authority = fun (auth: str): array -> {
-    def pieces = auth.split("@");
-    cond { #pieces > 2: { fail("more than one @ in the host"); } }
-    def user = cond { #pieces == 2: pieces[0], else: nil };
-    def place = pieces[#pieces - 1];
-    def close = place.find("]");
-    cond {
-        place.starts("["): {
-            cond { ?close: { fail("a [ has no ]"); } }
-            def rest = place.slice(close + 1);
-            cond { #rest > 0 && rest[0] != ':': { fail("text after the ]"); } }
-            ret [user, place.slice(0, close + 1), port_number(rest.slice(1))];
+fn split_authority(auth: str) -> array {
+    let pieces = auth.split("@")
+    when { len(pieces) > 2 -> { fail("more than one @ in the host") } }
+    let user = when { len(pieces) == 2 -> pieces[0], else -> nil }
+    let place = pieces[len(pieces) - 1]
+    let close = place.find("]")
+    when {
+        place.starts("[") -> {
+            when { close == nil -> { fail("a [ has no ]") } }
+            let rest = place.slice(close + 1)
+            when { len(rest) > 0 and rest[0] != ':' -> { fail("text after the ]") } }
+            return [user, place.slice(0, close + 1), port_number(rest.slice(1))]
         }
     }
-    def [host, port] = cut(place, ":");
-    ret [user, host, port_number(port ?? "")];
-};
+    let [host, port] = cut(place, ":")
+    return [user, host, port_number(port ?? "")]
+}
 
-def scan = fun (text: str) -> {
-    for (i, b in text) {
-        cond {
-            b <= 32 || b == 127: { fail(fmt("a space or control byte at byte ?", i)); }
+fn scan(text: str) {
+    for i, b in text {
+        when {
+            b <= 32 or b == 127 -> { fail("a space or control byte at byte {i}") }
         }
     }
-};
+}
 
-def parse = fun (text: str): map -> {
-    scan(text);
-    def [rest, fragment] = cut(text, "#");
-    def [body, query] = cut(rest, "?");
-    def colon = scheme_end(body);
-    def scheme = cond { ?colon: nil, else: body.slice(0, colon) };
-    def tail = cond { ?colon: body, else: body.slice(colon + 1) };
-    def has_auth = tail.starts("//");
-    def after = cond { has_auth: tail.slice(2), else: tail };
-    def slash = after.find("/");
-    def auth = cond { !has_auth: nil, ?slash: after, else: after.slice(0, slash) };
-    def path = cond { !has_auth: tail, ?slash: "", else: after.slice(slash) };
-    def [user, host, port] = cond { ?auth: [nil, nil, nil], else: split_authority(auth) };
-    ret [
+fn parse(text: str) -> map {
+    scan(text)
+    let [rest, fragment] = cut(text, "#")
+    let [body, query] = cut(rest, "?")
+    let colon = scheme_end(body)
+    let scheme = when { colon == nil -> nil, else -> body.slice(0, colon) }
+    let tail = when { colon == nil -> body, else -> body.slice(colon + 1) }
+    let has_auth = tail.starts("//")
+    let after = when { has_auth -> tail.slice(2), else -> tail }
+    let slash = after.find("/")
+    let auth = when { not has_auth -> nil, slash == nil -> after, else -> after.slice(0, slash) }
+    let path = when { not has_auth -> tail, slash == nil -> "", else -> after.slice(slash) }
+    let [user, host, port] = when {
+        auth == nil -> [nil, nil, nil]
+        else -> split_authority(auth)
+    }
+    return [
         "scheme": scheme,
         "user": user,
         "host": host,
@@ -136,35 +148,37 @@ def parse = fun (text: str): map -> {
         "path": path,
         "query": parse_query(query ?? ""),
         "fragment": fragment
-    ];
-};
+    ]
+}
 
-def maybe = fun (v, kind: str): bool -> ?v || type(v) == kind;
+fn maybe(v, kind: str) -> bool { v == nil or type(v) == kind }
 
-def whole_port = fun (v) -> ?v || (type(v) == "number" && v == (v | 0) && v >= 0 && v <= 65535);
+fn whole_port(v) { v == nil or type(v) == "number" and v == (v | 0) and v >= 0 and v <= 65535 }
 
-def strings = fun (items: array): bool -> items.all(fun (v) -> type(v) == "string");
+fn strings(items: array) -> bool { items.all(fn (v) { type(v) == "string" }) }
 
-def valid = fun (parts: map): bool -> {
-    def query = parts["query"];
-    def pairs = maybe(query, "map") && (?query || strings(query.keys()) && strings(query.values()));
-    ret maybe(parts["scheme"], "string") && maybe(parts["user"], "string")
-        && maybe(parts["host"], "string") && maybe(parts["path"], "string")
-        && maybe(parts["fragment"], "string") && whole_port(parts["port"]) && pairs;
-};
+fn valid(parts: map) -> bool {
+    let query = parts["query"]
+    let pairs = maybe(query, "map") and (query == nil or strings(query.keys()) and strings(
+        query.values()
+    ))
+    return maybe(parts["scheme"], "string") and maybe(parts["user"], "string") and
+        maybe(parts["host"], "string") and maybe(parts["path"], "string") and
+        maybe(parts["fragment"], "string") and whole_port(parts["port"]) and pairs
+}
 
-def write = fun (parts: valid): str -> {
-    def scheme = parts["scheme"], user = parts["user"], host = parts["host"];
-    def port = parts["port"], query = parts["query"], fragment = parts["fragment"];
-    def head = cond { ?scheme: "", else: scheme + ":" };
-    def at = cond { ?user: "", else: user + "@" };
-    def colon = cond { ?port: "", else: ":" + str(port) };
-    def auth = cond { ?host: "", else: "//" + at + host + colon };
-    def pairs = [];
-    cond { !?query: { for (k, v in query) { pairs.push(escape(k) + "=" + escape(v)); } } }
-    def search = cond { #pairs == 0: "", else: "?" + pairs.join("&") };
-    def hash = cond { ?fragment: "", else: "#" + fragment };
-    ret head + auth + (parts["path"] ?? "") + search + hash;
-};
+fn write(parts: valid) -> str {
+    let scheme = parts["scheme"], user = parts["user"], host = parts["host"]
+    let port = parts["port"], query = parts["query"], fragment = parts["fragment"]
+    let head = when { scheme == nil -> "", else -> scheme + ":" }
+    let at = when { user == nil -> "", else -> user + "@" }
+    let colon = when { port == nil -> "", else -> ":" + str(port) }
+    let auth = when { host == nil -> "", else -> "//" + at + host + colon }
+    let pairs = []
+    when { query != nil -> { for k, v in query { pairs.push(escape(k) + "=" + escape(v)) } } }
+    let search = when { len(pairs) == 0 -> "", else -> "?" + pairs.join("&") }
+    let hash = when { fragment == nil -> "", else -> "#" + fragment }
+    return head + auth + (parts["path"] ?? "") + search + hash
+}
 
-new nil { parse: parse, text: write, escape: escape, unescape: unescape };
+new nil { parse: parse, text: write, escape: escape, unescape: unescape }

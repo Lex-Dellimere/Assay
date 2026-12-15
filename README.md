@@ -45,13 +45,13 @@ largest.as:3:50: error: index -1 is out of range (it is empty)
 A guard that keeps the empty array out makes the claim true, and the program prints 9.
 
 ```assay
-def numbers = fun (xs: array) -> #xs > 0 && xs.all(fun (x) -> type(x) == "number");
+fn numbers(xs: array) { len(xs) > 0 and xs.all(fn (x) { type(x) == "number" }) }
 
-def largest = fun (xs: numbers): num -> xs.sort()[#xs - 1];
+fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
 
-check largest([2, 7, 1]) == 7;
+check largest([2, 7, 1]) == 7
 
-printf("?\n", largest([3, 9, 4]));
+print(largest([3, 9, 4]))
 ```
 
 ## Benchmarks

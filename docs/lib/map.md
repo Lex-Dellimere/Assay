@@ -18,16 +18,16 @@ when the map has no such key. `m[k] = v` adds or replaces an entry. `#m` is the 
 ## Example
 
 ```assay
-def counts = fun (m: map) -> m.values().all(fun (v) -> type(v) == "number");
+fn counts(m: map) { m.values().all(fn (v) { type(v) == "number" }) }
 
-def in_stock = fun (shelf: counts): array -> shelf.keys().filter(fun (k) -> shelf[k] > 0);
+fn in_stock(shelf: counts) -> array { shelf.keys().filter(fn (k) { shelf[k] > 0 }) }
 
-check in_stock(["tea": 1, "milk": 0]).join() == "tea";
+check in_stock(["tea": 1, "milk": 0]).join() == "tea"
 
-def stock = ["tea": 4, "milk": 0, "rice": 12];
-stock["salt"] = 3;
-stock.remove("milk");
-printf("?\n", in_stock(stock).join(", "));
-printf("? has ? entries\n", stock, #stock);
-printf("?\n", stock["milk"] ?? "no milk");
+let stock = ["tea": 4, "milk": 0, "rice": 12]
+stock["salt"] = 3
+stock.remove("milk")
+print(in_stock(stock).join(", "))
+print("{stock} has {len(stock)} entries")
+print(stock["milk"] ?? "no milk")
 ```

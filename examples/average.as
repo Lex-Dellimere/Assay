@@ -1,10 +1,10 @@
-`a guard keeps the empty list out, so the division is always by a count above zero`
+# a guard keeps the empty list out, so the division is always by a count above zero
 
-def numbers = fun (xs: array) -> #xs > 0 && xs.all(fun (x) -> type(x) == "number");
+fn numbers(xs: array) { len(xs) > 0 and xs.all(fn (x) { type(x) == "number" }) }
 
-def average = fun (xs: numbers): num -> xs.fold(fun (sum, x) -> sum + x, 0) / #xs;
+fn average(xs: numbers) -> num { xs.fold(fn (sum, x) { sum + x }, 0) / len(xs) }
 
-check average([1, 2, 3]) == 2;
-check fun (xs: numbers) -> average(xs) >= xs.sort()[0];
+check average([1, 2, 3]) == 2
+check all xs: numbers -> average(xs) >= xs.sort()[0]
 
-printf("?\n", average([3, 4, 8]));
+print(average([3, 4, 8]))

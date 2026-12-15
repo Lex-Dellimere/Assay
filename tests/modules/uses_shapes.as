@@ -1,5 +1,5 @@
-`imports a module that sits beside this one`
+# imports a module that sits beside this one
 
-def shapes = import "shapes";
+let shapes = import "shapes"
 
-new nil { double_area: fun (w, h) -> shapes.area(w, h) * 2 };
+new nil { double_area: fn (w, h) { shapes.area(w, h) * 2 } }

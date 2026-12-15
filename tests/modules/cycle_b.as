@@ -1,2 +1,2 @@
-def a = import "cycle_a";
-2;
+let a = import "cycle_a"
+2

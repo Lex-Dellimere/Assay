@@ -1,4 +1,4 @@
-`arithmetic on nil stops the program`
+# arithmetic on nil stops the program
 
-def total = nil;
-total + 1;
+let total = nil
+total + 1

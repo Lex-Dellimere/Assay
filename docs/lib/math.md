@@ -45,15 +45,15 @@ A program that never calls `math.seed` gets a different sequence on each run.
 ## Example
 
 ```assay
-def math = import "math";
+let math = import "math"
 
-def distance = fun (x: num, y: num): num -> math.sqrt(x * x + y * y);
+fn distance(x: num, y: num) -> num { math.sqrt(x * x + y * y) }
 
-check distance(3, 4) == 5;
-check fun (x: num, y: num) -> distance(x, y) >= math.max(math.abs(x), math.abs(y));
+check distance(3, 4) == 5
+check all x: num, y: num -> distance(x, y) >= math.max(math.abs(x), math.abs(y))
 
-printf("?\n", distance(1, 1));
-printf("?\n", math.round(math.atan2(1, 1) * 180 / math.pi));
-math.seed(7);
-printf("?\n", math.random(6) + 1 <= 6);
+print(distance(1, 1))
+print(math.round(math.atan2(1, 1) * 180 / math.pi))
+math.seed(7)
+print(math.random(6) + 1 <= 6)
 ```

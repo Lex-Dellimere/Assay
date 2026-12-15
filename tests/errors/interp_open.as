@@ -1,5 +1,5 @@
-`a \( with no closing parenthesis`
+# a { with no closing brace
 
-def n = 2;
-def line = "total \(n * 2 items";
-printf("?\n", line);
+let n = 2
+let line = "total {n * 2 items"
+print(line)

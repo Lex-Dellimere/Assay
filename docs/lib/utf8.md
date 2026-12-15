@@ -23,13 +23,13 @@ a surrogate from 55296 to 57343.
 ## Example
 
 ```assay
-def utf8 = import "utf8";
+let utf8 = import "utf8"
 
-def word = "na\xC3\xAFve \xE2\x82\xAC5";
-printf("? bytes, ? points\n", #word, utf8.count(word));
-printf("?\n", utf8.points(word));
-printf("?\n", utf8.slice(word, 2, 3));
-printf("?\n", utf8.slice(word, -2));
-printf("?\n", utf8.text([104, 105, 8364]));
-printf("? ?\n", utf8.valid("\xFF"), try utf8.count("\xFF") catch (e) e.data);
+let word = "na\xC3\xAFve \xE2\x82\xAC5"
+print("{len(word)} bytes, {utf8.count(word)} points")
+print(utf8.points(word))
+print(utf8.slice(word, 2, 3))
+print(utf8.slice(word, -2))
+print(utf8.text([104, 105, 8364]))
+print(utf8.valid("\xFF"), try utf8.count("\xFF") catch e { e.data })
 ```

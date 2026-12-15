@@ -38,7 +38,7 @@ struct Options {
   format: bool;
   write: bool;
   interpret: bool;
-  lines: bool;
+  old: bool;
   tree: bool;
   rewrite: int64;
   fuel: int64;
@@ -92,11 +92,11 @@ fn show_tree(name: string, src: string, o: Options*) -> int32 {
   var names: Interner;
   var strings: Interner;
   var ast: Ast = ast_new(&names, &strings);
-  var ok: bool = if (o->lines) { parse_lines(name, src, &ast) } else { parse(name, src, &ast) };
+  var ok: bool = if (o->old) { parse(name, src, &ast) } else { parse_lines(name, src, &ast) };
   if (!ok) {
     return 1;
   }
-  if (!o->lines && o->rewrite > 0) {
+  if (o->old && o->rewrite > 0) {
     rewrite_tree(&ast, (int32)o->rewrite);
   }
   dump_tree(&ast);
@@ -107,7 +107,7 @@ fn run_text(prog: Program*, name: string, src: string, o: Options*) -> int32 {
   if (o->tree) {
     return show_tree(name, src, o);
   }
-  prog->lines = o->lines;
+  prog->old_syntax = o->old;
   prog->rewrite = (int32)o->rewrite;
   var proto: int32 = compile(prog, name, src);
   if (proto < 0) {
@@ -282,8 +282,8 @@ fn run_main() -> int32 {
       o.write = true;
     } else if (a == "--no-native") {
       o.interpret = true;
-    } else if (a == "--lines") {
-      o.lines = true;
+    } else if (a == "--old") {
+      o.old = true;
     } else if (a == "--tree") {
       o.tree = true;
     } else if (a == "--rewrite" && limit_value(value, &o.rewrite)) {

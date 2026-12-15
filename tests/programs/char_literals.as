@@ -1,5 +1,5 @@
-`character literals give their byte values`
+# character literals give their byte values
 
-assert(' ' == 32, "Expected SP == 32");
-assert('\n' == 10, "Expected LF == 10");
-assert('\x20' == 32, "Expected SP as 0x20 aka 32");
+assert(' ' == 32, "Expected SP == 32")
+assert('\n' == 10, "Expected LF == 10")
+assert('\x20' == 32, "Expected SP as 0x20 aka 32")

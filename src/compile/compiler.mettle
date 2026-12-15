@@ -146,7 +146,7 @@ fn nearest(c: Compiler*, name: int32, words: string) -> string {
 
 @noinline fn unresolved(c: Compiler*, id: int32, name: int32) {
   var instead: string = borrowed_word(name_text(c, name));
-  if (instead.length > 0 && c->prog->lines) {
+  if (instead.length > 0) {
     report(c, id, "Assay has no '{name_text(c, name)}': write {instead}");
   } else {
     report(c, id, "unknown name '{name_text(c, name)}'{nearest(c, name, "")}");
@@ -809,7 +809,7 @@ fn open_scope(fs: FuncState*) -> int32 {
   }
   for i in mark..fs->locals.len {
     var l: Local = fs->locals.data[i];
-    var what: string = if (l.used) { "never changes, use def" } else { "is never used" };
+    var what: string = if (l.used) { "never changes, use let" } else { "is never used" };
     var fine: bool = !l.watched || (l.used && (l.constant || l.changed));
     if (!fine && str_contains(name_text(c, l.name), "#") == 0) {
       report_place(c, place(l.line, l.col), "'{name_text(c, l.name)}' {what}");
@@ -1001,7 +1001,7 @@ fn emit_guard(c: Compiler*, g: GuardNode, slot: int32, at: int32) {
   }
   var p: Place = find_place(c, at, g.name);
   if (p.slot < 0) {
-    var hint: string = nearest(c, g.name, "any bool num int str array map object fun nil");
+    var hint: string = nearest(c, g.name, "any bool num int str array map object fn nil");
     report_place(c, at, "unknown guard '{name_text(c, g.name)}'{hint}");
     return;
   }
@@ -1678,7 +1678,7 @@ fn file_module(c: Compiler*, id: int32, name: string) -> int32 {
   match (read_file(path)) {
     case Ok(text): {
       var module: int32 = module_add(c->prog, path);
-      c->prog->modules.data[module].source = if (text.length == 0) { "nil;" } else { text };
+      c->prog->modules.data[module].source = if (text.length == 0) { "nil" } else { text };
       return module;
     }
     case Err(code): {
@@ -1749,7 +1749,7 @@ fn compile_spawn(c: Compiler*, id: int32, inner: int32) {
   var known: bool = owner != 0 && owner->global && owner->constant;
   var starter: int32 = module_find(c->prog, "task");
   if (!known || starter < 0 || (owner->line != 0 && !defines_function(c, name))) {
-    report(c, inner, "spawn needs a function that a def of the top level of this file defines");
+    report(c, inner, "spawn needs a function that the top level of this file defines");
     return;
   }
   if (call.args.count + 2 >= MAX_ARGS) {
@@ -2037,13 +2037,13 @@ fn declare_roots(c: Compiler*, keep: bool) {
 // Parses a unit with the parser of its syntax.
 fn parse_unit(prog: Program*, u: Unit, module: int32, ast: Ast*) -> bool {
   var builtin: bool = module >= 0 && module < prog->builtin_count;
-  if (prog->lines && !builtin) {
+  if (!prog->old_syntax || builtin) {
     return parse_lines(u.name, u.src, ast);
   }
   if (!parse(u.name, u.src, ast)) {
     return false;
   }
-  if (prog->rewrite > 0 && !builtin) {
+  if (prog->rewrite > 0) {
     rewrite_tree(ast, prog->rewrite);
   }
   return true;

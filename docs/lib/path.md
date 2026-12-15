@@ -22,12 +22,12 @@ A path is a string. The separator is `/`. No function reads the file system.
 ## Example
 
 ```assay
-def path = import "path";
+let path = import "path"
 
-def file = path.join("/srv", "site/", "../logs", "app.tar.gz");
-printf("?\n", file);
-printf("? ? ? ?\n", path.dir(file), path.name(file), path.stem(file), path.ext(file));
-printf("?\n", path.parts(file));
-printf("? ?\n", path.clean("a/./b//../c/"), path.is_abs(file));
-assert(file == "/srv/logs/app.tar.gz", "Expected a joined path");
+let file = path.join("/srv", "site/", "../logs", "app.tar.gz")
+print(file)
+print(path.dir(file), path.name(file), path.stem(file), path.ext(file))
+print(path.parts(file))
+print(path.clean("a/./b//../c/"), path.is_abs(file))
+assert(file == "/srv/logs/app.tar.gz", "Expected a joined path")
 ```

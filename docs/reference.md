@@ -82,11 +82,11 @@ expression fits between the parentheses, and a string in it can hold a `\(` of i
 parts are evaluated from left to right, once each. A `\(` that no `)` closes is a syntax error.
 
 ```assay
-def items = ["pen", "ink"];
-def price = 2.5;
-def line = "\(#items) items cost \(#items * price): \(items)";
-printf("?\n", line);
-printf("?\n", "the first is \(items[0].upper()), \(cond { price > 2: "dear", else: "cheap" })");
+let items = ["pen", "ink"]
+let price = 2.5
+let line = "{len(items)} items cost {len(items) * price}: {items}"
+print(line)
+print("the first is {items[0].upper()}, {when { price > 2 -> "dear", else -> "cheap" }}")
 ```
 
 ## Names
@@ -94,10 +94,10 @@ printf("?\n", "the first is \(items[0].upper()), \(cond { price > 2: "dear", els
 `def` defines a constant and `var` a name that an assignment can change.
 
 ```assay
-def limit = 10;
-var count = 0;
-count += 1;
-printf("? of ?\n", count, limit);
+let limit = 10
+var count = 0
+count += 1
+print("{count} of {limit}")
 ```
 
 - A name lives from its definition to the end of the block that holds it. A file, a function
@@ -124,12 +124,12 @@ printf("? of ?\n", count, limit);
 A `def` or `var` can take an array, a map or an object apart and define a name for each part.
 
 ```assay
-def [width, height] = [4, 3];
-def [first, ...others] = ["a", "b", "c"];
-def { name, port: at } = ["name": "db", "port": 5432];
-var [low, {size}] = [0, new nil { size: 9 }];
-low += size;
-printf("? ? ? ? ? ?\n", width * height, first, others, name, at, low);
+let [width, height] = [4, 3]
+let [first, ...others] = ["a", "b", "c"]
+let { name, port: at } = ["name": "db", "port": 5432]
+var [low, { size }] = [0, new nil { size: 9 }]
+low += size
+print(width * height, first, others, name, at, low)
 ```
 
 - `[a, b]` needs an array of exactly two items. Any other count is a fault such as
@@ -154,16 +154,16 @@ parameters before it. Parameters with a default come last.
 `o.f(x)` calls `f` with `self` set to `o`. In any other call `self` is `nil`.
 
 ```assay
-def greet = fun (name, mark = "!") -> "hello " + name + mark;
+fn greet(name, mark = "!") { "hello " + name + mark }
 
-def counter = fun () -> {
-    var n = 0;
-    ret fun () -> { n += 1; ret n; };
-};
+fn counter() {
+    var n = 0
+    return fn () { n += 1; return n }
+}
 
-def next = counter();
-next();
-printf("? ? ?\n", greet("ann"), greet("bob", "?"), next());
+let next = counter()
+next()
+print(greet("ann"), greet("bob", "?"), next())
 ```
 
 ## Guards
@@ -172,13 +172,13 @@ A guard says what a parameter or a result must be. It follows the name of a para
 `:`, and the closing parenthesis for the result.
 
 ```assay
-def nat = fun (n: int) -> n >= 0;
+fn nat(n: int) { n >= 0 }
 
-def half = fun (n: num): num -> n / 2;
-def repeat = fun (text: str, times: nat = 2): str -> text.repeat(times);
-def size = fun (text: ?str): int -> cond { ?text: 0, else: #text };
+fn half(n: num) -> num { n / 2 }
+fn repeat(text: str, times: nat = 2) -> str { text.repeat(times) }
+fn size(text: str?) -> int { when { text == nil -> 0, else -> len(text) } }
 
-printf("? ? ?\n", half(5), repeat("ab"), size(nil));
+print(half(5), repeat("ab"), size(nil))
 ```
 
 A guard is one of these kinds, or the name of a function:
@@ -229,13 +229,13 @@ flowchart TB
 program runs.
 
 ```assay
-def nat = fun (n: int) -> n >= 0;
-def fact = fun (n: nat): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
+fn nat(n: int) { n >= 0 }
+fn fact(n: nat) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
 
-check fact(5) == 120;
-check fun (n: nat) -> fact(n + 1) == (n + 1) * fact(n);
+check fact(5) == 120
+check all n: nat -> fact(n + 1) == (n + 1) * fact(n)
 
-printf("?\n", fact(10));
+print(fact(10))
 ```
 
 - `check expression;` fails unless the expression gives `true`. When the expression is an
@@ -269,13 +269,13 @@ An object has named properties, fixed when it is made, and a trait.
   cannot be set through `o`.
 
 ```assay
-def Shape = new nil {
+let Shape = new nil {
     sides: 0,
-    describe: fun () -> fmt("? with ? sides", self.name, self.sides)
-};
-def square = new Shape { name: "square", sides: 4 };
-square.sides += 0;
-printf("?\n", square.describe());
+    describe: fn () { "{self.name} with {self.sides} sides" }
+}
+let square = new Shape { name: "square", sides: 4 }
+square.sides += 0
+print(square.describe())
 ```
 
 ## Operators
@@ -357,16 +357,16 @@ run. The limits `--fuel`, `--memory` and `--depth` end a program the same way.
 - `trace` is an array of strings, one for each call that was active, innermost first.
 
 ```assay
-def parse_port = fun (text: str): int -> {
-    def n = num(text) ?? error("not a number: " + text, "bad_port");
-    cond { n != (n | 0) || n < 1 || n > 65535: { error("out of range", "bad_port"); } }
-    ret n;
-};
+fn parse_port(text: str) -> int {
+    let n = num(text) ?? error("not a number: " + text, "bad_port")
+    when { n != n | 0 or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
+    return n
+}
 
-check parse_port("8080") == 8080;
+check parse_port("8080") == 8080
 
-def port = try parse_port("eighty") catch (e) 80;
-printf("?\n", port);
+let port = try parse_port("eighty") catch e { 80 }
+print(port)
 ```
 
 An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`, the source line
@@ -385,9 +385,9 @@ say that it does, so a function with guards runs faster than one without.
 - `assay -d` marks such a function with `native`, and `--no-native` interprets everything.
 
 ```assay
-def fib = fun (n: int): int -> cond { n < 2: n, else: fib(n - 1) + fib(n - 2) };
+fn fib(n: int) -> int { when { n < 2 -> n, else -> fib(n - 1) + fib(n - 2) } }
 
-printf("?\n", fib(30));
+print(fib(30))
 ```
 
 ## Tasks and channels
@@ -422,22 +422,22 @@ flowchart LR
   number of values that wait.
 
 ```assay
-def square = fun (n: int): int -> n * n;
+fn square(n: int) -> int { n * n }
 
-def feed = fun (out, count) -> {
-    for (i in 0..count) { out.send(i); }
-    out.close();
-};
+fn feed(out, count) {
+    for i in 0..count { out.send(i) }
+    out.close()
+}
 
-def squares = [1, 2, 3].map(fun (n) -> spawn square(n));
-printf("?\n", squares.map(fun (t) -> t.wait()));
+let squares = [1, 2, 3].map(fn (n) { spawn square(n) })
+print(squares.map(fn (t) { t.wait() }))
 
-def numbers = channel(4);
-def feeder = spawn feed(numbers, 5);
-var total = 0;
-for (v in numbers) { total += v; }
-feeder.wait();
-printf("?\n", total);
+let numbers = channel(4)
+let feeder = spawn feed(numbers, 5)
+var total = 0
+for v in numbers { total += v }
+feeder.wait()
+print(total)
 ```
 
 ## Modules

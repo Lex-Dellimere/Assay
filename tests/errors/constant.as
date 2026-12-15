@@ -1,4 +1,4 @@
-`a name defined with def cannot be assigned again`
+# a name defined with let cannot be assigned again
 
-def limit = 10;
-limit = 11;
+let limit = 10
+limit = 11

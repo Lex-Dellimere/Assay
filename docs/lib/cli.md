@@ -30,13 +30,13 @@ and for a value given to a flag. The message names the option.
 ## Example
 
 ```assay
-def cli = import "cli";
+let cli = import "cli"
 
-def spec = ["verbose": false, "count": 1, "out": "a.txt"];
-def run = fun (args) -> try cli.parse(args, spec) catch (e) e.message;
+let spec = ["verbose": false, "count": 1, "out": "a.txt"]
+fn run(args) { try cli.parse(args, spec) catch e { e.message } }
 
-printf("?\n", run(["--verbose", "--count", "3", "one", "--out=b.txt", "--", "--two"]));
-printf("?\n", run([]));
-printf("?\n", run(["--count", "many"]));
-printf("?\n", run(["--size", "9"]));
+print(run(["--verbose", "--count", "3", "one", "--out=b.txt", "--", "--two"]))
+print(run([]))
+print(run(["--count", "many"]))
+print(run(["--size", "9"]))
 ```

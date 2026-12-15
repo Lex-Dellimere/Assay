@@ -49,17 +49,17 @@ that has no name here is skipped.
 ## Example
 
 ```assay
-def term = import "term";
+let term = import "term"
 
-printf("terminal: ?\n", term.is_tty());
-printf("?\n", term.style("done", "bold green"));
-def mode = try term.raw(true) catch (e) e.data;
-var count = 0;
-loop (nil; true; nil) {
-    def k = term.key();
-    cond { ?k || k == "q": { break; } }
-    count += 1;
+print("terminal: {term.is_tty()}")
+print(term.style("done", "bold green"))
+let mode = try term.raw(true) catch e { e.data }
+var count = 0
+for {
+    let k = term.key()
+    when { k == nil or k == "q" -> { break } }
+    count += 1
 }
-term.raw(false);
-printf("? keys, raw mode: ?\n", count, mode);
+term.raw(false)
+print("{count} keys, raw mode: {mode}")
 ```

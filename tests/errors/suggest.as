@@ -1,2 +1,2 @@
-def total = 1;
-printf("?\n", totl);
+let total = 1
+print(totl)

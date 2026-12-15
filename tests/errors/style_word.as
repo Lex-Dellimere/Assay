@@ -1,5 +1,5 @@
-`a word that a look does not know`
+# a word that a look does not know
 
-def term = import "term";
+let term = import "term"
 
-term.style("text", "bold sparkly");
+term.style("text", "bold sparkly")

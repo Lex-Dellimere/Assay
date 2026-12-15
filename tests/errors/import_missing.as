@@ -1,3 +1,3 @@
-`a module file that does not exist`
+# a module file that does not exist
 
-def gone = import "../modules/not_there";
+let gone = import "../modules/not_there"

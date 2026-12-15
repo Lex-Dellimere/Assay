@@ -17,11 +17,11 @@ reads the command, so a space or a quote in an argument needs no care.
 ## Example
 
 ```assay
-def os = import "os";
+let os = import "os"
 
-def sorted = os.run(["sort"], "pear\napple\nfig\n");
-printf("?\n", sorted["out"].split());
-printf("status ?\n", os.run(["sh", "-c", "exit 3"])["status"]);
-printf("?\n", try os.run(["no-such-program"]) catch (e) e.data);
-printf("? arguments, home is set: ?\n", #os.args(), !?os.env("HOME"));
+let sorted = os.run(["sort"], "pear\napple\nfig\n")
+print(sorted["out"].split())
+print("status {os.run(["sh", "-c", "exit 3"])["status"]}")
+print(try os.run(["no-such-program"]) catch e { e.data })
+print("{len(os.args())} arguments, home is set: {os.env("HOME") != nil}")
 ```

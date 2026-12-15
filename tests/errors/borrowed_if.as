@@ -1,2 +1,2 @@
-def x = 3;
-if (x > 2) { x; }
+let x = 3
+if x > 2 { x }

@@ -1,8 +1,8 @@
-`a runtime error lists the calls that led to it`
+# a runtime error lists the calls that led to it
 
-def boom = fun (x) -> x.missing;
-def outer = fun (x) -> boom(x) + 1;
-def holder = new nil { run: fun (v) -> outer(v) };
+fn boom(x) { x.missing }
+fn outer(x) { boom(x) + 1 }
+let holder = new nil { run: fn (v) { outer(v) } }
 
-printf("start\n");
-holder.run(new nil { a: 1 });
+print("start")
+holder.run(new nil { a: 1 })

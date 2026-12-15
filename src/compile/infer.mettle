@@ -316,11 +316,11 @@ struct Infer {
   return module >= 0 && member_find(p, module, name) >= 0;
 }
 
-// True for the built in str, fmt or type, which give a string. A member of the unit's own
+// True for the built in str or type, which give a string. A member of the unit's own
 // module stands before a built in name.
 @noinline fn gives_text(s: Infer*, name: int32) -> bool {
   var text: string = s->prog->names.text(name);
-  var texty: bool = text == "str" || text == "fmt" || text == "type";
+  var texty: bool = text == "str" || text == "type";
   return texty && !has_member(s->prog, s->module, text);
 }
 

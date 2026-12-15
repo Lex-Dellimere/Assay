@@ -1,3 +1,3 @@
-`two values in one \( )`
+# two values in one { }
 
-def line = "sum \(1 2) done";
+let line = "sum {1 2} done"

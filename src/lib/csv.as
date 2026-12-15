@@ -1,82 +1,87 @@
-`reads and writes comma separated values`
+# reads and writes comma separated values
 
-def string = import "string";
+let string = import "string"
 
-def separator = fun (s: str) -> #s == 1 && s != "\"" && s != "\n" && s != "\r";
+fn separator(s: str) { len(s) == 1 and s != "\"" and s != "\n" and s != "\r" }
 
-def table = fun (rows: array) -> rows.all(fun (row) -> {
-    ret type(row) == "array" && row.all(fun (field) -> type(field) == "string");
-});
+fn table(rows: array) {
+    rows.all(fn (row) {
+        return type(row) == "array" and row.all(fn (field) { type(field) == "string" })
+    })
+}
 
-def fail = fun (why: str, line: int) -> error(fmt("csv.parse: ? at line ?", why, line), "syntax");
+fn fail(why: str, line: int) { error("csv.parse: {why} at line {line}", "syntax") }
 
-`a field in quotes from text[at]: its text, the index after it and the line breaks inside it`
-def quoted = fun (text, at, comma, line) -> {
-    def bytes = [];
-    var i = at + 1, crossed = 0, open = true;
-    loop (nil; open; nil) {
-        cond { i >= #text: { fail("a quote is never closed", line); } }
-        def doubled = text[i] == '"' && i + 1 < #text && text[i + 1] == '"';
-        cond {
-            text[i] == '"' && !doubled: { open = false; },
-            else: {
-                cond { text[i] == '\n': { crossed += 1; } }
-                bytes.push(text[i]);
+# a field in quotes from text[at]: its text, the index after it and the line breaks inside it
+fn quoted(text, at, comma, line) {
+    let bytes = []
+    var i = at + 1, crossed = 0, open = true
+    for open {
+        when { i >= len(text) -> { fail("a quote is never closed", line) } }
+        let doubled = text[i] == '"' and i + 1 < len(text) and text[i + 1] == '"'
+        when {
+            text[i] == '"' and not doubled -> { open = false }
+            else -> {
+                when { text[i] == '\n' -> { crossed += 1 } }
+                bytes.push(text[i])
             }
         }
-        i += cond { doubled: 2, else: 1 };
+        i += when { doubled -> 2, else -> 1 }
     }
-    cond { i + 1 < #text && text[i] == '\r' && text[i + 1] == '\n': { i += 1; } }
-    def stray = i < #text && text[i] != comma && text[i] != '\n';
-    cond { stray: { fail("text after a closing quote", line + crossed); } }
-    ret [string.from_bytes(bytes), i, crossed];
-};
+    when { i + 1 < len(text) and text[i] == '\r' and text[i + 1] == '\n' -> { i += 1 } }
+    let stray = i < len(text) and text[i] != comma and text[i] != '\n'
+    when { stray -> { fail("text after a closing quote", line + crossed) } }
+    return [string.from_bytes(bytes), i, crossed]
+}
 
-`a field without quotes from text[at], in the same form`
-def plain = fun (text, at, comma, line) -> {
-    var i = at;
-    loop (nil; i < #text && text[i] != comma && text[i] != '\n'; i += 1) {
-        cond { text[i] == '"': { fail("a quote inside a field", line); } }
+# a field without quotes from text[at], in the same form
+fn plain(text, at, comma, line) {
+    var i = at
+    for i < len(text) and text[i] != comma and text[i] != '\n' {
+        when { text[i] == '"' -> { fail("a quote inside a field", line) } }
+        i += 1
     }
-    def cut = i < #text && text[i] == '\n' && i > at && text[i - 1] == '\r';
-    ret [text.slice(at, cond { cut: i - 1, else: i }), i, 0];
-};
+    let cut = i < len(text) and text[i] == '\n' and i > at and text[i - 1] == '\r'
+    return [text.slice(at, when { cut -> i - 1, else -> i }), i, 0]
+}
 
-def read = fun (text: str, sep: separator = ","): array -> {
-    def rows = [];
-    var row = [], at = 0, line = 1, owed = #text > 0;
-    loop (nil; owed; nil) {
-        def [field, next, crossed] = cond {
-            at < #text && text[at] == '"': quoted(text, at, sep[0], line),
-            else: plain(text, at, sep[0], line)
-        };
-        def ended = next >= #text || text[next] == '\n';
-        row.push(field);
-        cond { ended: { rows.push(row); row = []; } }
-        line += crossed + cond { ended: 1, else: 0 };
-        at = next + 1;
-        owed = !ended || at < #text;
+fn read(text: str, sep: separator = ",") -> array {
+    let rows = []
+    var row = [], at = 0, line = 1, owed = len(text) > 0
+    for owed {
+        let [field, next, crossed] = when {
+            at < len(text) and text[at] == '"' -> quoted(text, at, sep[0], line)
+            else -> plain(text, at, sep[0], line)
+        }
+        let ended = next >= len(text) or text[next] == '\n'
+        row.push(field)
+        when { ended -> { rows.push(row); row = [] } }
+        line += crossed + when { ended -> 1, else -> 0 }
+        at = next + 1
+        owed = not ended or at < len(text)
     }
-    ret rows;
-};
+    return rows
+}
 
-def needs_quotes = fun (field: str, sep: separator): bool -> {
-    for (b in field) {
-        cond { b == sep[0] || b == '"' || b == '\n' || b == '\r': { ret true; } }
+fn needs_quotes(field: str, sep: separator) -> bool {
+    for b in field {
+        when { b == sep[0] or b == '"' or b == '\n' or b == '\r' -> { return true } }
     }
-    ret false;
-};
+    return false
+}
 
-def write = fun (rows: table, sep: separator = ","): str -> {
-    def lines = [];
-    for (row in rows) {
-        def fields = row.map(fun (field) -> cond {
-            needs_quotes(field, sep): "\"" + field.replace("\"", "\"\"") + "\"",
-            else: field
-        });
-        lines.push(fields.join(sep) + "\n");
+fn write(rows: table, sep: separator = ",") -> str {
+    let lines = []
+    for row in rows {
+        let fields = row.map(fn (field) {
+            when {
+                needs_quotes(field, sep) -> "\"" + field.replace("\"", "\"\"") + "\""
+                else -> field
+            }
+        })
+        lines.push(fields.join(sep) + "\n")
     }
-    ret lines.join();
-};
+    return lines.join()
+}
 
-new nil { parse: read, text: write };
+new nil { parse: read, text: write }

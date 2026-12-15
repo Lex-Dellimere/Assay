@@ -5,13 +5,13 @@ import "std/io";
 import "ast";
 import "../common/interner";
 import "lexer";
-import "parser";
+import "grammar";
 import "token";
 import "../common/vec";
 
 // The kinds of piece. A MARK is a bracket, `,`, `;` or `:`, told apart by its first byte.
 // A WORD is a keyword or a token this file does not know, and takes a space on each side.
-// A PREFIX sticks to the value after it.
+// A PREFIX sticks to the value after it and a SUFFIX to the guard before it.
 const NONE: int32 = 0;
 const ATOM: int32 = 1;
 const WORD: int32 = 2;
@@ -20,12 +20,13 @@ const PREFIX: int32 = 4;
 const DOT: int32 = 5;
 const MARK: int32 = 6;
 const COMMENT: int32 = 7;
+const SUFFIX: int32 = 8;
 
-// An open bracket holds eight times the indent of the lines inside it, plus HEAD when it is
-// the parenthesis after `catch`, which no call or index follows, plus NAMES while a `def` or
-// `var` right inside it has not ended. The first entry stands for the file.
-const HEAD: int32 = 1;
+// An open bracket holds eight times the indent of the lines inside it, plus NAMES while a
+// `let` or `var` right inside it has not ended, plus ROUND when it is a `(` or a `[`, where
+// a line break ends nothing. The first entry stands for the file.
 const NAMES: int32 = 2;
+const ROUND: int32 = 4;
 
 // `prev` is the piece before this one and `last` the token before it, which skips comments.
 // `glue` is set when a call or an index may follow `last` with no space.
@@ -37,9 +38,9 @@ struct Format {
   prev_mark: uint8;
   last: int32;
   last_mark: uint8;
+  last_tk: Tk;
   glue: bool;
   indent: int32;
-  before: Tk;
 }
 
 // The kind of a token from its first byte and its length, which also sorts a token this
@@ -59,14 +60,15 @@ fn kind_of(mark: uint8, len: int32, value: bool, operand: bool) -> int32 {
       return if (len == 1) { MARK } else { WORD };
     }
     case '.': {
-      return if (len == 3) { PREFIX } else { DOT };
+      return DOT;
     }
-    case '~':
-    case '#': {
+    case '~': {
       return PREFIX;
     }
-    case '!':
     case '?': {
+      return if (len == 1) { SUFFIX } else { BINARY };
+    }
+    case '!': {
       return if (len == 1) { PREFIX } else { BINARY };
     }
     case '-': {
@@ -107,10 +109,13 @@ fn spaced(f: Format*, kind: int32, mark: uint8) -> bool {
   if (f->prev == MARK && (f->prev_mark == '(' || f->prev_mark == '[')) {
     return false;
   }
-  if (f->prev == COMMENT || kind == COMMENT) {
+  if (kind == COMMENT) {
     return true;
   }
   if (kind == MARK && mark != '(' && mark != '[' && mark != '{' && mark != '}') {
+    return false;
+  }
+  if (kind == SUFFIX) {
     return false;
   }
   if (kind == DOT && f->prev == MARK && f->prev_mark == ',') {
@@ -120,7 +125,7 @@ fn spaced(f: Format*, kind: int32, mark: uint8) -> bool {
     return false;
   }
   if (f->prev == PREFIX) {
-    return mark == f->prev_mark && (mark == '-' || mark == '?');
+    return mark == f->prev_mark && mark == '-';
   }
   if (kind == MARK && (mark == '(' || mark == '[')) {
     return !f->glue;
@@ -128,26 +133,51 @@ fn spaced(f: Format*, kind: int32, mark: uint8) -> bool {
   return true;
 }
 
+fn joins(tk: Tk) -> bool {
+  return tk == Tk.TKwAnd || tk == Tk.TKwOr;
+}
+
+// True when the token before a line break says that the statement goes on.
+fn left_open(f: Format*) -> bool {
+  if (f->last == BINARY || f->last == PREFIX || f->last == DOT) {
+    return true;
+  }
+  if (f->last == MARK && f->last_mark == ',') {
+    return (f->opens.data[f->opens.len - 1] & NAMES) != 0;
+  }
+  return joins(f->last_tk) || f->last_tk == Tk.TKwNot;
+}
+
+// True when a line that starts with this token goes on with the statement or the item of
+// the line before. A line that starts with `{` never does.
+fn goes_on(f: Format*, tk: Tk, kind: int32, mark: uint8) -> bool {
+  if (f->last == NONE || mark == '{') {
+    return false;
+  }
+  if (kind == DOT || kind == BINARY || joins(tk)) {
+    return true;
+  }
+  if (tk == Tk.TKwCatch && !(f->last == MARK && f->last_mark == '}')) {
+    return true;
+  }
+  return left_open(f);
+}
+
 // The indent of a line that starts with this piece: that of the lines inside the innermost
-// bracket, one level less for a closing bracket, and one level more for a line that goes on
-// with the statement or item of the line before. A `{` never counts as going on.
-fn line_indent(f: Format*, kind: int32, mark: uint8) -> int32 {
-  var top: int32 = f->opens.data[f->opens.len - 1];
+// bracket, one level less for a closing bracket, and one level more for a line that goes on.
+// A line that starts a statement ends the names of a `let` or `var` before it.
+fn line_indent(f: Format*, tk: Tk, kind: int32, mark: uint8) -> int32 {
+  var top: int32* = &f->opens.data[f->opens.len - 1];
   if (closes_bracket(kind, mark) && f->opens.len > 1) {
-    return top / 8 - 1;
+    return *top / 8 - 1;
   }
-  var more: bool = f->last != NONE && mark != '{';
-  if (f->last == MARK) {
-    more = more && switch ((int32)f->last_mark) {
-      case ',': (top & NAMES) != 0,
-      case '}': kind == BINARY || kind == DOT,
-      case ')': true,
-      case ']': true,
-      case ':': true,
-      default: false,
-    };
+  if (goes_on(f, tk, kind, mark)) {
+    return *top / 8 + 1;
   }
-  return if (more) { top / 8 + 1 } else { top / 8 };
+  if (kind != COMMENT) {
+    *top = *top - (*top & NAMES);
+  }
+  return *top / 8;
 }
 
 fn is_gap(b: uint8) -> bool {
@@ -158,132 +188,168 @@ fn is_blank(b: uint8) -> bool {
   return is_gap(b) || b == '\n';
 }
 
-// Adds the piece that spans `from` to `to` of the source, `breaks` line breaks after the
-// piece before it. A token is copied as it is. A comment loses the blanks that end its lines.
-fn piece(f: Format*, kind: int32, from: int32, to: int32, breaks: int32) {
+// Starts the piece of kind `kind` and first byte `mark`: a line break with its indent after
+// `breaks` line breaks in the source, or a space where one belongs.
+fn lead(f: Format*, tk: Tk, kind: int32, mark: uint8, breaks: int32) {
   var out: Vec<uint8>* = &f->out;
-  var mark: uint8 = f->src[from];
-  if (f->prev != NONE && breaks > 0) {
-    out->push('\n');
-    if (breaks > 1) {
-      out->push('\n');
-    }
-    f->indent = line_indent(f, kind, mark);
-    for i in 0..f->indent * 4 {
+  if (f->prev == NONE) {
+    return;
+  }
+  if (breaks == 0) {
+    if (spaced(f, kind, mark)) {
       out->push(' ');
     }
-  } else if (f->prev != NONE && spaced(f, kind, mark)) {
+    return;
+  }
+  out->push('\n');
+  if (breaks > 1) {
+    out->push('\n');
+  }
+  f->indent = line_indent(f, tk, kind, mark);
+  for i in 0..f->indent * 4 {
     out->push(' ');
   }
+}
+
+// Adds the piece that spans `from` to `to` of the source as it is written. A comment loses
+// the blanks that end it.
+fn piece(f: Format*, tk: Tk, kind: int32, from: int32, to: int32, breaks: int32) {
+  var out: Vec<uint8>* = &f->out;
+  lead(f, tk, kind, f->src[from], breaks);
   for i in from..to {
-    var b: uint8 = f->src[i];
-    while (kind == COMMENT && b == '\n' && is_gap(out->data[out->len - 1])) {
-      out->len = out->len - 1;
-    }
-    out->push(b);
+    out->push(f->src[i]);
+  }
+  while (kind == COMMENT && is_gap(out->data[out->len - 1])) {
+    out->len = out->len - 1;
   }
   f->prev = kind;
-  f->prev_mark = mark;
+  f->prev_mark = f->src[from];
 }
 
 // Records a token for the pieces after it.
 fn track(f: Format*, tk: Tk, kind: int32, mark: uint8) {
   var opens: Vec<int32>* = &f->opens;
   var top: int32* = &opens->data[opens->len - 1];
-  var closed = 0;
-  if (tk == Tk.TKwDef || tk == Tk.TKwVar) {
+  var round: int32 = if (mark == '{') { 0 } else { ROUND };
+  if (tk == Tk.TKwLet || tk == Tk.TKwVar) {
     *top = *top | NAMES;
   } else if (kind == MARK && mark == ';') {
     *top = *top - (*top & NAMES);
   } else if (closes_bracket(kind, mark) && opens->len > 1) {
-    closed = *top;
     opens->len = opens->len - 1;
   } else if (opens_bracket(kind, mark)) {
-    opens->push((f->indent + 1) * 8 + (if (f->before == Tk.TKwCatch) { HEAD } else { 0 }));
+    opens->push((f->indent + 1) * 8 + round);
   }
-  f->glue = kind == ATOM || mark == ']' || (mark == ')' && (closed & HEAD) == 0);
+  f->glue = kind == ATOM || mark == ']' || mark == ')';
   f->last = kind;
   f->last_mark = mark;
-  f->before = tk;
+  f->last_tk = tk;
 }
 
-// Where the comment that starts at `at` ends: after its closing backtick, or with the text.
+// Where the comment that starts at `at` ends: at the end of its line.
 fn comment_end(src: string, at: int32) -> int32 {
   var end: int32 = (int32)src.length;
-  var stop: int32 = at + 1;
-  while (stop < end && src[stop] != '`') {
+  var stop: int32 = at;
+  while (stop < end && src[stop] != '\n') {
     stop = stop + 1;
   }
-  return if (stop < end) { stop + 1 } else { stop };
+  return stop;
 }
 
-fn layout(src: string) -> string {
-  var f: Format;
-  var out: Vec<uint8>* = &f.out;
-  var opens: Vec<int32>* = &f.opens;
-  var lx: Lexer = lexer_new(src);
-  var at = 0;
-  f.src = src;
-  opens->push(0);
-  while (true) {
-    var breaks = 0;
-    var t: Token = lex_next(&lx);
-    while (at < lx.pos && (is_blank(src[at]) || src[at] == '`')) {
-      if (src[at] == '`') {
-        var stop: int32 = comment_end(src, at);
-        piece(&f, COMMENT, at, stop, breaks);
-        breaks = 0;
-        at = stop;
-      } else {
-        breaks = breaks + (if (src[at] == '\n') { 1 } else { 0 });
-        at = at + 1;
-      }
+// Copies the comments from `at` up to the next token, which ends before `limit`. Returns
+// where that token starts, and in `breaks` the count of line breaks right before it.
+fn copy_gap(f: Format*, at: int32, limit: int32, breaks: int32*) -> int32 {
+  var src: string = f->src;
+  *breaks = 0;
+  while (at < limit && (is_blank(src[at]) || src[at] == '#')) {
+    if (src[at] == '#') {
+      var stop: int32 = comment_end(src, at);
+      piece(f, Tk.TEof, COMMENT, at, stop, *breaks);
+      *breaks = 0;
+      at = stop;
+    } else {
+      *breaks = *breaks + (if (src[at] == '\n') { 1 } else { 0 });
+      at = at + 1;
     }
-    if (at >= lx.pos) {
-      break;
-    }
-    var mark: uint8 = src[at];
-    var operand: bool = f.glue || (f.last == MARK && f.last_mark == '}' && breaks == 0);
-    var value: bool = t.kind == Tk.TIdent || t.kind == Tk.TKwNil || t.kind == Tk.TKwTrue
-      || t.kind == Tk.TKwFalse || t.kind == Tk.TKwSelf;
-    var kind: int32 = kind_of(mark, lx.pos - at, value, operand);
-    piece(&f, kind, at, lx.pos, breaks);
-    track(&f, t.kind, kind, mark);
-    at = lx.pos;
   }
+  return at;
+}
+
+fn is_value(kind: Tk) -> bool {
+  return kind == Tk.TIdent || kind == Tk.TKwNil || kind == Tk.TKwTrue || kind == Tk.TKwFalse
+    || kind == Tk.TKwSelf;
+}
+
+// True when a value ends right before a token that follows `breaks` line breaks. A line
+// break ends the value unless it lies inside ( ) or [ ].
+fn has_operand(f: Format*, breaks: int32) -> bool {
+  var round: bool = (f->opens.data[f->opens.len - 1] & ROUND) != 0;
+  if (breaks > 0 && !round) {
+    return false;
+  }
+  return f->glue || (f->last == MARK && f->last_mark == '}');
+}
+
+fn trim_end(out: Vec<uint8>*) {
   while (out->len > 0 && is_blank(out->data[out->len - 1])) {
     out->len = out->len - 1;
   }
   if (out->len > 0) {
     out->push('\n');
   }
-  opens->release();
-  return str_from_bytes((cstring)out->data, (int64)out->len);
+}
+
+fn layout(src: string) -> string {
+  var f: Format;
+  var lx: Lexer = lexer_by_line(src);
+  var at = 0;
+  f.src = src;
+  f.last_tk = Tk.TEof;
+  f.opens.push(0);
+  while (at < (int32)src.length) {
+    var breaks = 0;
+    var t: Token = lex_next(&lx);
+    at = copy_gap(&f, at, lx.pos, &breaks);
+    if (at >= lx.pos) {
+      break;
+    }
+    var mark: uint8 = src[at];
+    var kind: int32 = kind_of(mark, lx.pos - at, is_value(t.kind), has_operand(&f, breaks));
+    piece(&f, t.kind, kind, at, lx.pos, breaks);
+    track(&f, t.kind, kind, mark);
+    at = lx.pos;
+  }
+  trim_end(&f.out);
+  f.opens.release();
+  return str_from_bytes((cstring)f.out.data, (int64)f.out.len);
 }
 
 fn same_tokens(a: string, b: string) -> bool {
-  var left: Lexer = lexer_new(a);
-  var right: Lexer = lexer_new(b);
+  var left: Lexer = lexer_by_line(a);
+  var right: Lexer = lexer_by_line(b);
+  var first = true;
   while (true) {
     var x: Token = lex_next(&left);
     var y: Token = lex_next(&right);
     if (x.kind == Tk.TEof || y.kind == Tk.TEof) {
       return x.kind == y.kind;
     }
-    if (x.kind != y.kind || lexeme(a, x) != lexeme(b, y)) {
+    var same_line: bool = first || x.nl == y.nl;
+    if (x.kind != y.kind || !same_line || lexeme(a, x) != lexeme(b, y)) {
       return false;
     }
+    first = false;
   }
   return false;
 }
 
 // Formats the text of `file` into `out`. Returns false after it reports a syntax error, or
-// when the result does not hold the tokens of the source.
+// when the result does not hold the tokens of the source on the lines of the source.
 export fn format_text(file: string, src: string, out: string*) -> bool {
   var names: Interner;
   var strings: Interner;
   var ast: Ast = ast_new(&names, &strings);
-  if (!parse(file, src, &ast)) {
+  if (!parse_lines(file, src, &ast)) {
     return false;
   }
   *out = layout(src);

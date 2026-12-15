@@ -1,4 +1,4 @@
-`a call must pass as many arguments as the function takes`
+# a call must pass as many arguments as the function takes
 
-def add = fun (a, b) -> a + b;
-add(1);
+fn add(a, b) { a + b }
+add(1)

@@ -16,12 +16,12 @@ Each function takes a string and hashes its bytes.
 ## Example
 
 ```assay
-def hash = import "hash", bytes = import "bytes";
+let hash = import "hash", bytes = import "bytes"
 
-printf("?\n", bytes.hex(hash.sha256("abc")));
-printf("?\n", bytes.hex(hash.sha1("abc")));
-printf("?\n", bytes.hex(hash.md5("abc")));
-printf("?\n", hash.crc32("123456789"));
-printf("?\n", bytes.hex(hash.hmac("Jefe", "what do ya want for nothing?")));
-assert(#hash.sha256("") == 32, "Expected a digest of 32 bytes");
+print(bytes.hex(hash.sha256("abc")))
+print(bytes.hex(hash.sha1("abc")))
+print(bytes.hex(hash.md5("abc")))
+print(hash.crc32("123456789"))
+print(bytes.hex(hash.hmac("Jefe", "what do ya want for nothing?")))
+assert(len(hash.sha256("")) == 32, "Expected a digest of 32 bytes")
 ```

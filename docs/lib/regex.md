@@ -65,16 +65,17 @@ with many groups.
 ## Example
 
 ```assay
-def regex = import "regex";
+let regex = import "regex"
 
-def line = "2026-12-13 ann@example.org paid 40 and then 2";
+let line = "2026-12-13 ann@example.org paid 40 and then 2"
 
-def date = regex.find("(\\d+)-(\\d+)-(\\d+)", line);
-printf("? at ? to ?, groups ?\n", date["text"], date["start"], date["end"], date["groups"]);
-printf("?\n", regex.test("^\\d{4}-", line));
+let date = regex.find("(\\d+)-(\\d+)-(\\d+)", line)
+print("{date["text"]} at {date["start"]} to {date["end"]}, groups {date["groups"]}")
+print(regex.test("^\\d\{4}-", line))
 
-for (amount in regex.all("\\b\\d+\\b", line.slice(11))) { printf("? ", amount["text"]); }
-printf("\n?\n", regex.replace("(\\w+)@([\\w.]+)", line, "$1 at $2"));
-printf("?\n", regex.split("\\s*,\\s*", "tea , milk,sugar"));
-printf("?\n", try regex.test("(a", "a") catch (e) e.message);
+let amounts = regex.all("\\b\\d+\\b", line.slice(11))
+print(amounts.map(fn (amount) { amount["text"] }).join(" "))
+print(regex.replace("(\\w+)@([\\w.]+)", line, "$1 at $2"))
+print(regex.split("\\s*,\\s*", "tea , milk,sugar"))
+print(try regex.test("(a", "a") catch e { e.message })
 ```

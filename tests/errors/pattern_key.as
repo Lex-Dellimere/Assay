@@ -1,8 +1,8 @@
-`a map pattern needs each of its keys`
+# a map pattern needs each of its keys
 
-def place = fun (entry) -> {
-    def {x, y} = entry;
-    ret x + y;
-};
-printf("?\n", place(["x": 1, "y": 2]));
-printf("?\n", place(["x": 1]));
+fn place(entry) {
+    let { x, y } = entry
+    return x + y
+}
+print(place(["x": 1, "y": 2]))
+print(place(["x": 1]))

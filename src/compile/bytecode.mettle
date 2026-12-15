@@ -218,8 +218,8 @@ export struct Program {
   kernels: KernelSet;
   global_count: int32;
   builtin_count: int32;
-  // The files of the program are in the syntax by line. The built in modules are not.
-  lines: bool;
+  // The files of the program are in the syntax with `;`.
+  old_syntax: bool;
   // What to rewrite in a tree of the syntax with `;`: see rewrite_tree.
   rewrite: int32;
 }

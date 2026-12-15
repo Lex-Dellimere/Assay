@@ -30,15 +30,15 @@ Each function raises a failure when the system will not tell. `sys.disk` uses th
 ## Example
 
 ```assay
-def sys = import "sys";
+let sys = import "sys"
 
-def memory = sys.memory();
-def disk = sys.disk("/");
-printf("? on ?\n", sys.os(), sys.arch());
-printf("at least one processor: ?\n", sys.cpus() >= 1);
-printf("free memory fits in total memory: ?\n", memory["free"] <= memory["total"]);
-printf("free disk space fits in total disk space: ?\n", disk["free"] <= disk["total"]);
-printf("three load averages: ?\n", #sys.load() == 3);
-printf("? ? ?\n", sys.pid() > 0, #sys.host() > 0, #sys.user() > 0);
-printf("?\n", try sys.disk("/no/such/place") catch (e) e.data);
+let memory = sys.memory()
+let disk = sys.disk("/")
+print("{sys.os()} on {sys.arch()}")
+print("at least one processor: {sys.cpus() >= 1}")
+print("free memory fits in total memory: {memory["free"] <= memory["total"]}")
+print("free disk space fits in total disk space: {disk["free"] <= disk["total"]}")
+print("three load averages: {len(sys.load()) == 3}")
+print(sys.pid() > 0, len(sys.host()) > 0, len(sys.user()) > 0)
+print(try sys.disk("/no/such/place") catch e { e.data })
 ```

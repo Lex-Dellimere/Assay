@@ -1,4 +1,4 @@
-`an error that no try catches ends the program`
+# an error that no try catches ends the program
 
-def checked = fun (n) -> cond { n < 0: error("negative input", n), else: n };
-checked(-2);
+fn checked(n) { when { n < 0 -> error("negative input", n), else -> n } }
+checked(-2)

@@ -1,3 +1,3 @@
-`two modules that import each other`
+# two modules that import each other
 
-def a = import "../modules/cycle_a";
+let a = import "../modules/cycle_a"

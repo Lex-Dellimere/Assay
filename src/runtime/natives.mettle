@@ -238,23 +238,6 @@ export fn has_arg(c: NativeCall*, i: int32) -> bool = i < c->argc && !is_nil(c->
   return true;
 }
 
-fn render(c: NativeCall*, out: Vec<uint8>*) -> bool {
-  var format = "";
-  if (!str_arg(c, 0, &format)) {
-    return false;
-  }
-  var next = 1;
-  for i in 0..format.length {
-    if (format[i] != '?') {
-      out->push(format[i]);
-    } else if (next < c->argc) {
-      show_into(c->heap, c->args[next], out, 0);
-      next = next + 1;
-    }
-  }
-  return true;
-}
-
 fn native_assert(c: NativeCall*) -> bool {
   if (c->argc >= 1 && is_true(c->args[0])) {
     return true;
@@ -286,16 +269,6 @@ fn native_error(c: NativeCall*) -> bool {
   return false;
 }
 
-fn native_printf(c: NativeCall*) -> bool {
-  var out: Vec<uint8>;
-  var ok: bool = render(c, &out);
-  if (ok) {
-    write_whole(get_stdout(), out.data, (int64)out.len);
-  }
-  out.release();
-  return ok;
-}
-
 // print(a, b) writes the text of each argument with one space between them and a line break.
 fn native_print(c: NativeCall*) -> bool {
   var out: Vec<uint8>;
@@ -308,16 +281,6 @@ fn native_print(c: NativeCall*) -> bool {
   out.push('\n');
   write_whole(get_stdout(), out.data, (int64)out.len);
   out.release();
-  return true;
-}
-
-fn native_fmt(c: NativeCall*) -> bool {
-  var out: Vec<uint8>;
-  if (!render(c, &out)) {
-    out.release();
-    return false;
-  }
-  c->out = text_done(c->heap, &out);
   return true;
 }
 
@@ -448,9 +411,7 @@ fn native_num(c: NativeCall*) -> bool {
 export fn natives_core(p: Program*) {
   module_add(p, "");
   member_fn(p, "assert", &native_assert);
-  member_out(p, "printf", &native_printf);
   member_out(p, "print", &native_print);
-  member_fn(p, "fmt", &native_fmt);
   member_fn(p, "str", &native_str);
   member_fn(p, "num", &native_num);
   member_fn(p, "type", &native_type);

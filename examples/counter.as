@@ -1,13 +1,13 @@
-`closures keep the variables they capture`
+# closures keep the variables they capture
 
-def make_counter = fun () -> {
-    var n = 0;
-    ret fun () -> {
-        n += 1;
-        ret n;
-    };
-};
+fn make_counter() {
+    var n = 0
+    return fn () {
+        n += 1
+        return n
+    }
+}
 
-def next = make_counter();
-next();
-printf("count is ?\n", next());
+let next = make_counter()
+next()
+print("count is {next()}")

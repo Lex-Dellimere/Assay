@@ -1,4 +1,4 @@
-`reading a byte past the end of a string stops the program`
+# reading a byte past the end of a string stops the program
 
-def text = "abc";
-text[3];
+let text = "abc"
+text[3]

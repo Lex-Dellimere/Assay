@@ -44,80 +44,80 @@ fn name_of(prog: Program*, index: int32) -> string {
 }
 
 fn main() -> int32 {
-  compiles("literals", "def a = 1, b = 2.5, c = \"s\", d = 'x', e = nil, f = true;");
-  compiles("closure over a parameter", "def f = fun (n) -> fun () -> n; f(1);");
-  compiles("later definition", "def f = fun () -> g(); def g = fun () -> 1;");
-  compiles("native call", "assert(true, \"ok\"); printf(\"x\");");
-  compiles("var can change", "var x = 1; x = 2; x += 1;");
-  compiles("captured var can change", "def f = fun () -> {{ var n = 0; ret fun () -> n += 1; };");
-  compiles("compound assign to a property", "def o = new nil {{ n: 1 }; o.n += 1;");
-  compiles("compound assign to an item", "def a = [1]; a[0] *= 2;");
-  compiles("two blocks define one name", "{{ def x = 1; x; } {{ def x = 2; x; }");
-  compiles("definition as a cond arm of the top level", "cond {{ true: def x = 1; } x;");
-  compiles("array pattern", "def [a, b] = [1, 2]; var [c, ...d] = [a, b]; c = #d;");
-  compiles("object pattern", "def {{x, y: z} = [\"x\": 1, \"y\": 2]; x + z;");
-  compiles("nested pattern", "def f = fun (v) -> {{ def [a, {{b: [c]}] = v; ret a + c; };");
-  compiles("pattern names in a later function", "def f = fun () -> a + b; def [a, b] = [1, 2];");
-  compiles("two loops define one name", "for (x in [1]) {{ } for (x in [2]) {{ }");
-  compiles("caught error name", "def r = try 1 catch (e) e.message;");
-  compiles("built in module", "def m = import \"array\";");
-  compiles("function sees its own name", "def f = fun (n) -> f(n);");
-  compiles("guard by a later name", "def f = fun (n: nat) -> n; def nat = fun (n: int) -> n >= 0;");
-  compiles("name read by a closure", "{{ def x = 1; def f = fun () -> x; f(); }");
-  compiles("var changed by a closure", "{{ var x = 1; def f = fun () -> {{ x = 2; }; f(); x; }");
-  compiles("compound assignment reads its name", "{{ var x = 1; x += 1; }");
-  compiles("name used as a trait", "{{ def T = new nil {{ }; new T {{ }; }");
-  compiles("name used as a guard", "{{ def g = fun (n) -> true; fun (n: g) -> n; }");
-  compiles("top level names may stay unused", "def x = 1; var y = 2;");
-  compiles("parameter may stay unused", "def f = fun (a) -> 1;");
-  compiles("loop names may stay unused", "for (k, v in [:]) {{ }");
-  compiles("catch name may stay unused", "def r = try 1 catch (e) 2;");
+  compiles("literals", "let a = 1, b = 2.5, c = \"s\", d = 'x', e = nil, f = true");
+  compiles("closure over a parameter", "fn f(n) {{ fn () {{ n } }; f(1)");
+  compiles("later definition", "fn f() {{ g() }; fn g() {{ 1 }");
+  compiles("native call", "assert(true, \"ok\"); print(\"x\")");
+  compiles("var can change", "var x = 1; x = 2; x += 1");
+  compiles("captured var can change", "fn f() {{ var n = 0; return fn () {{ n += 1 } }");
+  compiles("compound assign to a property", "let o = new nil {{ n: 1 }; o.n += 1");
+  compiles("compound assign to an item", "let a = [1]; a[0] *= 2");
+  compiles("two blocks define one name", "{{ let x = 1; x }; {{ let x = 2; x }");
+  compiles("definition as a when arm of the top level", "when {{ true -> let x = 1 }; x");
+  compiles("array pattern", "let [a, b] = [1, 2]; var [c, ...d] = [a, b]; c = len(d)");
+  compiles("object pattern", "let {{ x, y: z } = [\"x\": 1, \"y\": 2]; x + z");
+  compiles("nested pattern", "fn f(v) {{ let [a, {{ b: [c] }] = v; return a + c }");
+  compiles("pattern names in a later function", "fn f() {{ a + b }; let [a, b] = [1, 2]");
+  compiles("two loops define one name", "for x in [1] {{ }; for x in [2] {{ }");
+  compiles("caught error name", "let r = try 1 catch e {{ e.message }");
+  compiles("built in module", "let m = import \"array\"");
+  compiles("function sees its own name", "fn f(n) {{ f(n) }");
+  compiles("guard by a later name", "fn f(n: nat) {{ n }; fn nat(n: int) {{ n >= 0 }");
+  compiles("name read by a closure", "{{ let x = 1; fn f() {{ x }; f() }");
+  compiles("var changed by a closure", "{{ var x = 1; fn f() {{ x = 2 }; f(); x }");
+  compiles("compound assignment reads its name", "{{ var x = 1; x += 1 }");
+  compiles("name used as a trait", "{{ let T = new nil {{ }; new T {{ } }");
+  compiles("name used as a guard", "{{ fn g(n) {{ true }; fn (n: g) {{ n } }");
+  compiles("top level names may stay unused", "let x = 1; var y = 2");
+  compiles("parameter may stay unused", "fn f(a) {{ 1 }");
+  compiles("loop names may stay unused", "for k, v in [:] {{ }");
+  compiles("catch name may stay unused", "let r = try 1 catch e {{ 2 }");
 
-  rejects("unknown name", "x;");
-  rejects("unknown name in function", "def f = fun () -> y;");
-  rejects("unknown trait", "def o = new Missing {{ a: 1 };");
-  rejects("unknown guard", "def f = fun (n: nope) -> n;");
-  rejects("assign to native", "assert = 1;");
-  rejects("assign to a call", "def f = fun () -> 1; f() = 2;");
-  rejects("assign to a constant", "def x = 1; x = 2;");
-  rejects("assign to a parameter", "def f = fun (a) -> {{ a = 1; };");
-  rejects("assign to a loop name", "for (x in [1]) {{ x = 2; }");
-  rejects("duplicate parameter", "def f = fun (a, a) -> a;");
-  rejects("name hides an outer name", "def x = 1; def f = fun () -> {{ def x = 2; ret x; };");
-  rejects("parameter hides a name", "def x = 1; def f = fun (x) -> x;");
-  rejects("name hides a built in", "def printf = 3;");
-  rejects("name defined twice", "def x = 1; def x = 2;");
-  rejects("name used after its block", "{{ def x = 1; x; } x;");
-  rejects("name defined twice through a cond arm", "def x = 1; cond {{ true: def x = 2; }");
-  rejects("name defined again after a cond arm", "cond {{ true: def x = 1; } def x = 2;");
-  rejects("pattern defines a name twice", "def [a, a] = [1, 2];");
-  rejects("pattern hides a name", "def a = 1; def f = fun (v) -> {{ def {{a} = v; };");
-  rejects("pattern hides a built in", "def [str] = [1];");
-  rejects("assign to a constant of a pattern", "def [a, b] = [1, 2]; a = 3;");
-  rejects("pattern name inside its own value", "def f = fun () -> {{ def [a, b] = [1, a]; };");
-  rejects("rest before the end of a pattern", "def [...a, b] = [1, 2];");
-  rejects("two dots in a pattern", "def [a, ..b] = [1, 2];");
-  rejects("rest in an object pattern", "def {{a, ...b} = [:];");
-  rejects("literal in a pattern", "def [a, 1] = [1, 1];");
-  rejects("pattern without a value", "def [a, b];");
-  rejects("loop name used after the loop", "for (x in [1]) {{ } x;");
-  rejects("name used before its definition", "def y = x; def x = 1;");
-  rejects("value that reads its own name", "def f = fun () -> {{ def x = x; };");
-  rejects("name never used", "{{ def x = 1; }");
-  rejects("name never used in a function", "def f = fun () -> {{ def x = 1; ret 2; };");
-  rejects("name assigned and never read", "{{ var x = 1; x = 2; }");
-  rejects("var that never changes", "{{ var x = 1; x; }");
-  rejects("function that only calls itself", "{{ def f = fun () -> f(); }");
-  rejects("syntax error", "def = ;");
-  rejects("value in a string that never closes", "def s = \"a \\(1\";");
-  rejects("two values in one place of a string", "def s = \"a \\(1 2)\";");
-  rejects("value in a module name", "def m = import \"ma\\(1)th\";");
-  rejects("break outside a loop", "break;");
-  rejects("check inside a function", "def f = fun () -> {{ check true; };");
-  rejects("missing module", "def m = import \"no/such/module\";");
+  rejects("unknown name", "x");
+  rejects("unknown name in function", "fn f() {{ y }");
+  rejects("unknown trait", "let o = new Missing {{ a: 1 }");
+  rejects("unknown guard", "fn f(n: nope) {{ n }");
+  rejects("assign to native", "assert = 1");
+  rejects("assign to a call", "fn f() {{ 1 }; f() = 2");
+  rejects("assign to a constant", "let x = 1; x = 2");
+  rejects("assign to a parameter", "fn f(a) {{ a = 1 }");
+  rejects("assign to a loop name", "for x in [1] {{ x = 2 }");
+  rejects("duplicate parameter", "fn f(a, a) {{ a }");
+  rejects("name hides an outer name", "let x = 1; fn f() {{ let x = 2; return x }");
+  rejects("parameter hides a name", "let x = 1; fn f(x) {{ x }");
+  rejects("name hides a built in", "let print = 3");
+  rejects("name defined twice", "let x = 1; let x = 2");
+  rejects("name used after its block", "{{ let x = 1; x }; x");
+  rejects("name defined twice through a when arm", "let x = 1; when {{ true -> let x = 2 }");
+  rejects("name defined again after a when arm", "when {{ true -> let x = 1 }; let x = 2");
+  rejects("pattern defines a name twice", "let [a, a] = [1, 2]");
+  rejects("pattern hides a name", "let a = 1; fn f(v) {{ let {{ a } = v }");
+  rejects("pattern hides a built in", "let [str] = [1]");
+  rejects("assign to a constant of a pattern", "let [a, b] = [1, 2]; a = 3");
+  rejects("pattern name inside its own value", "fn f() {{ let [a, b] = [1, a] }");
+  rejects("rest before the end of a pattern", "let [...a, b] = [1, 2]");
+  rejects("two dots in a pattern", "let [a, ..b] = [1, 2]");
+  rejects("rest in an object pattern", "let {{ a, ...b } = [:]");
+  rejects("literal in a pattern", "let [a, 1] = [1, 1]");
+  rejects("pattern without a value", "let [a, b]");
+  rejects("loop name used after the loop", "for x in [1] {{ }; x");
+  rejects("name used before its definition", "let y = x; let x = 1");
+  rejects("value that reads its own name", "fn f() {{ let x = x }");
+  rejects("name never used", "{{ let x = 1 }");
+  rejects("name never used in a function", "fn f() {{ let x = 1; return 2 }");
+  rejects("name assigned and never read", "{{ var x = 1; x = 2 }");
+  rejects("var that never changes", "{{ var x = 1; x }");
+  rejects("function that only calls itself", "{{ fn f() {{ f() } }");
+  rejects("syntax error", "let = ");
+  rejects("value in a string that never closes", "let s = \"a {{1\"");
+  rejects("two values in one place of a string", "let s = \"a {{1 2}\"");
+  rejects("value in a module name", "let m = import \"ma{{1}th\"");
+  rejects("break outside a loop", "break");
+  rejects("check inside a function", "fn f() {{ check true }");
+  rejects("missing module", "let m = import \"no/such/module\"");
 
   var prog: Program;
-  build("def f = fun () -> 1; def g = fun () -> 2; f(); g();", &prog);
+  build("fn f() {{ 1 }; fn g() {{ 2 }; f(); g()", &prog);
   t_eq("function count", (int64)prog.protos.len, 3);
   t_str("first name", name_of(&prog, 0), "f");
   t_str("second name", name_of(&prog, 1), "g");
@@ -127,7 +127,7 @@ fn main() -> int32 {
   t_eq("functions the checker reads", (int64)prog.checked.len, 2);
 
   var args: Program;
-  build("def f = fun (a: int, b: ?str = nil, c = 3): bool -> c;", &args);
+  build("fn f(a: int, b: str? = nil, c = 3) -> bool {{ c }", &args);
   var f = &args.protos.data[0];
   t_eq("arity", (int64)f->arity, 3);
   t_eq("required", (int64)f->required, 1);
@@ -141,97 +141,97 @@ fn main() -> int32 {
   t_eq("test of the result", count_op(&args, Op.GuardReturn), 1);
 
   var named: Program;
-  build("def nat = fun (n: int) -> n >= 0; def f = fun (n: nat) -> n;", &named);
+  build("fn nat(n: int) {{ n >= 0 }; fn f(n: nat) {{ n }", &named);
   t_ok("guard by name", named.protos.data[1].guards[0] >= GUARD_BY_NAME);
   t_eq("test of a guard by name", count_op(&named, Op.GuardTest), 1);
 
   var methods: Program;
-  build("def o = new nil {{ run: fun () -> 1 };", &methods);
+  build("let o = new nil {{ run: fn () {{ 1 } }", &methods);
   t_str("field name", name_of(&methods, 0), "run");
 
   var anon: Program;
-  build("def f = fun (g) -> g(1); f(fun (x) -> x);", &anon);
+  build("fn f(g) {{ g(1) }; f(fn (x) {{ x })", &anon);
   t_eq("anonymous function", (int64)anon.protos.data[1].name, -1);
 
   var fused: Program;
-  build("var n = 1; n = n + 1; n = n - 1;", &fused);
+  build("var n = 1; n = n + 1; n = n - 1", &fused);
   t_eq("add constant", count_op(&fused, Op.AddInt), 1);
   t_eq("subtract constant", count_op(&fused, Op.SubInt), 1);
   t_eq("no generic add", count_op(&fused, Op.Add), 0);
 
   var local: Program;
-  build("def f = fun (n) -> n + 1;", &local);
+  build("fn f(n) {{ n + 1 }", &local);
   t_eq("local and constant in one", count_op(&local, Op.LocalAddInt), 1);
 
   var tight: Program;
-  build("def f = fun (n) -> cond {{ n < 2: n, else: f(n - 1) };", &tight);
+  build("fn f(n) {{ when {{ n < 2 -> n, else -> f(n - 1) } }", &tight);
   t_eq("local, compare and jump in one", count_op(&tight, Op.JumpLocalNotLtInt), 1);
   t_eq("no jump to a return", count_op(&tight, Op.Jump), 0);
 
   var sums: Program;
-  build("def f = fun (xs) -> {{ var t = 0; for (x in xs) {{ t += x % 3; } ret t; };", &sums);
+  build("fn f(xs) {{ var t = 0; for x in xs {{ t += x % 3 }; return t }", &sums);
   t_eq("loop takes its next item at the end", count_op(&sums, Op.NextEach), 1);
   t_eq("add and store in one", count_op(&sums, Op.AddSet), 1);
   t_eq("remainder by a constant", count_op(&sums, Op.ModInt), 1);
 
   var compare: Program;
-  build("def n = 1; def r = n < 5;", &compare);
+  build("let n = 1; let r = n < 5", &compare);
   t_eq("compare constant", count_op(&compare, Op.LtInt), 1);
 
   var shared: Program;
-  build("def n = 1; def f = fun () -> n;", &shared);
+  build("let n = 1; fn f() {{ n }", &shared);
   t_eq("top level names are not upvalues", count_op(&shared, Op.LoadUp), 0);
   t_eq("top level read from a function", count_op(&shared, Op.LoadGlobal), 1);
   t_eq("global count", (int64)shared.global_count, 2);
 
   var blocks: Program;
-  build("{{ def n = 1; def f = fun () -> n; f(); }", &blocks);
+  build("{{ let n = 1; fn f() {{ n }; f() }", &blocks);
   t_eq("a name in a block is not global", (int64)blocks.global_count, 0);
   t_eq("a name in a block is captured", count_op(&blocks, Op.LoadUp), 1);
   t_eq("a block closes what was captured", count_op(&blocks, Op.Close), 1);
 
   var quiet: Program;
-  build("var t = 0; for (i in 0..3) {{ def k = i; t += k; cond {{ k == 1: {{ break; } } }", &quiet);
+  build("var t = 0; for i in 0..3 {{ let k = i; t += k; when {{ k == 1 -> {{ break } } }", &quiet);
   t_eq("no close without a capture", count_op(&quiet, Op.Close), 0);
   t_eq("no instruction is left empty", count_op(&quiet, Op.Nop), 0);
 
   var plain: Program;
-  build("def a = [1]; a.push(2);", &plain);
+  build("let a = [1]; a.push(2)", &plain);
   t_eq("no trait text without its names", count_op(&plain, Op.Import), 0);
   t_eq("method call in one lookup", count_op(&plain, Op.GetMethod), 1);
 
   var lazy: Program;
-  build("def a = [1].map(fun (x) -> x);", &lazy);
+  build("let a = [1].map(fn (x) {{ x })", &lazy);
   t_eq("trait text loads for its names", count_op(&lazy, Op.Import), 1);
 
   var loops: Program;
-  build("for (x in [1]) {{ } for (k, v in [:]) {{ } for (i in 0..2) {{ }", &loops);
+  build("for x in [1] {{ }; for k, v in [:] {{ }; for i in 0..2 {{ }", &loops);
   t_eq("for over items", count_op(&loops, Op.ForEach), 1);
   t_eq("for over pairs", count_op(&loops, Op.ForPairs), 1);
   t_eq("for over a range", count_op(&loops, Op.ForRange), 1);
 
   var tries: Program;
-  build("def f = fun () -> {{ try {{ ret 1; } catch (e) {{ } };", &tries);
-  t_eq("ret leaves its try", count_op(&tries, Op.TryLeave), 2);
+  build("fn f() {{ try {{ return 1 } catch e {{ } }", &tries);
+  t_eq("return leaves its try", count_op(&tries, Op.TryLeave), 2);
 
   var claims: Program;
-  build("check 1 == 1; check true;", &claims);
+  build("check 1 == 1; check true", &claims);
   t_eq("a check is a function", (int64)claims.protos.len, 3);
   t_eq("an equality check shows both sides", count_op(&claims, Op.CheckEq), 1);
 
   var joined: Program;
-  build("def n = 1; def s = \"a \\(n) b \\(n + 1)\";", &joined);
+  build("let n = 1; let s = \"a {{n} b {{n + 1}\"", &joined);
   t_eq("a string with values joins its parts once", count_op(&joined, Op.Join), 1);
   t_eq("the parts are not added", count_op(&joined, Op.Add), 0);
 
   var taken: Program;
-  build("def [a, [b, ...c], {{d, e: f}] = [1, [2], [\"d\": 3, \"e\": 4]];", &taken);
+  build("let [a, [b, ...c], {{ d, e: f }] = [1, [2], [\"d\": 3, \"e\": 4]]", &taken);
   t_eq("one instruction for each array pattern", count_op(&taken, Op.Unpack), 2);
   t_eq("one instruction for each name of an object pattern", count_op(&taken, Op.Field), 2);
   t_eq("a pattern at the top level defines globals", (int64)taken.global_count, 5);
 
   var arms: Program;
-  build("def r = cond {{ true: 1 }; def s = cond {{ true: 1, else: 2 };", &arms);
-  t_eq("a cond value without else can fail", count_op(&arms, Op.NoArm), 1);
+  build("let r = when {{ true -> 1 }; let s = when {{ true -> 1, else -> 2 }", &arms);
+  t_eq("a when value without else can fail", count_op(&arms, Op.NoArm), 1);
   return t_done("compiler");
 }

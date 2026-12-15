@@ -34,13 +34,13 @@ byte, a port that is not a number up to 65535, a host with more than one `@`, a 
 ## Example
 
 ```assay
-def url = import "url";
+let url = import "url"
 
-def parts = url.parse("http://ann@example.com:8080/search?q=a%20b&page=2#top");
-printf("? ? ?\n", parts["host"], parts["port"], parts["path"]);
-printf("? ?\n", parts["query"], parts["fragment"]);
-parts["query"]["page"] = "3";
-printf("?\n", url.text(parts));
-printf("?\n", url.escape("tea & milk"));
-printf("?\n", try url.parse("http://host:80x/") catch (e) e.message);
+let parts = url.parse("http://ann@example.com:8080/search?q=a%20b&page=2#top")
+print(parts["host"], parts["port"], parts["path"])
+print(parts["query"], parts["fragment"])
+parts["query"]["page"] = "3"
+print(url.text(parts))
+print(url.escape("tea & milk"))
+print(try url.parse("http://host:80x/") catch e { e.message })
 ```

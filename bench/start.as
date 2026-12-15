@@ -1,3 +1,3 @@
-`start: print one line and exit`
+# start: print one line and exit
 
-printf("hi\n");
+print("hi")

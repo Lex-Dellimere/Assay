@@ -1,5 +1,5 @@
-`an object can only set a property it holds itself`
+# an object can only set a property it holds itself
 
-def Shape = new nil { sides: 0 };
-def square = new Shape { name: "square" };
-square.sides = 4;
+let Shape = new nil { sides: 0 }
+let square = new Shape { name: "square" }
+square.sides = 4

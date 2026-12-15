@@ -28,17 +28,17 @@ path, and its `data` says why:
 ## Example
 
 ```assay
-def fs = import "fs", os = import "os";
+let fs = import "fs", os = import "os"
 
-def folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_fs_example";
-def notes = folder + "/notes.txt";
+let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_fs_example"
+let notes = folder + "/notes.txt"
 
-fs.make_dir(folder);
-fs.write(notes, "first\n");
-fs.append(notes, "second\n");
-printf("?\n", fs.lines(notes));
-printf("?\n", fs.list(folder));
-printf("?\n", try fs.read(folder + "/missing.txt") catch (e) e.data);
-fs.remove(notes);
-fs.remove(folder);
+fs.make_dir(folder)
+fs.write(notes, "first\n")
+fs.append(notes, "second\n")
+print(fs.lines(notes))
+print(fs.list(folder))
+print(try fs.read(folder + "/missing.txt") catch e { e.data })
+fs.remove(notes)
+fs.remove(folder)
 ```

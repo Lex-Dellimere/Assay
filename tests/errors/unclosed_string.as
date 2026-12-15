@@ -1,4 +1,4 @@
-`a string that never closes`
+# a string that never closes
 
-def s = "open;
-def t = 1;
+let s = "open
+let t = 1

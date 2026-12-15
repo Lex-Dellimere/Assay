@@ -29,11 +29,11 @@ These names are visible in every file. No definition may reuse them.
 ## Example
 
 ```assay
-def price = num("12.50");
-assert(type(price) == "number", "Expected a number");
-def line = fmt("? costs ?", "tea", price);
-printf("?\n", line);
-printf("?\n", str([1, "two", ["k": nil]]));
-def reason = try error("out of stock", ["item": "tea"]) catch (e) e.data["item"];
-printf("?\n", reason);
+let price = num("12.50")
+assert(type(price) == "number", "Expected a number")
+let line = "{"tea"} costs {price}"
+print(line)
+print(str([1, "two", ["k": nil]]))
+let reason = try error("out of stock", ["item": "tea"]) catch e { e.data["item"] }
+print(reason)
 ```

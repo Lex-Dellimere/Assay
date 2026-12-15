@@ -28,17 +28,17 @@ string as it was. Indexes count bytes from 0.
 ## Example
 
 ```assay
-def string = import "string";
+let string = import "string"
 
-def title = fun (line: str): str -> {
-    def words = line.trim().split();
-    ret words.map(fun (w) -> w.slice(0, 1).upper() + w.slice(1).lower()).join(" ");
-};
+fn title(line: str) -> str {
+    let words = line.trim().split()
+    return words.map(fn (w) { w.slice(0, 1).upper() + w.slice(1).lower() }).join(" ")
+}
 
-check title("  the QUICK fox ") == "The Quick Fox";
-check fun (line: str) -> #title(line) <= #line;
+check title("  the QUICK fox ") == "The Quick Fox"
+check all line: str -> len(title(line)) <= len(line)
 
-printf("?\n", title("a small language"));
-printf("?\n", "2026-12-13".split("-").map(num));
-printf("?\n", string.from_bytes("abc".bytes().reverse()));
+print(title("a small language"))
+print("2026-12-13".split("-").map(num))
+print(string.from_bytes("abc".bytes().reverse()))
 ```

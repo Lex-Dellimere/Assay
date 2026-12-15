@@ -36,13 +36,13 @@ length.
 ## Example
 
 ```assay
-def bytes = import "bytes";
+let bytes = import "bytes"
 
-printf("? ?\n", bytes.hex("hi!"), bytes.base64("hi!"));
-printf("? ?\n", bytes.unhex("686921"), bytes.unbase64("aGkh"));
+print(bytes.hex("hi!"), bytes.base64("hi!"))
+print(bytes.unhex("686921"), bytes.unbase64("aGkh"))
 
-def header = bytes.pack("u8 u16be f32", 7, 4096, 0.5);
-printf("? ?\n", #header, bytes.hex(header));
-printf("?\n", bytes.unpack("u8 u16be f32", header));
-printf("?\n", try bytes.unhex("abc") catch (e) e.message);
+let header = bytes.pack("u8 u16be f32", 7, 4096, 0.5)
+print(len(header), bytes.hex(header))
+print(bytes.unpack("u8 u16be f32", header))
+print(try bytes.unhex("abc") catch e { e.message })
 ```

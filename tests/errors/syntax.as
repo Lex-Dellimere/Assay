@@ -1,4 +1,3 @@
-`a missing semicolon is reported with its position`
+# two statements on one line need a ';' between them
 
-def x = 1
-def y = 2;
+let x = 1 let y = 2

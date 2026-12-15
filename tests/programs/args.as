@@ -1,3 +1,3 @@
-`prints the arguments after the program name`
+# prints the arguments after the program name
 
-printf("?", (import "os").args());
+print((import "os").args())

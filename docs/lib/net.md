@@ -41,20 +41,20 @@ A failure carries one of these as its data:
 ## Example
 
 ```assay
-def net = import "net";
+let net = import "net"
 
-def server = net.listen(0);
-def client = net.connect("127.0.0.1", net.port(server));
-def peer = net.accept(server);
-net.timeout(peer, 5);
+let server = net.listen(0)
+let client = net.connect("127.0.0.1", net.port(server))
+let peer = net.accept(server)
+net.timeout(peer, 5)
 
-net.write(client, "ping\nsecond line\n");
-printf("? | ?\n", net.read_line(peer), net.read_line(peer));
-net.write(peer, "pong");
-net.close(peer);
-printf("? ?\n", net.read(client), net.read(client) == "");
+net.write(client, "ping\nsecond line\n")
+print("{net.read_line(peer)} | {net.read_line(peer)}")
+net.write(peer, "pong")
+net.close(peer)
+print(net.read(client), net.read(client) == "")
 
-net.close(client);
-net.close(server);
-printf("?\n", try net.connect("127.0.0.1", 1) catch (e) e.data);
+net.close(client)
+net.close(server)
+print(try net.connect("127.0.0.1", 1) catch e { e.data })
 ```

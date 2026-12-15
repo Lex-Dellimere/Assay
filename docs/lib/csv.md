@@ -26,12 +26,12 @@ that is never closed it is the line where the field started.
 ## Example
 
 ```assay
-def csv = import "csv";
+let csv = import "csv"
 
-def rows = csv.parse("name,note\nann,\"likes tea, milk\"\nbob,\"says \"\"hi\"\"\"\n");
-printf("? rows, the second note is ?\n", #rows, rows[1][1]);
-printf("?\n", rows[2]);
-printf("?", csv.text([["id", "text"], ["1", "a, b"], ["2", "plain"]]));
-printf("?\n", csv.parse("a;b;c", ";"));
-printf("?\n", try csv.parse("a,\"b\nc") catch (e) e.message);
+let rows = csv.parse("name,note\nann,\"likes tea, milk\"\nbob,\"says \"\"hi\"\"\"\n")
+print("{len(rows)} rows, the second note is {rows[1][1]}")
+print(rows[2])
+print(csv.text([["id", "text"], ["1", "a, b"], ["2", "plain"]]).trim())
+print(csv.parse("a;b;c", ";"))
+print(try csv.parse("a,\"b\nc") catch e { e.message })
 ```

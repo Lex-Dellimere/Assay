@@ -1,4 +1,4 @@
-`joining a string and a number stops the program`
+# joining a string and a number stops the program
 
-def text = "abc";
-text + 1;
+let text = "abc"
+text + 1

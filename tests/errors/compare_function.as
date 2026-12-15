@@ -1,4 +1,4 @@
-`ordering a function with a number stops the program`
+# ordering a function with a number stops the program
 
-def f = fun () -> 1;
-f < 2;
+fn f() { 1 }
+f < 2

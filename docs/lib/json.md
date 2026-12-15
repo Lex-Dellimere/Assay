@@ -28,12 +28,12 @@ A map keeps the order of the keys in the text. `\u` escapes become UTF-8 bytes.
 ## Example
 
 ```assay
-def json = import "json";
+let json = import "json"
 
-def order = json.parse("{\"item\": \"tea\", \"count\": 2, \"tags\": [\"hot\", null]}");
-printf("? x ?\n", order["count"], order["item"]);
-order["count"] += 1;
-printf("?\n", json.text(order));
-printf("?\n", json.text(["a": [1, 2]], 2));
-printf("?\n", try json.parse("[1, 2") catch (e) e.message);
+let order = json.parse("\{\"item\": \"tea\", \"count\": 2, \"tags\": [\"hot\", null]}")
+print("{order["count"]} x {order["item"]}")
+order["count"] += 1
+print(json.text(order))
+print(json.text(["a": [1, 2]], 2))
+print(try json.parse("[1, 2") catch e { e.message })
 ```

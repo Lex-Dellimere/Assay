@@ -17,13 +17,13 @@ A time is a number of seconds since the start of 1970 in UTC, with a fraction.
 ## Example
 
 ```assay
-def time = import "time";
+let time = import "time"
 
-def started = time.clock();
-time.sleep(0.01);
-printf("waited at least 10 ms: ?\n", time.clock() - started >= 0.01);
+let started = time.clock()
+time.sleep(0.01)
+print("waited at least 10 ms: {time.clock() - started >= 0.01}")
 
-def launch = 1700000000;
-printf("?\n", time.text(launch));
-printf("day ? of month ?\n", time.date(launch)["day"], time.date(launch)["month"]);
+let launch = 1700000000
+print(time.text(launch))
+print("day {time.date(launch)["day"]} of month {time.date(launch)["month"]}")
 ```

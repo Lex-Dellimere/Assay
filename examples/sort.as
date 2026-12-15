@@ -1,8 +1,8 @@
-`sorts numbers, then words by their length`
+# sorts numbers, then words by their length
 
-def numbers = [5, 2, 9, 1, 7, 3];
-printf("?\n", numbers.sort().join(" "));
+let numbers = [5, 2, 9, 1, 7, 3]
+print(numbers.sort().join(" "))
 
-def words = "a quick brown fox jumps over the lazy dog".split();
-words.sort(fun (a, b) -> #a < #b);
-printf("?\n", words.join(" "));
+let words = "a quick brown fox jumps over the lazy dog".split()
+words.sort(fn (a, b) { len(a) < len(b) })
+print(words.join(" "))

@@ -116,7 +116,7 @@ fn frame_text(vm: Vm*, frame: Frame*, at: int32) -> string {
   if (proto->name >= 0) {
     return "in {vm->prog->names.text(proto->name)} ({place})";
   }
-  return "in fun of line {proto->line} ({place})";
+  return "in fn of line {proto->line} ({place})";
 }
 
 // Makes the error value for a fault at `inst` and leaves it pending. Returns false.
@@ -1320,7 +1320,7 @@ fn run_loop(vm: Vm*) -> bool {
         }
       }
       case Op.NoArm: {
-        return fail(vm, inst, "no arm of this cond is true");
+        return fail(vm, inst, "no arm of this when is true");
       }
       case Op.Guard: {
         var v: Value = if (inst->a == 0) { top[-1] } else { bp[inst->a] };

@@ -1,272 +1,285 @@
-`makes and answers HTTP/1.1 requests over net`
+# makes and answers HTTP/1.1 requests over net
 
-def net = import "net", url = import "url";
+let net = import "net", url = import "url"
 
-def body_limit = 268435456;
-def reasons = [
-    200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 301: "Moved Permanently",
-    302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized",
-    403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
-    413: "Payload Too Large", 500: "Internal Server Error", 501: "Not Implemented",
+let body_limit = 268435456
+let reasons = [
+    200: "OK",
+    201: "Created",
+    202: "Accepted",
+    204: "No Content",
+    301: "Moved Permanently",
+    302: "Found",
+    304: "Not Modified",
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    409: "Conflict",
+    413: "Payload Too Large",
+    500: "Internal Server Error",
+    501: "Not Implemented",
     503: "Service Unavailable"
-];
-def marks = "!#$%&'*+-.^_`|~".bytes();
-def pending = [:];
-def refusal = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+]
+let marks = "!#$%&'*+-.^_`|~".bytes()
+let pending = [:]
+let refusal = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 
-def refuse = fun (who: str, why: str) -> error(who + ": " + why, "syntax");
+fn refuse(who: str, why: str) { error(who + ": " + why, "syntax") }
 
-def is_token = fun (word: str): bool -> {
-    for (b in word) {
-        def plain = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z');
-        cond { !plain && !marks.has(b): { ret false; } }
+fn is_token(word: str) -> bool {
+    for b in word {
+        let plain = b >= '0' and b <= '9' or b >= 'a' and b <= 'z' or b >= 'A' and b <= 'Z'
+        when { not plain and not marks.has(b) -> { return false } }
     }
-    ret #word > 0;
-};
+    return len(word) > 0
+}
 
-def is_clean = fun (word: str): bool -> {
-    for (b in word) {
-        cond { b == '\r' || b == '\n' || b == 0: { ret false; } }
+fn is_clean(word: str) -> bool {
+    for b in word {
+        when { b == '\r' or b == '\n' or b == 0 -> { return false } }
     }
-    ret true;
-};
+    return true
+}
 
-def is_headers = fun (headers: ?map): bool -> {
-    cond { ?headers: { ret true; } }
-    for (k, v in headers) {
-        cond { type(k) != "string" || type(v) != "string": { ret false; } }
-        cond { !is_token(k) || !is_clean(v): { ret false; } }
+fn is_headers(headers: map?) -> bool {
+    when { headers == nil -> { return true } }
+    for k, v in headers {
+        when { type(k) != "string" or type(v) != "string" -> { return false } }
+        when { not is_token(k) or not is_clean(v) -> { return false } }
     }
-    ret true;
-};
+    return true
+}
 
-def whole = fun (digits: str): ?int -> {
-    for (b in digits) {
-        cond { b < '0' || b > '9': { ret nil; } }
+fn whole(digits: str) -> int? {
+    for b in digits {
+        when { b < '0' or b > '9' -> { return nil } }
     }
-    ret cond { #digits == 0 || #digits > 12: nil, else: num(digits) };
-};
+    return when { len(digits) == 0 or len(digits) > 12 -> nil, else -> num(digits) }
+}
 
-def read_head = fun (conn, who: str) -> {
-    def first = net.read_line(conn);
-    cond { ?first: { ret nil; } }
-    def headers = [:];
-    loop (nil; true; nil) {
-        def line = net.read_line(conn) ?? error(who + ": the head ends early", "closed");
-        cond { #line == 0: { break; } }
-        cond { #headers >= 100: { refuse(who, "more than 100 headers"); } }
-        def colon = line.find(":");
-        cond { ?colon || colon == 0: { refuse(who, "a header line has no name"); } }
-        def name = line.slice(0, colon);
-        cond { !is_token(name): { refuse(who, "a bad header name"); } }
-        def value = line.slice(colon + 1).trim();
-        def key = name.lower();
-        headers[key] = cond { headers.has(key): headers[key] + ", " + value, else: value };
+fn read_head(conn, who: str) {
+    let first = net.read_line(conn)
+    when { first == nil -> { return nil } }
+    let headers = [:]
+    for {
+        let line = net.read_line(conn) ?? error(who + ": the head ends early", "closed")
+        when { len(line) == 0 -> { break } }
+        when { len(headers) >= 100 -> { refuse(who, "more than 100 headers") } }
+        let colon = line.find(":")
+        when { colon == nil or colon == 0 -> { refuse(who, "a header line has no name") } }
+        let name = line.slice(0, colon)
+        when { not is_token(name) -> { refuse(who, "a bad header name") } }
+        let value = line.slice(colon + 1).trim()
+        let key = name.lower()
+        headers[key] = when { headers.has(key) -> headers[key] + ", " + value, else -> value }
     }
-    ret [first, headers];
-};
+    return [first, headers]
+}
 
-def read_exact = fun (conn, count: int, who: str): str -> {
-    def parts = [];
-    var left = count;
-    loop (nil; left > 0; nil) {
-        def piece = net.read(conn, cond { left > 65536: 65536, else: left });
-        cond { #piece == 0: { error(who + ": the body ends early", "closed"); } }
-        parts.push(piece);
-        left -= #piece;
+fn read_exact(conn, count: int, who: str) -> str {
+    let parts = []
+    var left = count
+    for left > 0 {
+        let piece = net.read(conn, when { left > 65536 -> 65536, else -> left })
+        when { len(piece) == 0 -> { error(who + ": the body ends early", "closed") } }
+        parts.push(piece)
+        left -= len(piece)
     }
-    ret parts.join();
-};
+    return parts.join()
+}
 
-def read_rest = fun (conn, who: str): str -> {
-    def parts = [];
-    var total = 0;
-    loop (nil; true; nil) {
-        def piece = net.read(conn);
-        cond { #piece == 0: { break; } }
-        total += #piece;
-        cond { total > body_limit: { error(who + ": the body is too large", "io"); } }
-        parts.push(piece);
+fn read_rest(conn, who: str) -> str {
+    let parts = []
+    var total = 0
+    for {
+        let piece = net.read(conn)
+        when { len(piece) == 0 -> { break } }
+        total += len(piece)
+        when { total > body_limit -> { error(who + ": the body is too large", "io") } }
+        parts.push(piece)
     }
-    ret parts.join();
-};
+    return parts.join()
+}
 
-def read_chunks = fun (conn, who: str): str -> {
-    def parts = [];
-    var total = 0;
-    loop (nil; true; nil) {
-        def line = net.read_line(conn) ?? error(who + ": the body ends early", "closed");
-        def digits = line.split(";")[0].trim();
-        def size = cond { #digits == 0 || #digits > 8: nil, else: num("0x" + digits) };
-        cond { ?size || size != (size | 0) || size < 0: { refuse(who, "a bad chunk size"); } }
-        cond { size == 0: { break; } }
-        total += size;
-        cond { total > body_limit: { error(who + ": the body is too large", "io"); } }
-        parts.push(read_exact(conn, size, who));
-        cond { net.read_line(conn) != "": { refuse(who, "a chunk has no line break at its end"); } }
+fn read_chunks(conn, who: str) -> str {
+    let parts = []
+    var total = 0
+    for {
+        let line = net.read_line(conn) ?? error(who + ": the body ends early", "closed")
+        let digits = line.split(";")[0].trim()
+        let size = when { len(digits) == 0 or len(digits) > 8 -> nil, else -> num("0x" + digits) }
+        when { size == nil or size != (size | 0) or size < 0 -> {
+            refuse(who, "a bad chunk size")
+        } }
+        when { size == 0 -> { break } }
+        total += size
+        when { total > body_limit -> { error(who + ": the body is too large", "io") } }
+        parts.push(read_exact(conn, size, who))
+        when { net.read_line(conn) != "" -> {
+            refuse(who, "a chunk has no line break at its end")
+        } }
     }
-    loop (nil; true; nil) {
-        def line = net.read_line(conn) ?? error(who + ": the body ends early", "closed");
-        cond { #line == 0: { break; } }
+    for {
+        let line = net.read_line(conn) ?? error(who + ": the body ends early", "closed")
+        when { len(line) == 0 -> { break } }
     }
-    ret parts.join();
-};
+    return parts.join()
+}
 
-def read_body = fun (conn, headers: map, who: str, limit: int): str -> {
-    def coding = (headers["transfer-encoding"] ?? "").lower();
-    def length = headers["content-length"];
-    cond {
-        coding == "chunked": { ret read_chunks(conn, who); },
-        coding != "": { refuse(who, "an unknown transfer encoding"); },
-        ?length: { ret ""; }
+fn read_body(conn, headers: map, who: str, limit: int) -> str {
+    let coding = (headers["transfer-encoding"] ?? "").lower()
+    let length = headers["content-length"]
+    when {
+        coding == "chunked" -> { return read_chunks(conn, who) }
+        coding != "" -> { refuse(who, "an unknown transfer encoding") }
+        length == nil -> { return "" }
     }
-    def count = whole(length);
-    cond { ?count: { refuse(who, "a bad Content-Length"); } }
-    cond { count > limit: { refuse(who, "the body is too large"); } }
-    ret read_exact(conn, count, who);
-};
+    let count = whole(length)
+    when { count == nil -> { refuse(who, "a bad Content-Length") } }
+    when { count > limit -> { refuse(who, "the body is too large") } }
+    return read_exact(conn, count, who)
+}
 
-def read_response = fun (conn, method: str, who: str): map -> {
-    def head = read_head(conn, who) ?? error(who + ": the server closed the connection", "closed");
-    def [line, headers] = head;
-    def words = line.split(" ");
-    cond { #words < 2 || !words[0].starts("HTTP/1."): { refuse(who, "a bad status line"); } }
-    def status = whole(words[1]);
-    cond { ?status || status < 100 || status > 599: { refuse(who, "a bad status code"); } }
-    def empty = method == "HEAD" || status < 200 || status == 204 || status == 304;
-    def body = cond {
-        empty: "",
-        headers.has("transfer-encoding") || headers.has("content-length"): {
-            read_body(conn, headers, who, body_limit);
-        },
-        else: read_rest(conn, who)
-    };
-    ret ["status": status, "headers": headers, "body": body];
-};
-
-def split_address = fun (address: str, who: str): array -> {
-    cond {
-        address.lower().starts("https:"): { error(who + ": https is not supported", "no_tls"); }
+fn read_response(conn, method: str, who: str) -> map {
+    let head = read_head(conn, who) ?? error(who + ": the server closed the connection", "closed")
+    let [line, headers] = head
+    let words = line.split(" ")
+    when { len(words) < 2 or not words[0].starts("HTTP/1.") -> {
+        refuse(who, "a bad status line")
+    } }
+    let status = whole(words[1])
+    when { status == nil or status < 100 or status > 599 -> { refuse(who, "a bad status code") } }
+    let empty = method == "HEAD" or status < 200 or status == 204 or status == 304
+    let body = when {
+        empty -> ""
+        headers.has("transfer-encoding") or headers.has("content-length") -> {
+            read_body(conn, headers, who, body_limit)
+        }
+        else -> read_rest(conn, who)
     }
-    def parts = url.parse(address);
-    cond { parts["scheme"] != "http": { refuse(who, "the address is not an http address"); } }
-    def host = parts["host"];
-    cond { ?host || #host == 0: { refuse(who, "the address has no host"); } }
-    def path = cond { #parts["path"] == 0: "/", else: parts["path"] };
-    def target = url.text(["path": path, "query": parts["query"]]);
-    ret [host, parts["port"] ?? 80, target];
-};
+    return ["status": status, "headers": headers, "body": body]
+}
 
-def ask = fun (options: map): map -> {
-    def who = "http.request";
-    def address = options["url"];
-    def method = options["method"] ?? "GET";
-    def given = options["headers"];
-    def body = options["body"];
-    assert(type(address) == "string", "http.request: \"url\" must be a string");
-    assert(type(method) == "string" && is_token(method), "http.request: bad \"method\"");
-    assert(is_headers(given), "http.request: \"headers\" must be a map of strings");
-    assert(?body || type(body) == "string", "http.request: \"body\" must be a string");
-    def [host, port, target] = split_address(address, who);
-    def out = ["host": cond { port == 80: host, else: host + ":" + str(port) }];
-    for (k, v in given ?? [:]) { out[k.lower()] = v; }
-    out.remove("transfer-encoding");
-    out["connection"] = "close";
-    def sends = !?body || method == "POST" || method == "PUT";
-    cond { sends: { out["content-length"] = str(#(body ?? "")); } }
-    def lines = [method + " " + target + " HTTP/1.1"];
-    for (k, v in out) { lines.push(k + ": " + v); }
-    def conn = net.connect(host, port);
-    net.timeout(conn, 30);
-    def result = try {
-        net.write(conn, lines.join("\r\n") + "\r\n\r\n" + (body ?? ""));
-        read_response(conn, method, who);
-    } catch (e) e;
-    net.close(conn);
-    cond { type(result) == "object": { error(result); } }
-    ret result;
-};
+fn split_address(address: str, who: str) -> array {
+    when {
+        address.lower().starts("https:") -> { error(who + ": https is not supported", "no_tls") }
+    }
+    let parts = url.parse(address)
+    when { parts["scheme"] != "http" -> { refuse(who, "the address is not an http address") } }
+    let host = parts["host"]
+    when { host == nil or len(host) == 0 -> { refuse(who, "the address has no host") } }
+    let path = when { len(parts["path"]) == 0 -> "/", else -> parts["path"] }
+    let target = url.text(["path": path, "query": parts["query"]])
+    return [host, parts["port"] ?? 80, target]
+}
 
-def listen = fun (port: int, host: str = "127.0.0.1") -> net.listen(port, host);
+fn ask(options: map) -> map {
+    let who = "http.request"
+    let address = options["url"]
+    let method = options["method"] ?? "GET"
+    let given = options["headers"]
+    let body = options["body"]
+    assert(type(address) == "string", "http.request: \"url\" must be a string")
+    assert(type(method) == "string" and is_token(method), "http.request: bad \"method\"")
+    assert(is_headers(given), "http.request: \"headers\" must be a map of strings")
+    assert(body == nil or type(body) == "string", "http.request: \"body\" must be a string")
+    let [host, port, target] = split_address(address, who)
+    let out = ["host": when { port == 80 -> host, else -> host + ":" + str(port) }]
+    for k, v in given ?? [:] { out[k.lower()] = v }
+    out.remove("transfer-encoding")
+    out["connection"] = "close"
+    let sends = body != nil or method == "POST" or method == "PUT"
+    when { sends -> { out["content-length"] = str(len(body ?? "")) } }
+    let lines = [method + " " + target + " HTTP/1.1"]
+    for k, v in out { lines.push(k + ": " + v) }
+    let conn = net.connect(host, port)
+    net.timeout(conn, 30)
+    let result = try {
+        net.write(conn, lines.join("\r\n") + "\r\n\r\n" + (body ?? ""))
+        read_response(conn, method, who)
+    } catch e { e }
+    net.close(conn)
+    when { type(result) == "object" -> { error(result) } }
+    return result
+}
 
-def read_request = fun (conn): map -> {
-    def who = "http.accept";
-    def head = read_head(conn, who) ?? error(who + ": the connection closed first", "closed");
-    def [line, headers] = head;
-    def words = line.split(" ");
-    def shaped = #words == 3 && is_token(words[0]) && words[1].starts("/");
-    cond { !shaped: { refuse(who, "a bad request line"); } }
-    cond { words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0": { refuse(who, "a bad version"); } }
-    def target = url.parse(words[1]);
-    cond {
-        (headers["expect"] ?? "").lower() == "100-continue": {
-            net.write(conn, "HTTP/1.1 100 Continue\r\n\r\n");
+fn listen(port: int, host: str = "127.0.0.1") { net.listen(port, host) }
+
+fn read_request(conn) -> map {
+    let who = "http.accept"
+    let head = read_head(conn, who) ?? error(who + ": the connection closed first", "closed")
+    let [line, headers] = head
+    let words = line.split(" ")
+    let shaped = len(words) == 3 and is_token(words[0]) and words[1].starts("/")
+    when { not shaped -> { refuse(who, "a bad request line") } }
+    when { words[2] != "HTTP/1.1" and words[2] != "HTTP/1.0" -> { refuse(who, "a bad version") } }
+    let target = url.parse(words[1])
+    when {
+        (headers["expect"] ?? "").lower() == "100-continue" -> {
+            net.write(conn, "HTTP/1.1 100 Continue\r\n\r\n")
         }
     }
-    def body = read_body(conn, headers, who, 16777216);
-    ret [
+    let body = read_body(conn, headers, who, 16777216)
+    return [
         "method": words[0],
         "path": target["path"],
         "query": target["query"],
         "headers": headers,
         "body": body
-    ];
-};
+    ]
+}
 
-def accept = fun (server: int): map -> {
-    loop (nil; true; nil) {
-        def conn = net.accept(server);
-        net.timeout(conn, 10);
-        def got = try read_request(conn) catch (e) e;
-        cond {
-            type(got) == "map": { pending[got] = conn; ret got; },
-            got.data == "syntax": {
-                try net.write(conn, refusal) catch (e) nil;
+fn accept(server: int) -> map {
+    for {
+        let conn = net.accept(server)
+        net.timeout(conn, 10)
+        let got = try read_request(conn) catch e { e }
+        when {
+            type(got) == "map" -> { pending[got] = conn; return got }
+            got.data == "syntax" -> {
+                try net.write(conn, refusal) catch e { nil }
             }
         }
-        net.close(conn);
+        net.close(conn)
     }
-};
+}
 
-def is_pending = fun (request: map): bool -> pending.has(request);
+fn is_pending(request: map) -> bool { pending.has(request) }
 
-def status_code = fun (status: int): bool -> status >= 100 && status <= 599;
+fn status_code(status: int) -> bool { status >= 100 and status <= 599 }
 
-def reply = fun (
-    request: is_pending,
-    status: status_code,
-    headers: is_headers,
-    body: str = ""
-): nil -> {
-    def conn = pending[request];
-    pending.remove(request);
-    def out = [:];
-    for (k, v in headers ?? [:]) { out[k.lower()] = v; }
-    def bodiless = status < 200 || status == 204 || status == 304;
-    out.remove("transfer-encoding");
-    out["connection"] = "close";
-    cond {
-        bodiless: { out.remove("content-length"); },
-        else: { out["content-length"] = str(#body); }
+fn reply(request: is_pending, status: status_code, headers: is_headers, body: str = "") -> nil {
+    let conn = pending[request]
+    pending.remove(request)
+    let out = [:]
+    for k, v in headers ?? [:] { out[k.lower()] = v }
+    let bodiless = status < 200 or status == 204 or status == 304
+    out.remove("transfer-encoding")
+    out["connection"] = "close"
+    when {
+        bodiless -> { out.remove("content-length") }
+        else -> { out["content-length"] = str(len(body)) }
     }
-    def lines = ["HTTP/1.1 " + str(status) + " " + (reasons[status] ?? "Status")];
-    for (k, v in out) { lines.push(k + ": " + v); }
-    def head = lines.join("\r\n") + "\r\n\r\n";
-    def sent = cond { bodiless || request["method"] == "HEAD": head, else: head + body };
-    net.timeout(conn, 10);
-    try net.write(conn, sent) catch (e) nil;
-    net.close(conn);
-};
+    let lines = ["HTTP/1.1 " + str(status) + " " + (reasons[status] ?? "Status")]
+    for k, v in out { lines.push(k + ": " + v) }
+    let head = lines.join("\r\n") + "\r\n\r\n"
+    let sent = when { bodiless or request["method"] == "HEAD" -> head, else -> head + body }
+    net.timeout(conn, 10)
+    try net.write(conn, sent) catch e { nil }
+    net.close(conn)
+}
 
 new nil {
-    get: fun (address: str, headers: ?is_headers = nil) -> {
-        ret ask(["method": "GET", "url": address, "headers": headers]);
+    get: fn (address: str, headers: is_headers? = nil) {
+        return ask(["method": "GET", "url": address, "headers": headers])
     },
-    post: fun (address: str, body: str, headers: ?is_headers = nil) -> {
-        ret ask(["method": "POST", "url": address, "body": body, "headers": headers]);
+    post: fn (address: str, body: str, headers: is_headers? = nil) {
+        return ask(["method": "POST", "url": address, "body": body, "headers": headers])
     },
     request: ask,
     listen: listen,
     accept: accept,
     reply: reply
-};
+}

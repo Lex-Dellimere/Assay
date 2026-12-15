@@ -1,61 +1,65 @@
-`reads command line arguments by a spec of option names and defaults`
+# reads command line arguments by a spec of option names and defaults
 
-def strings = fun (args: array) -> args.all(fun (arg) -> type(arg) == "string");
+fn strings(args: array) { args.all(fn (arg) { type(arg) == "string" }) }
 
-def options = fun (spec: map) -> {
-    def named = fun (k) -> {
-        ret type(k) == "string" && #k > 0 && !k.has("=") && !k.starts("-") && k != "rest";
-    };
-    def kinds = ["nil", "boolean", "number", "string"];
-    ret spec.keys().all(named) && spec.values().all(fun (v) -> kinds.has(type(v)));
-};
+fn options(spec: map) {
+    fn named(k) {
+        return type(k) == "string" and len(k) > 0 and not k.has("=") and not k.starts("-") and
+            k != "rest"
+    }
+    let kinds = ["nil", "boolean", "number", "string"]
+    return spec.keys().all(named) and spec.values().all(fn (v) { kinds.has(type(v)) })
+}
 
-def fail = fun (why: str) -> error("cli.parse: " + why, "usage");
+fn fail(why: str) { error("cli.parse: " + why, "usage") }
 
-def is_option = fun (arg: str): bool -> #arg >= 2 && arg[0] == '-';
+fn is_option(arg: str) -> bool { len(arg) >= 2 and arg[0] == '-' }
 
-`the name of an option and the value after its "=", or nil`
-def split = fun (arg: str, spec: map): array -> {
-    cond { !arg.starts("--"): { fail("unknown option " + arg); } }
-    def body = arg.slice(2), eq = body.find("=");
-    def name = cond { ?eq: body, else: body.slice(0, eq) };
-    cond { !spec.has(name): { fail("unknown option --" + name); } }
-    ret [name, cond { ?eq: nil, else: body.slice(eq + 1) }];
-};
+# the name of an option and the value after its "=", or nil
+fn split(arg: str, spec: map) -> array {
+    when { not arg.starts("--") -> { fail("unknown option " + arg) } }
+    let body = arg.slice(2), eq = body.find("=")
+    let name = when { eq == nil -> body, else -> body.slice(0, eq) }
+    when { not spec.has(name) -> { fail("unknown option --" + name) } }
+    return [name, when { eq == nil -> nil, else -> body.slice(eq + 1) }]
+}
 
-def flag = fun (name: str, given) -> cond {
-    ?given: true,
-    else: fail("--" + name + " takes no value")
-};
+fn flag(name: str, given) {
+    when {
+        given == nil -> true
+        else -> fail("--" + name + " takes no value")
+    }
+}
 
-`the text of a value as the kind of its default asks`
-def typed = fun (name: str, start, raw: str) -> {
-    def number = num(raw);
-    ret cond {
-        type(start) != "number": raw,
-        ?number: fail(fmt("--? needs a number, not ?", name, raw)),
-        else: number
-    };
-};
+# the text of a value as the kind of its default asks
+fn typed(name: str, start, raw: str) {
+    let number = num(raw)
+    return when {
+        type(start) != "number" -> raw
+        number == nil -> fail("--{name} needs a number, not {raw}")
+        else -> number
+    }
+}
 
-def read = fun (args: strings, spec: options): map -> {
-    def out = spec.copy(), rest = [];
-    var at = 0;
-    loop (nil; at < #args && args[at] != "--"; at += 1) {
-        cond { !is_option(args[at]): { rest.push(args[at]); continue; } }
-        def [name, given] = split(args[at], spec);
-        cond {
-            type(spec[name]) == "boolean": { out[name] = flag(name, given); },
-            !?given: { out[name] = typed(name, spec[name], given); },
-            at + 1 >= #args: { fail("--" + name + " needs a value"); },
-            else: {
-                at += 1;
-                out[name] = typed(name, spec[name], args[at]);
+fn read(args: strings, spec: options) -> map {
+    let out = spec.copy(), rest = []
+    var at = 0
+    for at < len(args) and args[at] != "--" {
+        when { not is_option(args[at]) -> { rest.push(args[at]); { at += 1; continue } } }
+        let [name, given] = split(args[at], spec)
+        when {
+            type(spec[name]) == "boolean" -> { out[name] = flag(name, given) }
+            given != nil -> { out[name] = typed(name, spec[name], given) }
+            at + 1 >= len(args) -> { fail("--" + name + " needs a value") }
+            else -> {
+                at += 1
+                out[name] = typed(name, spec[name], args[at])
             }
         }
+        at += 1
     }
-    out["rest"] = rest.concat(args.slice(at + 1));
-    ret out;
-};
+    out["rest"] = rest.concat(args.slice(at + 1))
+    return out
+}
 
-new nil { parse: read };
+new nil { parse: read }

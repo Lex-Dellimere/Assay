@@ -1,4 +1,4 @@
-`a definition in a cond arm cannot define a name of the top level again`
+# a definition in a when arm cannot define a name of the top level again
 
-def total = 1;
-cond { total > 0: def total = 2; }
+let total = 1
+when { total > 0 -> let total = 2 }

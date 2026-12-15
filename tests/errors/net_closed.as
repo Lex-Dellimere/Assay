@@ -1,8 +1,8 @@
-`a connection that was closed`
+# a connection that was closed
 
-def net = import "net";
+let net = import "net"
 
-def server = net.listen(0);
-def client = net.connect("127.0.0.1", net.port(server));
-net.close(client);
-net.write(client, "text");
+let server = net.listen(0)
+let client = net.connect("127.0.0.1", net.port(server))
+net.close(client)
+net.write(client, "text")

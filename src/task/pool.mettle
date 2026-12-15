@@ -161,7 +161,7 @@ fn machine_start(m: Machine*, t: Task*, fault: Msg**) -> bool {
   var name: string = str_view(h, args[1]);
   var slot: int32 = find_function(m, str_view(h, args[0]), name);
   if (slot < 0) {
-    *fault = fault_result(h, "spawn needs a function that a def of the top level defines");
+    *fault = fault_result(h, "spawn needs a function that the top level defines");
     return false;
   }
   if (!is_fun(vm->globals[slot])) {

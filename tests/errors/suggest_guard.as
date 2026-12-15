@@ -1,3 +1,3 @@
-`a guard close to a kind gets a hint`
+# a guard close to a kind gets a hint
 
-def half = fun (n: nmu) -> n / 2;
+fn half(n: nmu) { n / 2 }

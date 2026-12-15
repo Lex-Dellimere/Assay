@@ -53,23 +53,23 @@ or above 599. It ends without a failure when the client has gone.
 ## Example
 
 ```assay
-def http = import "http", net = import "net";
+let http = import "http", net = import "net"
 
-def server = http.listen(0);
-def port = net.port(server);
+let server = http.listen(0)
+let port = net.port(server)
 
-def client = net.connect("127.0.0.1", port);
-net.write(client, "POST /greet?lang=en HTTP/1.1\r\nContent-Length: 4\r\n\r\nAnn!");
+let client = net.connect("127.0.0.1", port)
+net.write(client, "POST /greet?lang=en HTTP/1.1\r\nContent-Length: 4\r\n\r\nAnn!")
 
-def request = http.accept(server);
-printf("? ? ? ?\n", request["method"], request["path"], request["query"], request["body"]);
-http.reply(request, 200, ["Content-Type": "text/plain"], "hello " + request["body"]);
-printf("?\n", net.read(client).split("\r\n"));
+let request = http.accept(server)
+print(request["method"], request["path"], request["query"], request["body"])
+http.reply(request, 200, ["Content-Type": "text/plain"], "hello " + request["body"])
+print(net.read(client).split("\r\n"))
 
-net.close(client);
-net.close(server);
-printf("?\n", try http.get("https://example.com/") catch (e) e.data);
-printf("?\n", try http.get("http://127.0.0.1:" + str(port) + "/") catch (e) e.data);
+net.close(client)
+net.close(server)
+print(try http.get("https://example.com/") catch e { e.data })
+print(try http.get("http://127.0.0.1:" + str(port) + "/") catch e { e.data })
 ```
 
 A client calls `http.get` against the address of a server that runs in another program.
