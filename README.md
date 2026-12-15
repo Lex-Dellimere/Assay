@@ -7,7 +7,7 @@ which such a call fails.
 One note for assay is that all numbers are float64 for now. Going forward after an update to assay, numbers no matter the type will be the largest supported by the architecture you are either compiling for, or running the interpreter on. If you wish to have a different type, you will be able to design your own layout and types, extending on the type description functionality. There will be an optimization pass to "stuff" values together and ensure proper layouts are made to be consistent with different operating systems and archetectures.
 
 # Goals
-The goal of this language is personal and provides an adition to mettle i find myself needing. With Assay i can write 
+The goal of this language is personal and provides an adition to [mettle](https://github.com/The-Mettle-Project/Mettle) i find myself needing. With Assay i can write 
 very specific components in a higher level of abstraction with minimal overhead. Assay allows for a programmable garbage
 collector and provides the same luxuries and [mettle](https://github.com/The-Mettle-Project/Mettle) such as meta programming, 
 a programmable AST, reflection and so on. The language therefor does not depend on libc or any other component other than mettle, and mettle has no dependencies. What I write with assay are system scripts, rule sets (firewalls, config...), program verifications, and general netcode. Once the basic implementation is complete I will be orienting this language towards the general embedded space as an addition to mettle and using it as a protocol to be executed by mettle. This means the how i use Assay will be with it embedded within mettle code much like Lua to C.
