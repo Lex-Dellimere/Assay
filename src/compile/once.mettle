@@ -1,0 +1,409 @@
+// a value of a once type goes to exactly one function that takes it on every path
+import "../frontend/ast";
+import "bytecode";
+import "touch";
+import "../common/vec";
+import "../runtime/value";
+
+struct Held {
+  name: int32;
+  at: int32;
+  count: int32;
+  loops: int32;
+  depth: int32;
+  fun: int32;
+}
+
+struct Once {
+  ast: Ast*;
+  prog: Program*;
+  held: Vec<Held>;
+  errors: Vec<TouchError>;
+  funs: Vec<int32>;
+  inits: Vec<int32>;
+  loops: int32;
+  depth: int32;
+  fun: int32;
+  result: int32;
+  ended: bool;
+}
+
+fn text_of(o: Once*, name: int32) -> string = o->prog->names.text(name);
+
+fn at_node(o: Once*, id: int32) -> int32 = place(o->ast->lines.data[id], o->ast->cols.data[id]);
+
+fn complain(o: Once*, at: int32, msg: string) {
+  o->errors.push({ at: at, msg: msg });
+}
+
+fn is_once(o: Once*, ref: int32) -> bool {
+  return is_type(ref) && o->prog->types.data[type_at(ref)].once;
+}
+
+fn find_held(o: Once*, name: int32) -> int32 {
+  var i: int32 = o->held.len - 1;
+  while (i >= 0) {
+    if (o->held.data[i].name == name) {
+      return i;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+fn fun_of(o: Once*, callee: int32) -> int32 {
+  match (o->ast->nodes.data[callee]) {
+    case Name(name): {
+      for i in 0..o->funs.len {
+        if (o->funs.data[i] == name && find_held(o, name) < 0) {
+          return o->inits.data[i];
+        }
+      }
+      return -1;
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+fn fun_node(o: Once*, id: int32) -> FunNode {
+  var none: FunNode;
+  none.params.count = 0;
+  none.result = -1;
+  match (o->ast->nodes.data[id]) {
+    case FunLit(f): {
+      return f;
+    }
+    default: {
+      return none;
+    }
+  }
+}
+
+// true when a value comes out of the expression as a new value of a once type
+fn makes_once(o: Once*, id: int32) -> bool {
+  match (o->ast->nodes.data[id]) {
+    case Call(call): {
+      var f: int32 = fun_of(o, call.callee);
+      return f >= 0 && is_once(o, o->ast->guard(fun_node(o, f).result).ref);
+    }
+    case RecordLit(r): {
+      return is_once(o, o->ast->guards.data[r.guard].ref);
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn held_name(o: Once*, id: int32) -> int32 {
+  match (o->ast->nodes.data[id]) {
+    case Name(name): {
+      return find_held(o, name);
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+fn hand(o: Once*, at: int32, h: int32) {
+  var held: Held* = &o->held.data[h];
+  if (held->fun != o->fun) {
+    complain(o, at, "a function made here takes the once value {text_of(o, held->name)}");
+  } else if (o->loops > held->loops) {
+    complain(o, at, "hands the once value {text_of(o, held->name)} on inside a loop");
+  }
+  held->count = held->count + 1;
+}
+
+fn call(o: Once*, id: int32, c: CallNode) {
+  var f: int32 = fun_of(o, c.callee);
+  var fun: FunNode = fun_node(o, if (f >= 0) { f } else { c.callee });
+  walk(o, c.callee);
+  for i in 0..c.args.count {
+    var arg: int32 = o->ast->links.data[c.args.first + i];
+    var h: int32 = held_name(o, arg);
+    var takes: bool = f >= 0 && i < fun.params.count;
+    if (takes) {
+      takes = is_once(o, o->ast->guard(o->ast->params.data[fun.params.first + i].guard).ref);
+    }
+    if (h >= 0 && takes) {
+      hand(o, at_node(o, arg), h);
+    } else {
+      walk(o, arg);
+    }
+  }
+}
+
+fn snapshot(o: Once*) -> Vec<int32> {
+  var out: Vec<int32>;
+  for i in 0..o->held.len {
+    out.push(o->held.data[i].count);
+  }
+  return out;
+}
+
+fn restore(o: Once*, counts: Vec<int32>*) {
+  for i in 0..counts->len {
+    o->held.data[i].count = counts->data[i];
+  }
+}
+
+// every arm of a when that goes on past it must hand on the same once values
+fn cond(o: Once*, id: int32, cn: CondNode) {
+  var before: Vec<int32> = snapshot(o);
+  var after: Vec<int32>;
+  var has_else = false;
+  var first = true;
+  for i in 0..cn.arms.count {
+    var arm: ArmNode = o->ast->arms.data[cn.arms.first + i];
+    restore(o, &before);
+    o->ended = false;
+    walk(o, arm.check);
+    walk(o, arm.body);
+    has_else = has_else || arm.check < 0;
+    var now: Vec<int32> = snapshot(o);
+    if (!o->ended && first) {
+      after = now;
+      first = false;
+    } else if (!o->ended) {
+      differs(o, id, &after, &now);
+    }
+  }
+  if (!has_else && first) {
+    after = before;
+    first = false;
+  } else if (!has_else) {
+    differs(o, id, &after, &before);
+  }
+  o->ended = first;
+  restore(o, if (first) { &before } else { &after });
+}
+
+// after one error a when counts as handing the value on so that the block says nothing more
+fn differs(o: Once*, id: int32, a: Vec<int32>*, b: Vec<int32>*) {
+  for i in 0..a->len {
+    if (a->data[i] != b->data[i]) {
+      var name: string = text_of(o, o->held.data[i].name);
+      complain(o, at_node(o, id), "this when hands the once value {name} on in some arms only");
+      a->data[i] = 1;
+      b->data[i] = 1;
+    }
+  }
+}
+
+fn leave(o: Once*, mark: int32) {
+  while (o->held.len > mark) {
+    var h: Held = o->held.data[o->held.len - 1];
+    var name: string = text_of(o, h.name);
+    if (h.count == 0) {
+      complain(o, h.at, "the once value {name} is never handed on");
+    } else if (h.count > 1) {
+      complain(o, h.at, "the once value {name} is handed on {h.count} times");
+    }
+    o->held.len = o->held.len - 1;
+  }
+}
+
+fn define(o: Once*, bindings: Span) {
+  for i in 0..bindings.count {
+    var b: BindingNode = o->ast->bindings.data[bindings.first + i];
+    walk(o, b.init);
+    if (b.name >= 0 && makes_once(o, b.init)) {
+      var at: int32 = place(b.line, b.col);
+      o->held.push({ name: b.name, at: at, count: 0, loops: o->loops, depth: o->depth, fun: o->fun });
+    }
+  }
+}
+
+fn ret(o: Once*, id: int32, v: int32) {
+  var h: int32 = held_name(o, v);
+  if (h >= 0 && is_once(o, o->result)) {
+    hand(o, at_node(o, v), h);
+  } else {
+    walk(o, v);
+  }
+  for i in 0..o->held.len {
+    var held: Held = o->held.data[i];
+    if (held.fun == o->fun && held.count == 0) {
+      complain(o, at_node(o, id), "this return leaves the once value {text_of(o, held.name)} held");
+      o->held.data[i].count = 1;
+    }
+  }
+}
+
+fn block(o: Once*, items: Span) {
+  var mark: int32 = o->held.len;
+  o->depth = o->depth + 1;
+  for i in 0..items.count {
+    walk(o, o->ast->links.data[items.first + i]);
+  }
+  o->depth = o->depth - 1;
+  leave(o, mark);
+}
+
+fn function(o: Once*, f: FunNode) {
+  var outer_fun: int32 = o->fun;
+  var outer_result: int32 = o->result;
+  var outer_loops: int32 = o->loops;
+  o->fun = o->fun + 1000;
+  o->result = o->ast->guard(f.result).ref;
+  o->loops = 0;
+  for i in 0..f.params.count {
+    walk(o, o->ast->params.data[f.params.first + i].init);
+  }
+  walk(o, f.body);
+  o->fun = outer_fun;
+  o->result = outer_result;
+  o->loops = outer_loops;
+}
+
+fn span(o: Once*, items: Span) {
+  for i in 0..items.count {
+    walk(o, o->ast->links.data[items.first + i]);
+  }
+}
+
+fn walk(o: Once*, id: int32) {
+  if (id < 0) {
+    return;
+  }
+  match (o->ast->nodes.data[id]) {
+    case Name(name): {
+      var h: int32 = find_held(o, name);
+      if (h >= 0) {
+        complain(o, at_node(o, id), "reads the once value {text_of(o, name)} outside a call");
+      }
+    }
+    case Call(c): {
+      call(o, id, c);
+    }
+    case Def(bindings): {
+      define(o, bindings);
+    }
+    case Block(items): {
+      block(o, items);
+    }
+    case Cond(cn): {
+      cond(o, id, cn);
+    }
+    case Loop(lp): {
+      walk(o, lp.init);
+      o->loops = o->loops + 1;
+      walk(o, lp.check);
+      walk(o, lp.body);
+      walk(o, lp.update);
+      o->loops = o->loops - 1;
+    }
+    case For(f): {
+      walk(o, f.seq);
+      walk(o, f.stop);
+      o->loops = o->loops + 1;
+      walk(o, f.body);
+      o->loops = o->loops - 1;
+    }
+    case Ret(v): {
+      ret(o, id, v);
+      o->ended = true;
+    }
+    case Break(v): {
+      o->ended = true;
+    }
+    case Continue(v): {
+      o->ended = true;
+    }
+    case FunLit(f): {
+      function(o, f);
+    }
+    case ExprStmt(e): {
+      walk(o, e);
+    }
+    case Unary(u): {
+      walk(o, u.inner);
+    }
+    case Binary(b): {
+      walk(o, b.lhs);
+      walk(o, b.rhs);
+    }
+    case Assign(a): {
+      walk(o, a.dest);
+      walk(o, a.src);
+    }
+    case Index(pair): {
+      walk(o, pair.a);
+      walk(o, pair.b);
+    }
+    case Member(m): {
+      walk(o, m.target);
+    }
+    case ArrayLit(items): {
+      span(o, items);
+    }
+    case Interp(parts): {
+      span(o, parts);
+    }
+    case Needs(n): {
+      walk(o, n.test);
+    }
+    case Spawn(c): {
+      walk(o, c);
+    }
+    case Try(t): {
+      walk(o, t.body);
+      walk(o, t.handler);
+    }
+    case RecordLit(r): {
+      for i in 0..r.fields.count {
+        walk(o, o->ast->fields.data[r.fields.first + i].value);
+      }
+    }
+    default: { }
+  }
+}
+
+fn collect(o: Once*) {
+  for i in 0..o->ast->roots.count {
+    match (o->ast->nodes.data[o->ast->links.data[o->ast->roots.first + i]]) {
+      case Def(bindings): {
+        for k in 0..bindings.count {
+          var b: BindingNode = o->ast->bindings.data[bindings.first + k];
+          match (o->ast->nodes.data[if (b.init >= 0) { b.init } else { 0 }]) {
+            case FunLit(f): {
+              o->funs.push(b.name);
+              o->inits.push(b.init);
+            }
+            default: { }
+          }
+        }
+      }
+      default: { }
+    }
+  }
+}
+
+fn any_once(o: Once*) -> bool {
+  for i in 0..o->prog->types.len {
+    if (o->prog->types.data[i].once) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// follows each value of a once type through every path of its block
+export fn check_once(ast: Ast*, prog: Program*) -> Vec<TouchError> {
+  var state: Once;
+  var o: Once* = &state;
+  o->ast = ast;
+  o->prog = prog;
+  o->fun = 0;
+  o->result = GUARD_NONE;
+  if (!any_once(o)) {
+    return state.errors;
+  }
+  collect(o);
+  block(o, ast->roots);
+  return state.errors;
+}

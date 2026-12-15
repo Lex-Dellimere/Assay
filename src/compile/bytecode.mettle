@@ -107,6 +107,7 @@ export struct TypeDef {
   tested: bool;
   steady: bool;
   pub: bool;
+  once: bool;
 }
 
 // An alternative of a choice: its name, the string it holds as `text` or -1, and its number.

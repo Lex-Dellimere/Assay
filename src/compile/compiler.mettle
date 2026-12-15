@@ -15,6 +15,7 @@ import "../runtime/heap";
 import "../runtime/shape";
 import "../runtime/vm";
 import "fixed";
+import "once";
 import "touch";
 import "typing";
 import "../runtime/value";
@@ -2551,6 +2552,10 @@ fn compile_parsed(
   var touched: Touches = touches(&ast, prog, unit);
   for i in 0..touched.errors.len {
     report_place(&c, touched.errors.data[i].at, touched.errors.data[i].msg);
+  }
+  var unheld: Vec<TouchError> = check_once(&ast, prog);
+  for i in 0..unheld.len {
+    report_place(&c, unheld.data[i].at, unheld.data[i].msg);
   }
   var unfixed: Vec<FixError> = check_fixed(&ast, prog);
   for i in 0..unfixed.len {

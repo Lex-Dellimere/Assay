@@ -2472,6 +2472,7 @@ fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
   node->order = ORDER_NONE;
   node->bits = 0;
   node->reading = READ_UNSIGNED;
+  node->once = false;
   if (at_word(p, "bits") && peek_kind(p) == Tk.TLParen) {
     return parse_bits(p, node);
   }
@@ -2491,7 +2492,13 @@ fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
   if (at_word(p, "where")) {
     bump(p);
     node->test = parse_binary(p, OR_LEVEL);
-    return node->test >= 0;
+    if (node->test < 0) {
+      return false;
+    }
+  }
+  if (at_word(p, "once")) {
+    bump(p);
+    node->once = true;
   }
   return true;
 }

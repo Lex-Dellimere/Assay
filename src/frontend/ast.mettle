@@ -127,6 +127,7 @@ export struct TypeNode {
   pub: bool;
   bits: int32;
   reading: int32;
+  once: bool;
 }
 
 export const READ_UNSIGNED: int32 = 0;

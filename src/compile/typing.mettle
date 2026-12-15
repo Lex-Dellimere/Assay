@@ -141,6 +141,7 @@ fn declare_types(t: Typing*) {
       var form: int32 = if (node->guard < 0) { TYPE_RECORD } else { TYPE_NAMED };
       node->index = add_type(t, form, node->name, at, node->test);
       t->prog->types.data[node->index].pub = node->pub;
+      t->prog->types.data[node->index].once = node->once;
     }
   }
 }

@@ -395,6 +395,40 @@ fact.as:2:62: error: stack overflow
   and 989 more
 ```
 
+## Once
+
+A type marked `once` after its definition holds values that must each be handed to exactly
+one function that takes the type. The loader follows each value that a call or a record
+literal makes and that a `let` names, on every path through its block.
+
+```assay
+type mask = u32 once
+
+fn take(bits: u32) -> mask { bits }
+fn release(m: mask) -> nil { }
+
+fn work(fast: bool) -> nil {
+    let m = take(3)
+    when {
+        fast -> release(m)
+        else -> release(m)
+    }
+}
+
+work(true)
+```
+
+- Handing the value on means passing it as an argument whose parameter has the type, or
+  returning it from a function whose result has the type. Any other read of it is a load error.
+- Each arm of a `when` that goes on past it must hand on the same values. An arm that
+  returns, breaks or continues counts on its own.
+- A value handed on inside a loop, a value that a function made inside its block reads, a
+  value never handed on, one handed on twice and a `return` before it is handed on are load
+  errors that name the value: `the once value m is never handed on`.
+- A parameter of a `once` type is where the value ends. The function that takes it may read
+  it as often as it likes, so a function such as `release` is the visible end of the value,
+  and nothing runs unseen at the end of a block.
+
 ## Records
 
 A record type names fields, each with a type. Fields stand one to a line or parted by commas.
