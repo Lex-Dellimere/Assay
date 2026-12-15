@@ -34,6 +34,16 @@ print("{count} of {limit}")
 
 A string holds the text of any expression between `{` and `}`. Write `\{` for a brace.
 
+`static` makes a value once while the program loads, and `lazy` makes it at its first read.
+Neither may touch a `var` or the world outside the program, so the time at which the value is
+made changes nothing.
+
+```assay
+static powers = [1, 2, 4, 8, 16]
+lazy sum = powers.fold(fn (a, b) { a + b }, 0)
+print(powers[4], sum)
+```
+
 No name can be defined where the same name is already visible, in any block or function of
 the file. A name defined inside a function has to be read somewhere, and a `var` has to be
 assigned again somewhere. Each of these is an error before the program starts.

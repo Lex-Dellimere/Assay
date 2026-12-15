@@ -1552,6 +1552,16 @@ fn run_loop(vm: Vm*) -> bool {
           ip = &code[inst->a];
         }
       }
+      case Op.GlobalJump: {
+        var held: Value = vm->globals[inst->c];
+        if (!is_tomb(held)) {
+          if (inst->b != 0) {
+            top[0] = held;
+            top = top + 1;
+          }
+          ip = &code[inst->a];
+        }
+      }
       case Op.AddCheck: {
         top = top - 1;
         vm->checks.push(top[0]);
@@ -2111,7 +2121,10 @@ export fn vm_resume(vm: Vm*) -> bool {
 // Takes the value from every top level name, as before the program first ran.
 export fn vm_forget(vm: Vm*) {
   for i in 0..vm->globals_cap {
-    vm->globals[i] = v_tomb();
+    var kept: bool = i < vm->prog->global_static.len && vm->prog->global_static.data[i];
+    if (!kept) {
+      vm->globals[i] = v_tomb();
+    }
   }
   for i in 0..vm->prog->kernels.list.len {
     vm->prog->kernels.list.data[i].ready = false;

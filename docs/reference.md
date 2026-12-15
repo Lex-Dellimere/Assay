@@ -152,6 +152,32 @@ print("{count} of {limit}")
 - A name of the top level of a file, a parameter, a name of a `for` loop and the name of a
   `catch` may stay unused.
 
+## Static and lazy
+
+`static name = value` and `lazy name = value` define a constant of the top level of a file, like
+`let`, and say when its value is made. A `static` is made once while the program loads, in the
+check pass, and the run reads that value without making it again. A `lazy` is made at its first
+read and kept, so a program that never reads it never pays for it.
+
+```assay
+fn square(n: int) -> int { n * n }
+
+static squares = [0, 1, 2, 3, 4].map(fn (n) { square(n) })
+lazy table = squares.map(fn (n) { n * 10 })
+
+print(squares[3], table[4])
+```
+
+- The value of a `static` or a `lazy` touches nothing. It names no `var`, no function of the
+  library that reaches the world outside the program, such as `print` or `fs.read`, and no
+  `spawn`, and neither does any definition it names, followed to the end. A value that does is
+  a load error that names the path: `the static seen reads the var count through bump`.
+- So the time at which the value is made changes nothing a program can see. A fault in a
+  `static` stops the program before it starts. The check pass makes each `lazy` once too, so a
+  fault in it shows before the run, and the run makes it again at its first read.
+- A task makes each `static` and `lazy` of its own, as it does each `let`.
+- `pub` may stand before `static` and `lazy`.
+
 ## Patterns
 
 A `let` or `var` can take an array, a map or a record apart and define a name for each part.

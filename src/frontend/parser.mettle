@@ -297,7 +297,15 @@ fn statement(p: Parser*) -> int32 {
   }
   p->word.len = 0;
   p->depth = p->depth + 1;
-  var made: int32 = if (at_type(p)) { parse_type(p, p->depth == 1) } else { parse_statement(p) };
+  var timing: int32 = at_timed(p);
+  var made: int32 = -1;
+  if (at_type(p)) {
+    made = parse_type(p, p->depth == 1);
+  } else if (timing != BIND_LET) {
+    made = parse_timed(p, timing);
+  } else {
+    made = parse_statement(p);
+  }
   p->depth = p->depth - 1;
   return made;
 }
@@ -1940,6 +1948,41 @@ fn parse_use(p: Parser*) -> int32 {
   return add(p, Node.Use(node), open.line, open.col);
 }
 
+// static name = and lazy name = start a definition whose value comes at load or at first read
+fn at_timed(p: Parser*) -> int32 {
+  if (!at(p, Tk.TIdent)) {
+    return BIND_LET;
+  }
+  var word: string = lexeme(p->src, p->cur);
+  var timing: int32 = BIND_LET;
+  if (word == "static") {
+    timing = BIND_STATIC;
+  } else if (word == "lazy") {
+    timing = BIND_LAZY;
+  }
+  var ahead: Lexer = p->lx;
+  var name: Token = lex_next(&ahead);
+  var fits: bool = name.kind == Tk.TIdent && lex_next(&ahead).kind == Tk.TAssign;
+  return if (fits) { timing } else { BIND_LET };
+}
+
+fn parse_timed(p: Parser*, timing: int32) -> int32 {
+  var open: Token = p->cur;
+  if (p->depth != 1) {
+    report(p, open.line, open.col, "static and lazy stand at the top level of a file");
+    return -1;
+  }
+  bump(p);
+  var items: Vec<BindingNode>;
+  var ok: bool = parse_binding(p, true, &items) && end_statement(p, "this definition");
+  var span: Span = keep_bindings(p, &items);
+  if (!ok) {
+    return -1;
+  }
+  p->ast->bindings.data[span.first].timing = timing;
+  return add(p, Node.Def(span), open.line, open.col);
+}
+
 fn mark_pub(p: Parser*, made: int32) {
   match (p->ast->nodes.data[made]) {
     case Def(bindings): {
@@ -1962,14 +2005,17 @@ fn parse_pub(p: Parser*) -> int32 {
     return -1;
   }
   var made: int32 = -1;
+  var timing: int32 = at_timed(p);
   if (at_type(p)) {
     made = parse_type(p, true);
+  } else if (timing != BIND_LET) {
+    made = parse_timed(p, timing);
   } else if (at(p, Tk.TKwFn) && peek_kind(p) == Tk.TIdent) {
     made = parse_fn_statement(p);
   } else if (at(p, Tk.TKwLet)) {
     made = parse_def(p);
   } else {
-    report_here(p, "pub goes before fn, let or type, since another file reads a pub name");
+    report_here(p, "pub goes before fn, let, static, lazy or type: another file reads it");
     return -1;
   }
   if (made >= 0) {

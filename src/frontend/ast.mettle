@@ -203,7 +203,13 @@ export struct BindingNode {
   open: bool;
   named: bool;
   pub: bool;
+  timing: int32;
 }
+
+// when the value of a let is made  at its line or once at load or at its first read
+export const BIND_LET: int32 = 0;
+export const BIND_STATIC: int32 = 1;
+export const BIND_LAZY: int32 = 2;
 
 // `[a, b, ...rest]` or `{x, y: py}`, which takes a value apart. Each field holds the pattern
 // of one part in `value`, and in `name` the property of a part in braces. `rest` is the Name

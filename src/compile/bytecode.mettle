@@ -24,7 +24,7 @@ export enum Op {
   SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
   GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
   ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn,
-  TypeValue, FieldTest, FieldGuard, Needs, Reach
+  TypeValue, FieldTest, FieldGuard, Needs, Reach, GlobalJump
 }
 
 // `at` packs the source line and column: see `place`.
@@ -347,6 +347,8 @@ export struct Export {
   module: int32;
   name: int32;
   slot: int32;
+  touch: int32;
+  thunk: int32;
 }
 
 // the name a use binds in a unit to a module  unit is -1 for a piece of a session
@@ -406,6 +408,7 @@ export struct Program {
   kept_slots: Vec<int32>;
   global_names: Vec<int32>;
   global_vars: Vec<bool>;
+  global_static: Vec<bool>;
   checked: Vec<CheckedFn>;
   literals: Vec<Literal>;
   arms: Vec<ArmMark>;
@@ -429,7 +432,7 @@ export struct Program {
   builtin_count: int32;
 }
 
-const OP_NAMES: string[108] = [
+const OP_NAMES: string[109] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
@@ -448,7 +451,7 @@ const OP_NAMES: string[108] = [
   "SetLocal", "SetUp", "SetGlobal", "AddInt", "SubInt", "LtInt", "LeInt", "GtInt", "GeInt",
   "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
   "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
-  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs", "Reach"
+  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs", "Reach", "GlobalJump"
 ];
 
 export fn op_name(op: Op) -> string = OP_NAMES[(int32)op];
@@ -553,11 +556,11 @@ export fn space_find(p: Program*, unit: int32, name: int32) -> int32 {
   return -1;
 }
 
-export fn export_find(p: Program*, module: int32, name: int32) -> int32 {
+export fn export_at(p: Program*, module: int32, name: int32) -> int32 {
   for i in 0..p->exports.len {
     var e: Export = p->exports.data[i];
     if (e.module == module && e.name == name) {
-      return e.slot;
+      return i;
     }
   }
   return -1;

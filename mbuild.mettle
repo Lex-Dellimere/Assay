@@ -170,6 +170,7 @@ fn project() {
   program("loops");
   program("maps");
   program("modules");
+  program("timing");
   program("net");
   program("numbers");
   program("numbers64");
@@ -293,8 +294,11 @@ fn project() {
   failure("use_cycle", "cycle/a.as -> tests/errors/cycle/b.as -> tests/errors/cycle/a.as");
   failure("use_missing", "cannot read tests/errors/not_there.as for this use");
   failure("not_pub", "not_pub.as:5:14: error: secret has no pub 'inner'");
-  failure("pub_var", "pub goes before fn, let or type");
+  failure("pub_var", "pub goes before fn, let, static, lazy or type");
   failure("method_not_pub", "box has no field 'peek'");
+  failure("static_var", "the static seen reads the var count through bump");
+  failure("lazy_world", "the lazy talk reaches the world with print through say");
+  failure("static_fault", "index 5 is out of range (0 to 1)");
   failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
   failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
   failure("index_range", "index 5 is out of range (0 to 1)");

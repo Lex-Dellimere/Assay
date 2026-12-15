@@ -113,6 +113,9 @@ fn operand_text(p: Program*, inst: Inst) -> string {
     case Op.PhaseJump: {
       return "to {inst.a}";
     }
+    case Op.GlobalJump: {
+      return "global {inst.c}, to {inst.a}";
+    }
     case Op.ForEach:
     case Op.ForPairs:
     case Op.ForRange:

@@ -12,6 +12,7 @@ import "../native/codegen";
 import "../native/kernel";
 import "../frontend/parser";
 import "../runtime/shape";
+import "touch";
 import "typing";
 import "../runtime/value";
 import "../common/vec";
@@ -37,6 +38,8 @@ struct Local {
   used: bool;
   changed: bool;
   pub: bool;
+  thunk: int32;
+  touch: int32;
 }
 
 // `closes` are the Close instructions before the jumps out of the loop body, which become
@@ -323,6 +326,8 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
   l.col = place_col(at);
   l.constant = constant;
   l.pub = false;
+  l.thunk = -1;
+  l.touch = 0;
   l.ready = true;
   l.global = fs->top && fs->block == 0 && fs->locals.len > 0;
   if (l.global) {
@@ -330,6 +335,7 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
     c->prog->global_count = c->prog->global_count + 1;
     c->prog->global_names.push(name);
     c->prog->global_vars.push(!constant);
+    c->prog->global_static.push(false);
   } else {
     l.slot = fs->next_slot;
     fs->next_slot = fs->next_slot + 1;
@@ -475,9 +481,13 @@ fn compile_qual(c: Compiler*, id: int32, m: MemberNode) {
     default: { }
   }
   var module: int32 = own_space(c, space);
-  var slot: int32 = if (module >= 0) { export_find(c->prog, module, m.name) } else { -1 };
-  if (slot >= 0) {
-    emit(c, Op.LoadGlobal, slot, 0, at);
+  var e: int32 = if (module >= 0) { export_at(c->prog, module, m.name) } else { -1 };
+  if (e >= 0 && c->prog->exports.data[e].thunk >= 0) {
+    lazy_read(c, c->prog->exports.data[e].slot, c->prog->exports.data[e].thunk, at);
+    return;
+  }
+  if (e >= 0) {
+    emit(c, Op.LoadGlobal, c->prog->exports.data[e].slot, 0, at);
     return;
   }
   if (module >= 0 && push_member(c, module, m.name, at)) {
@@ -508,9 +518,31 @@ fn is_builtin(c: Compiler*, name: int32) -> bool {
   return member_find(c->prog, 0, name_text(c, name)) >= 0;
 }
 
+// reads a lazy value and makes it at the first read
+fn lazy_read(c: Compiler*, slot: int32, thunk: int32, at: int32) {
+  var jump: int32 = emit(c, Op.GlobalJump, 0, 1, at);
+  cur(c)->code.data[jump].c = slot;
+  emit(c, Op.LoadGlobal, thunk, 0, at);
+  emit(c, Op.PushNil, 0, 0, at);
+  emit(c, Op.CallFn, 0, 0, at);
+  emit(c, Op.StoreGlobal, slot, 0, at);
+  patch(c, jump);
+}
+
+fn thunk_of(c: Compiler*, name: int32) -> int32 {
+  var top: FuncState* = c->funcs.data[0];
+  var li: int32 = find_local(top, name);
+  return if (li >= 0 && top->locals.data[li].global) { top->locals.data[li].thunk } else { -1 };
+}
+
 fn compile_name(c: Compiler*, id: int32, name: int32) {
   var at: int32 = place_of(c, id);
   var p: Place = find_place(c, at, name);
+  var thunk: int32 = if (p.load == Op.LoadGlobal) { thunk_of(c, name) } else { -1 };
+  if (p.slot >= 0 && thunk >= 0) {
+    lazy_read(c, p.slot, thunk, at);
+    return;
+  }
   if (p.slot >= 0) {
     emit(c, p.load, p.slot, 0, at);
     return;
@@ -1353,6 +1385,37 @@ fn declare_watched(c: Compiler*, at: int32, name: int32, constant: bool) -> int3
 
 // A name is visible inside its own value only when that value is inert, so a function can
 // call itself. A name of the top level was defined before the unit was compiled.
+// a lazy keeps a function of no parameters that gives its value at the first read
+fn compile_thunk(c: Compiler*, b: BindingNode) {
+  var at: int32 = place(b.line, b.col);
+  var fs: FuncState* = cur(c);
+  var li: int32 = root_entry(c, at, b.name, true);
+  var thunk: int32 = fs->locals.data[li].thunk;
+  c->next_name = b.name;
+  push_function(c, b.line);
+  expr(c, b.init);
+  emit(c, Op.Return, 0, 0, at);
+  var proto: int32 = finish_function(c);
+  emit(c, Op.Closure, proto, 0, at);
+  emit(c, Op.StoreGlobal, thunk, 0, at);
+  emit(c, Op.Pop, 0, 0, at);
+  fs->locals.data[find_local(fs, b.name)].ready = true;
+}
+
+// the check pass makes each lazy once, which shows a fault in it before the run
+fn try_lazy(c: Compiler*, b: BindingNode) {
+  var at: int32 = place(b.line, b.col);
+  var top: FuncState* = cur(c);
+  var li: int32 = find_local(top, b.name);
+  var skip: int32 = emit(c, Op.PhaseJump, 0, 1, at);
+  var enter: int32 = emit(c, Op.DryEnter, 0, 0, at);
+  lazy_read(c, top->locals.data[li].slot, top->locals.data[li].thunk, at);
+  emit(c, Op.Pop, 0, 0, at);
+  emit(c, Op.DryLeave, 0, 0, at);
+  patch(c, enter);
+  patch(c, skip);
+}
+
 fn compile_def(c: Compiler*, id: int32, bindings: Span) {
   var fs: FuncState* = cur(c);
   var outer: bool = fs->top && fs->block == 0;
@@ -1362,6 +1425,10 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
     if (b.name < 0) {
       expr(c, b.init);
       compile_pattern(c, b.pattern, b.constant);
+      continue;
+    }
+    if (outer && b.timing == BIND_LAZY) {
+      compile_thunk(c, b);
       continue;
     }
     var early: bool = is_inert(c, b.init);
@@ -1561,6 +1628,7 @@ fn is_jump(op: Op) -> bool = switch (op) {
   case Op.TryEnter: true,
   case Op.DryEnter: true,
   case Op.PhaseJump: true,
+  case Op.GlobalJump: true,
   case Op.Default: true,
   default: false,
 };
@@ -1965,7 +2033,9 @@ fn add_exports(c: Compiler*, top: FuncState*) {
   for i in 0..top->locals.len {
     var l: Local = top->locals.data[i];
     if (l.pub && l.global) {
-      var e: Export = { module: c->module, name: l.name, slot: l.slot };
+      var e: Export = { module: c->module, name: l.name, slot: l.slot, touch: 0, thunk: 0 };
+      e.touch = l.touch;
+      e.thunk = l.thunk;
       c->prog->exports.push(e);
     }
   }
@@ -2218,11 +2288,59 @@ fn compile_check(c: Compiler*, id: int32, claim: int32) {
   patch(c, skip);
 }
 
+fn timing_of(c: Compiler*, node: Node) -> int32 {
+  match (node) {
+    case Def(bindings): {
+      return c->ast->bindings.data[bindings.first].timing;
+    }
+    default: {
+      return BIND_LET;
+    }
+  }
+}
+
+fn first_binding(c: Compiler*, node: Node) -> BindingNode {
+  var none: BindingNode;
+  match (node) {
+    case Def(bindings): {
+      return c->ast->bindings.data[bindings.first];
+    }
+    default: {
+      return none;
+    }
+  }
+}
+
+// a static keeps the value it got at load through the check pass into the run
+fn static_slot(c: Compiler*, node: Node) -> int32 {
+  var top: FuncState* = cur(c);
+  var slot: int32 = top->locals.data[find_local(top, first_binding(c, node).name)].slot;
+  c->prog->global_static.data[slot] = true;
+  return slot;
+}
+
+fn finish_timed(c: Compiler*, node: Node, timing: int32, made: int32) {
+  if (timing == BIND_STATIC) {
+    patch(c, made);
+  }
+  if (timing == BIND_LAZY) {
+    try_lazy(c, first_binding(c, node));
+  }
+}
+
 // A check pass runs only the definitions, each under a handler that sets it aside when it
 // needs the world outside. The last statement gives the value of the unit.
 fn compile_root(c: Compiler*, root: int32, last: bool) {
   var at: int32 = place_of(c, root);
   var node: Node = c->ast->nodes.data[root];
+  if (last && timing_of(c, node) != BIND_LET) {
+    compile_root(c, root, false);
+    emit(c, Op.PushNil, 0, 0, at);
+    if (c->module >= 0) {
+      emit(c, Op.SetModule, c->module, 0, at);
+    }
+    return;
+  }
   var guarded: bool = last && c->module >= 0;
   match (node) {
     case Def(bindings): {
@@ -2243,6 +2361,12 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
     }
     default: { }
   }
+  var timing: int32 = timing_of(c, node);
+  var made: int32 = -1;
+  if (timing == BIND_STATIC) {
+    made = emit(c, Op.GlobalJump, 0, 0, at);
+    cur(c)->code.data[made].c = static_slot(c, node);
+  }
   var enter: int32 = emit(c, if (guarded) { Op.DryEnter } else { Op.PhaseJump }, 0, 0, at);
   if (!last) {
     discard(c, root);
@@ -2257,6 +2381,7 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
   }
   if (!last) {
     patch(c, enter);
+    finish_timed(c, node, timing, made);
     return;
   }
   var done: int32 = emit(c, Op.Jump, 0, 0, at);
@@ -2298,6 +2423,17 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
   }
 }
 
+fn declare_thunk(c: Compiler*, b: BindingNode) {
+  if (b.timing != BIND_LAZY || b.name < 0) {
+    return;
+  }
+  var top: FuncState* = cur(c);
+  var at: int32 = place(b.line, b.col);
+  var hidden: int32 = c->prog->names.intern("#lazy {name_text(c, b.name)}");
+  var slot: int32 = declare(c, at, hidden, true);
+  top->locals.data[find_local(top, b.name)].thunk = slot;
+}
+
 // Defines the names of the top level before any code is compiled, so that a function can
 // use a name that a later statement defines.
 fn declare_roots(c: Compiler*, keep: bool) {
@@ -2308,6 +2444,7 @@ fn declare_roots(c: Compiler*, keep: bool) {
         for k in 0..bindings.count {
           var b: BindingNode = c->ast->bindings.data[bindings.first + k];
           declare_root(c, b.pattern, b.constant, keep, b.pub);
+          declare_thunk(c, b);
         }
       }
       default: { }
@@ -2389,6 +2526,10 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   for i in 0..found.errors.len {
     report_place(&c, found.errors.data[i].at, found.errors.data[i].msg);
   }
+  var touched: Touches = touches(&ast, prog, unit);
+  for i in 0..touched.errors.len {
+    report_place(&c, touched.errors.data[i].at, touched.errors.data[i].msg);
+  }
   c.abort = false;
   var top: FuncState* = push_function(&c, 1);
   if (keep) {
@@ -2405,6 +2546,9 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
     }
   }
   declare_roots(&c, keep);
+  for i in 0..top->locals.len {
+    top->locals.data[i].touch = touch_of(&touched, top->locals.data[i].name);
+  }
   bind_tests(&c, own);
   bind_methods(&c);
   load_traits(&c);
