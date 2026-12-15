@@ -350,7 +350,8 @@ Each of these gives a value and can stand where a value is expected.
 - `try expr catch e { ... }` gives the value of the expression, or of the block when the
   expression raises a failure. `e` names the failure inside the block.
 - `{ ... }` runs its statements and gives the value of the last one when that is an
-  expression, and `nil` otherwise.
+  expression, and `nil` otherwise. A last statement that assigns to a property or an item
+  gives `nil`.
 - `import "name"` gives the value of a module.
 
 ```assay
