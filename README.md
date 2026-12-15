@@ -11,8 +11,12 @@ mbuild build -r
 build/linux/release/assay examples/words.as
 ```
 
+Building needs the [Mettle](https://github.com/The-Mettle-Project/Mettle) compiler and its
+`mbuild` tool on the path. The interpreter is written in Mettle and its standard library. The
+binary that comes out is static and needs neither to run.
+
 `mbuild test` runs the tests in the debug and release profiles. `mbuild bench` runs the
-benchmarks. The interpreter is written in [Mettle](https://github.com/The-Mettle-Project/Mettle).
+benchmarks.
 
 ## Example
 

@@ -1212,6 +1212,29 @@ fn parse_block(p: Parser*, is_expr: bool) -> int32 {
   return add(p, Node.Block(span), open.line, open.col);
 }
 
+// What to write in place of a word that other languages use to start a statement.
+@noinline fn borrowed_word(word: string) -> string {
+  if (word == "if" || word == "switch" || word == "match") {
+    return "cond {{ test: value, else: value }";
+  }
+  if (word == "else" || word == "elif") {
+    return "an arm inside cond {{ }";
+  }
+  if (word == "while") {
+    return "loop (nil; test; nil) {{ }";
+  }
+  if (word == "return") {
+    return "ret";
+  }
+  if (word == "fn" || word == "func" || word == "function") {
+    return "def name = fun (a, b) -> body;";
+  }
+  if (word == "let" || word == "const") {
+    return "def for a constant and var for a name that changes";
+  }
+  return "";
+}
+
 fn parse_expr_stmt(p: Parser*) -> int32 {
   var open: Token = p->cur;
   var e: int32 = parse_assignment(p);
@@ -1220,7 +1243,13 @@ fn parse_expr_stmt(p: Parser*) -> int32 {
   }
   var braced: bool = open.kind == Tk.TKwTry && p->prev.kind == Tk.TRBrace;
   if (!accept(p, Tk.TSemi) && !braced) {
-    report_after(p, "expected ';' after this expression");
+    var word: string = if (open.kind == Tk.TIdent) { lexeme(p->src, open) } else { "" };
+    var instead: string = borrowed_word(word);
+    if (instead.length > 0) {
+      report(p, open.line, open.col, "Assay has no '{word}': write {instead}");
+    } else {
+      report_after(p, "expected ';' after this expression");
+    }
     return -1;
   }
   return add(p, Node.ExprStmt(e), open.line, open.col);

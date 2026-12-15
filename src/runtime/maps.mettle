@@ -196,3 +196,43 @@ export fn map_next(h: Heap*, map: Value, from: int32) -> int32 {
 export fn map_key_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].keys[e];
 
 export fn map_value_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].vals[e];
+
+// True when two arrays hold equal items in order, or two maps hold equal values under equal
+// keys. Values nested deeper than 100 levels compare as different.
+@noinline export fn deep_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
+  if (is_num(a) || depth > 100) {
+    return false;
+  }
+  if (is_array(h, a) && is_array(h, b)) {
+    var x = &h->objs.data[id_of(a)];
+    var y = &h->objs.data[id_of(b)];
+    if (x->item_len != y->item_len) {
+      return false;
+    }
+    for i in 0..x->item_len {
+      var same: bool = values_equal(h, x->items[i], y->items[i])
+        || deep_equal(h, x->items[i], y->items[i], depth + 1);
+      if (!same) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (!is_map(a) || !is_map(b) || map_size(h, a) != map_size(h, b)) {
+    return false;
+  }
+  var e: int32 = map_next(h, a, 0);
+  while (e >= 0) {
+    var at: int32 = map_find(h, b, map_key_at(h, a, e));
+    if (at < 0) {
+      return false;
+    }
+    var mine: Value = map_value_at(h, a, e);
+    var theirs: Value = map_value_at(h, b, at);
+    if (!values_equal(h, mine, theirs) && !deep_equal(h, mine, theirs, depth + 1)) {
+      return false;
+    }
+    e = map_next(h, a, e + 1);
+  }
+  return true;
+}

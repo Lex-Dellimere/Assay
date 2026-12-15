@@ -1,0 +1,27 @@
+# Examples
+
+Run one with `assay examples/NAME.as`.
+
+## Checks and guards
+
+- [average.as](average.as) keeps the empty list out with a guard.
+- [turnstile.as](turnstile.as) is a state machine with checks that hold for every state.
+- [mandelbrot.as](mandelbrot.as) draws the Mandelbrot set with a function that runs as
+  machine code.
+
+## Tasks and channels
+
+- [workers.as](workers.as) splits a sum over four tasks.
+- [pipeline.as](pipeline.as) passes numbers through three tasks along two channels.
+
+## Library
+
+- [report.as](report.as) reads CSV text, filters rows with a pattern and adds up totals.
+- [words.as](words.as) counts the words of a text with a map.
+- [sort.as](sort.as) sorts numbers, and words by their length.
+
+## Language
+
+- [fib.as](fib.as) and [primes.as](primes.as) use functions and loops.
+- [counter.as](counter.as) keeps state in a closure.
+- [shapes.as](shapes.as) shares functions between objects through a trait.

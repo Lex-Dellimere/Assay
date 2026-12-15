@@ -16,3 +16,10 @@ seq[i - 1] = 5;
 assert(seq[2] == 5, "Expected an indexed write");
 seq[i - 3 + 1] = seq[0] + seq[1];
 assert(seq[1] == 30, "Expected a computed key and value");
+
+`arrays and maps are equal when what they hold is equal`
+assert([1, 2] == [1, 2] && [1, 2] != [2, 1] && [] == [], "Expected arrays to compare by items");
+assert([1, [2, "a"]] == [1, [2, "a"]] && [1, [2]] != [1, [3]], "Expected nested arrays to compare");
+assert(["a": 1, "b": [2]] == ["b": [2], "a": 1], "Expected maps to compare by entries");
+assert(["a": 1] != ["a": 2] && ["a": 1] != ["b": 1] && [:] != [], "Expected unequal maps");
+assert([[1], [2]].has([2]) && [[1], [2]].find([2]) == 1, "Expected has and find to compare items");

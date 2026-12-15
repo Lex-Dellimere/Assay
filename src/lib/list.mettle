@@ -115,7 +115,8 @@ fn index_of(c: NativeCall*, id: int32, from: int32) -> int32 {
     return -1;
   }
   for i in from..o->item_len {
-    if (values_equal(c->heap, o->items[i], c->args[0])) {
+    if (values_equal(c->heap, o->items[i], c->args[0])
+      || deep_equal(c->heap, o->items[i], c->args[0], 0)) {
       return i;
     }
   }

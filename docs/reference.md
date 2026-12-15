@@ -68,8 +68,10 @@ or swapped with its neighbour. A name of six letters or more may differ in two s
 - An object is written `new Trait { a: 1 }`.
 - A function is written `fun (a, b) -> a + b`.
 
-Two numbers are equal when their values are equal. Two strings are equal when their bytes are
-equal. Any other two values are equal only when they are the same value.
+Two numbers are equal when their values are equal, and two strings when their bytes are. Two
+arrays are equal when they hold equal items in the same order, and two maps when they hold
+equal values under the same keys. Any other two values are equal only when they are the same
+value.
 
 A backtick starts a comment and the next backtick ends it.
 
@@ -441,8 +443,9 @@ printf("?\n", total);
 ## Modules
 
 `import "name"` gives a built in module when `name` is one of the [library](lib/README.md).
+Those modules are inside the `assay` binary, so a program needs no other file to use them.
 Any other name is a path to a file, relative to the file that imports it, with `.as` added
-when it is missing.
+when it is missing. No search path, variable or folder of packages takes part.
 
 - A module file runs once, the first time a program reaches an import of it. Each later import
   gives the same value.
