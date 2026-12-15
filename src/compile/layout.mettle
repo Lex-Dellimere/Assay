@@ -74,6 +74,10 @@ fn add_leaf(p: Program*, index: int32, kinds: int32) {
   d.shape = -1;
   d.layout = p->layouts.push(made);
   d.order = ORDER_NONE;
+  d.encoder = -1;
+  d.decoder = -1;
+  d.encode_slot = -1;
+  d.decode_slot = -1;
   d.tested = false;
   d.steady = true;
   p->types.push(d);

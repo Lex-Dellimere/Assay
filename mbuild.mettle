@@ -110,6 +110,7 @@ fn project() {
   program("conds");
   program("esc_strings");
   program("deep_calls");
+  program("describe");
   program("errors");
   program("files");
   program("for_loops");
@@ -199,6 +200,10 @@ fn project() {
   );
   failure("layout_order", "header holds u16 length, so say big or little after its braces");
   failure("layout_order_nested", "inner holds u16 a, so say big or little after its braces");
+  failure("describe_encode_kind", "'v' of header.encode must be header, not 5");
+  failure("describe_encode_narrowed", "'v' of kind.encode must be kind, not 9");
+  failure("describe_encode_alone", "u16 has no layout of its own");
+  failure("describe_decode_text", "header.decode: the argument must be a string, not number");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");

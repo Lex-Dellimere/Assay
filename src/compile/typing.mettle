@@ -82,6 +82,10 @@ fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int
   d.shape = -1;
   d.layout = LAYOUT_PENDING;
   d.order = ORDER_NONE;
+  d.encoder = -1;
+  d.decoder = -1;
+  d.encode_slot = -1;
+  d.decode_slot = -1;
   d.kinds = ALL_KINDS;
   d.at = at;
   d.unit = t->unit;
@@ -403,6 +407,15 @@ fn both(t: Typing*, at: int32, lhs: int32, rhs: int32) -> int32 {
   return node_at(t, Node.Binary({ op: BinOp.OpAnd, lhs: lhs, rhs: rhs }), at);
 }
 
+// The call of the function `callee` with the nodes `args`, which it takes over.
+fn call_node(t: Typing*, at: int32, callee: int32, args: Vec<int32>*) -> int32 {
+  var call: CallNode;
+  call.callee = node_at(t, Node.Name(callee), at);
+  call.args = t->ast->link(args);
+  args->release();
+  return node_at(t, Node.Call(call), at);
+}
+
 // The value `it`, or its property `field` unless that is -1.
 fn value_node(t: Typing*, at: int32, field: int32) -> int32 {
   var it: int32 = node_at(t, Node.Name(t->it), at);
@@ -421,11 +434,7 @@ fn call_test(t: Typing*, at: int32, ref: int32, field: int32) -> int32 {
   var args: Vec<int32>;
   var maker: int32 = t->prog->types.data[type_at(ref)].maker;
   args.push(value_node(t, at, field));
-  var call: CallNode;
-  call.callee = node_at(t, Node.Name(maker), at);
-  call.args = t->ast->link(&args);
-  args.release();
-  var made: int32 = node_at(t, Node.Call(call), at);
+  var made: int32 = call_node(t, at, maker, &args);
   if (!takes_nil(ref)) {
     return made;
   }
@@ -448,26 +457,137 @@ fn test_body(t: Typing*, index: int32) -> int32 {
   return both(t, d.at, body, t->wheres.data[index - t->own]);
 }
 
+// `let name = fun` as a statement of the top level, for a hidden function.
+fn define_hidden(t: Typing*, at: int32, name: int32, fun: FunNode) -> int32 {
+  var b: BindingNode;
+  b.name = name;
+  b.pattern = node_at(t, Node.Name(name), at);
+  b.init = node_at(t, Node.FunLit(fun), at);
+  b.line = place_line(at);
+  b.col = place_col(at);
+  b.constant = true;
+  var span: Span = { first: t->ast->bindings.push(b), count: 1 };
+  return node_at(t, Node.Def(span), at);
+}
+
+fn one_param(t: Typing*, at: int32, name: int32, guard: int32) -> FunNode {
+  var fun: FunNode;
+  var param: ParamNode;
+  param.name = name;
+  param.guard = guard;
+  param.init = -1;
+  param.line = place_line(at);
+  param.col = place_col(at);
+  fun.params.first = t->ast->params.push(param);
+  fun.params.count = 1;
+  fun.result = -1;
+  fun.tests = 0;
+  return fun;
+}
+
 // `let #name = fn (it) { tests }` for a type, as a statement of the top level.
 fn make_test(t: Typing*, index: int32) -> int32 {
   var d: TypeDef = t->prog->types.data[index];
-  var line: int32 = place_line(d.at);
-  var col: int32 = place_col(d.at);
-  var fun: FunNode;
-  fun.params.first = t->ast->params.push({ name: t->it, guard: -1, init: -1, line: line, col: col });
-  fun.params.count = 1;
+  var fun: FunNode = one_param(t, d.at, t->it, -1);
   fun.body = test_body(t, index);
-  fun.result = -1;
   fun.tests = index + 1;
+  return define_hidden(t, d.at, d.maker, fun);
+}
+
+fn hidden(t: Typing*, text: string) -> int32 {
+  var names: Interner* = &t->prog->names;
+  return names->intern(text);
+}
+
+fn int_node(t: Typing*, at: int32, n: int32) -> int32 = node_at(t, Node.IntLit(n), at);
+
+fn name_node(t: Typing*, at: int32, name: int32) -> int32 = node_at(t, Node.Name(name), at);
+
+// `fn (#v: type) { #encode(index, #v) }`: the argument is tested as a parameter is.
+fn make_encoder(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var guard: GuardNode;
+  var value: int32 = hidden(t, "#v");
+  var args: Vec<int32>;
+  guard.kind = GUARD_USER;
+  guard.name = d.name;
+  guard.ref = type_ref(index, false);
+  guard.line = place_line(d.at);
+  guard.col = place_col(d.at);
+  guard.or_nil = false;
+  var fun: FunNode = one_param(t, d.at, value, t->ast->guards.push(guard));
+  args.push(int_node(t, d.at, index));
+  args.push(name_node(t, d.at, value));
+  fun.body = call_node(t, d.at, hidden(t, "#encode"), &args);
+  return define_hidden(t, d.at, d.encoder, fun);
+}
+
+fn text_node(t: Typing*, at: int32, text: string) -> int32 {
+  return node_at(t, Node.StrLit(t->prog->strings.intern(text)), at);
+}
+
+// `when { #type(#r) -> #r, else -> error(...) }`, the failure of a decoded value that breaks
+// the test of its type.
+fn decoded_or_failure(t: Typing*, at: int32, maker: int32, result: int32) -> int32 {
+  var args: Vec<int32>;
+  var fail: Vec<int32>;
+  var span: Span = { first: t->ast->arms.len, count: 2 };
+  args.push(name_node(t, at, result));
+  fail.push(text_node(t, at, "a field is out of range"));
+  fail.push(text_node(t, at, "range"));
+  t->ast->arms.push({ check: call_node(t, at, maker, &args), body: name_node(t, at, result) });
+  t->ast->arms.push({ check: -1, body: call_node(t, at, hidden(t, "error"), &fail) });
+  return node_at(t, Node.Cond({ arms: span, is_expr: true }), at);
+}
+
+fn decode_call(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var args: Vec<int32>;
+  args.push(int_node(t, d.at, index));
+  args.push(name_node(t, d.at, hidden(t, "#v")));
+  return call_node(t, d.at, hidden(t, "#decode"), &args);
+}
+
+// `fn (#v) { let #r = #decode(index, #v); when { ... } }` for a type with a test.
+fn tested_decoder_body(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var result: int32 = hidden(t, "#r");
+  var items: Vec<int32>;
   var b: BindingNode;
-  b.name = d.maker;
-  b.pattern = node_at(t, Node.Name(d.maker), d.at);
-  b.init = node_at(t, Node.FunLit(fun), d.at);
-  b.line = line;
-  b.col = col;
+  b.name = result;
+  b.pattern = name_node(t, d.at, result);
+  b.init = decode_call(t, index);
+  b.line = place_line(d.at);
+  b.col = place_col(d.at);
   b.constant = true;
-  var span: Span = { first: t->ast->bindings.push(b), count: 1 };
-  return node_at(t, Node.Def(span), d.at);
+  items.push(node_at(t, Node.Def({ first: t->ast->bindings.push(b), count: 1 }), d.at));
+  items.push(node_at(t, Node.ExprStmt(decoded_or_failure(t, d.at, d.maker, result)), d.at));
+  var body: int32 = node_at(t, Node.Block(t->ast->link(&items)), d.at);
+  items.release();
+  return body;
+}
+
+fn make_decoder(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var fun: FunNode = one_param(t, d.at, hidden(t, "#v"), -1);
+  fun.body = if (d.maker >= 0) { tested_decoder_body(t, index) } else { decode_call(t, index) };
+  return define_hidden(t, d.at, d.decoder, fun);
+}
+
+// True for a type with a layout in whole bytes, which gets its own `encode` and `decode`.
+fn needs_wrappers(t: Typing*, index: int32) -> bool {
+  var d: TypeDef = t->prog->types.data[index];
+  return d.layout >= 0 && t->prog->layouts.data[d.layout].size > 0;
+}
+
+fn name_wrappers(t: Typing*) {
+  for i in t->own..t->prog->types.len {
+    if (needs_wrappers(t, i)) {
+      var text: string = text_of(t, t->prog->types.data[i].name);
+      t->prog->types.data[i].encoder = hidden(t, "#{text}.encode");
+      t->prog->types.data[i].decoder = hidden(t, "#{text}.decode");
+    }
+  }
 }
 
 // Puts the hidden functions in front of the statements of the unit.
@@ -476,6 +596,12 @@ fn make_tests(t: Typing*) {
   for i in t->own..t->prog->types.len {
     if (t->prog->types.data[i].maker >= 0) {
       roots.push(make_test(t, i));
+    }
+  }
+  for i in t->own..t->prog->types.len {
+    if (t->prog->types.data[i].encoder >= 0) {
+      roots.push(make_encoder(t, i));
+      roots.push(make_decoder(t, i));
     }
   }
   for i in 0..t->ast->roots.count {
@@ -504,6 +630,7 @@ export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) ->
   define_types(t);
   settle(t);
   define_layouts(t);
+  name_wrappers(t);
   make_tests(t);
   t->wheres.release();
   return state;

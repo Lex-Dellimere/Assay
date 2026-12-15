@@ -162,6 +162,7 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     case Op.PushConst:
     case Op.PushNative:
     case Op.Dup:
+    case Op.TypeValue:
     case Op.LoadLocal:
     case Op.LoadUp:
     case Op.LoadGlobal:
@@ -462,7 +463,13 @@ fn compile_name(c: Compiler*, id: int32, name: int32) {
     return;
   }
   var own: bool = c->module >= 0 && push_member(c, c->module, name, at);
-  if (!own && !push_member(c, 0, name, at)) {
+  if (own || push_member(c, 0, name, at)) {
+    return;
+  }
+  var found: int32 = find_type(c->prog, c->first_type, name);
+  if (found >= 0) {
+    emit(c, Op.TypeValue, found, 0, at);
+  } else {
     unresolved(c, id, name);
   }
 }
@@ -2151,6 +2158,13 @@ fn declare_roots(c: Compiler*, keep: bool) {
   }
 }
 
+// The global slot of the hidden function `name` of a type of this unit, or `slot` for any
+// other.
+fn bound_slot(c: Compiler*, d: TypeDef*, name: int32, slot: int32) -> int32 {
+  var li: int32 = if (name >= 0) { find_local(cur(c), name) } else { -1 };
+  return if (li >= 0 && d->unit == c->unit) { cur(c)->locals.data[li].slot } else { slot };
+}
+
 // Gives each type from `own` on the global slot of the hidden function that tests it.
 fn bind_tests(c: Compiler*, own: int32) {
   for i in own..c->prog->types.len {
@@ -2159,6 +2173,8 @@ fn bind_tests(c: Compiler*, own: int32) {
     if (li >= 0 && d->unit == c->unit) {
       d->test = cur(c)->locals.data[li].slot;
     }
+    d->encode_slot = bound_slot(c, d, d->encoder, d->encode_slot);
+    d->decode_slot = bound_slot(c, d, d->decoder, d->decode_slot);
   }
 }
 

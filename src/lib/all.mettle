@@ -6,6 +6,7 @@ import "../runtime/value";
 import "../runtime/natives";
 import "../task/channel";
 import "bytes";
+import "describe";
 import "hash";
 import "list";
 import "machine";
@@ -34,6 +35,7 @@ export fn natives_all(p: Program*) {
   program_init(p);
   layout_builtins(p, ref_kinds(p, GUARD_INT, 0), ref_kinds(p, GUARD_NUM, 0));
   natives_core(p);
+  natives_describe(p);
   natives_tasks(p);
   var text: int32 = natives_text(p);
   var array: int32 = natives_array(p);

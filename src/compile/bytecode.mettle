@@ -62,7 +62,9 @@ export const GUARD_TYPE: int32 = 65536;
 // of a `steady` type stays of that type for good. `at` is where its unit `unit` wrote it.
 // A record has `count` fields from `first` in the fields of the program and the objects of
 // its own `shape`. `layout` is the entry in the layouts of the program for a type that lies
-// in whole bytes, or one of the LAYOUT numbers. `order` is the byte order a record says.
+// in whole bytes, or one of the LAYOUT numbers. `order` is the byte order a record says. A type
+// with a layout of its own in whole bytes has the hidden functions `encoder` and `decoder` in
+// the global slots `encode_slot` and `decode_slot`.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
@@ -82,6 +84,10 @@ export struct TypeDef {
   shape: int32;
   layout: int32;
   order: int32;
+  encoder: int32;
+  decoder: int32;
+  encode_slot: int32;
+  decode_slot: int32;
   tested: bool;
   steady: bool;
 }
