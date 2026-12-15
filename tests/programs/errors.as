@@ -17,7 +17,9 @@ let missing = try fs.read("/no/such/file") catch e { e }
 assert(missing.data == "not_found", "Expected the kind of a library failure as data")
 assert(missing.message.starts("fs.read: "), "Expected the name of the function in the message")
 
-fn deep(n: int) -> int where n >= 0 { when { n == 0 -> error("bottom", n), else -> deep(n - 1) + 1 } }
+fn deep(n: int) -> int where n >= 0 {
+    when { n == 0 -> error("bottom", n), else -> deep(n - 1) + 1 }
+}
 let from_calls = try deep(5) catch e { e }
 assert(from_calls.message == "bottom", "Expected a failure from six calls down")
 assert(len(from_calls.trace) == 7, "Expected a trace entry for each call and the top level")
@@ -27,7 +29,7 @@ let again = try {
     try error("first", 1) catch e { error(e) }
 } catch outer { outer }
 assert(again.message == "first" and again.data == 1, "Expected error(e) to raise e again")
-assert(again.line == 27, "Expected the line where the failure was first raised")
+assert(again.line == 29, "Expected the line where the failure was first raised")
 
 let nested = try {
     let inner = try error("inner") catch e { "handled" }

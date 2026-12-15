@@ -3,7 +3,9 @@
 fn half(n: num) -> num { n / 2 }
 assert(half(3) == 1.5, "Expected a num to pass")
 
-fn nth(items: array, at: int) -> any { when { at >= 0 and at < len(items) -> items[at], else -> nil } }
+fn nth(items: array, at: int) -> any {
+    when { at >= 0 and at < len(items) -> items[at], else -> nil }
+}
 assert(nth([7, 8], 1) == 8, "Expected an array and an int to pass")
 
 fn label(name: str, on: bool, extra: map, f: fn, o: object, z: nil, x: any) -> str { name }
@@ -25,7 +27,9 @@ assert(greet("hi") == "hi!", "Expected the defaults")
 assert(greet("hi", "?") == "hi?", "Expected the first default to be replaced")
 assert(greet("hi", ".", 2) == "hi.hi.", "Expected both defaults to be replaced")
 
-fn grow(items: array, by: int = len(items)) -> array { items.concat(items).slice(0, len(items) + by) }
+fn grow(items: array, by: int = len(items)) -> array {
+    items.concat(items).slice(0, len(items) + by)
+}
 assert(
     len(grow([1, 2])) == 4 and len(grow([1, 2], 1)) == 3,
     "Expected a default that reads a parameter"

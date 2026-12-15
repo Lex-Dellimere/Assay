@@ -1,4 +1,4 @@
-# [T] and [K: V] name arrays and maps by what they hold
+# array types and map types name arrays and maps by what they hold
 
 type nat = int where it >= 0
 type table = [str: nat]

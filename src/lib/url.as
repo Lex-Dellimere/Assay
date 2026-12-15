@@ -153,7 +153,9 @@ fn parse(text: str) -> map {
 
 fn maybe(v: any, kind: str) -> bool { v == nil or type(v) == kind }
 
-fn whole_port(v: any) -> bool { v == nil or type(v) == "number" and v == (v | 0) and v >= 0 and v <= 65535 }
+fn whole_port(v: any) -> bool {
+    v == nil or type(v) == "number" and v == (v | 0) and v >= 0 and v <= 65535
+}
 
 fn strings(items: array) -> bool { items.all(fn (v) { type(v) == "string" }) }
 
