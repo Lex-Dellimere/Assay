@@ -465,6 +465,10 @@ let corner = shapes.point { x: 3, y: 4 }
 print(shapes.area(corner.x, corner.y))
 ```
 
+A description file `geo/shapes.asd` beside `geo/shapes.as` lists the types and the first lines
+of the functions that other files may use, without bodies. The loader checks the file against
+it, and only the names it lists are visible from outside.
+
 A file can also give `pub macro`. A macro runs while the program loads: it gets the text of
 the arguments of a call and gives code, which takes the place of the call.
 

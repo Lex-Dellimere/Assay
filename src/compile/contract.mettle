@@ -1,0 +1,187 @@
+// a description file says what other files see of the file of the same name beside it
+import "std/conv";
+import "../frontend/ast";
+import "../frontend/lexer";
+import "../frontend/token";
+import "../common/diag";
+import "../common/interner";
+import "../common/vec";
+
+const SAID_FN: int32 = 0;
+const SAID_TYPE: int32 = 1;
+
+struct Said {
+  name: string;
+  kind: int32;
+  first: int32;
+  count: int32;
+  line: int32;
+  col: int32;
+  pub: bool;
+}
+
+struct Sheet {
+  src: string;
+  toks: Vec<Token>;
+  said: Vec<Said>;
+}
+
+fn text_at(s: Sheet*, i: int32) -> string = lexeme(s->src, s->toks.data[i]);
+
+fn is_word(s: Sheet*, i: int32, word: string) -> bool {
+  return i < s->toks.len && s->toks.data[i].kind == Tk.TIdent && text_at(s, i) == word;
+}
+
+fn opens(k: Tk) -> bool = k == Tk.TLParen || k == Tk.TLBrack || k == Tk.TLBrace;
+
+fn closes(k: Tk) -> bool = k == Tk.TRParen || k == Tk.TRBrack || k == Tk.TRBrace;
+
+// the end of the statement that starts at from  a body stops a function of an implementation
+fn statement_end(s: Sheet*, from: int32, body: bool) -> int32 {
+  var depth = 0;
+  var i: int32 = from;
+  while (i < s->toks.len) {
+    var t: Token = s->toks.data[i];
+    if (i > from && depth == 0 && t.nl) {
+      return i;
+    }
+    if (body && depth == 0 && t.kind == Tk.TLBrace) {
+      return i;
+    }
+    if (opens(t.kind)) {
+      depth = depth + 1;
+    } else if (closes(t.kind)) {
+      depth = depth - 1;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+fn read_sheet(src: string, body: bool) -> Sheet {
+  var s: Sheet;
+  s.src = src;
+  var lx: Lexer = lexer_new(src);
+  var t: Token = lex_next(&lx);
+  while (t.kind != Tk.TEof && t.kind != Tk.TError) {
+    s.toks.push(t);
+    t = lex_next(&lx);
+  }
+  var depth = 0;
+  for i in 0..s.toks.len {
+    var k: Tk = s.toks.data[i].kind;
+    var start: bool = depth == 0 && (i == 0 || s.toks.data[i].nl);
+    depth = depth + (if (opens(k)) { 1 } else if (closes(k)) { -1 } else { 0 });
+    if (start) {
+      take_said(&s, i, body);
+    }
+  }
+  return s;
+}
+
+fn take_said(s: Sheet*, i: int32, body: bool) {
+  var at: int32 = i;
+  var pub: bool = s->toks.data[at].kind == Tk.TKwPub;
+  if (pub) {
+    at = at + 1;
+  }
+  var sign: int32 = at;
+  if (is_word(s, at, "fixed")) {
+    at = at + 1;
+  }
+  var fun: bool = at < s->toks.len && s->toks.data[at].kind == Tk.TKwFn;
+  var named: bool = at + 1 < s->toks.len && s->toks.data[at + 1].kind == Tk.TIdent;
+  if (!named || !(fun || is_word(s, at, "type"))) {
+    return;
+  }
+  var said: Said;
+  said.name = text_at(s, at + 1);
+  said.kind = if (fun) { SAID_FN } else { SAID_TYPE };
+  said.first = sign;
+  said.count = statement_end(s, i, body && fun) - sign;
+  said.line = s->toks.data[sign].line;
+  said.col = s->toks.data[sign].col;
+  said.pub = pub;
+  s->said.push(said);
+}
+
+fn find_said(s: Sheet*, name: string) -> int32 {
+  for i in 0..s->said.len {
+    if (s->said.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn words(s: Sheet*, said: Said) -> string {
+  var first: Token = s->toks.data[said.first];
+  var last: Token = s->toks.data[said.first + said.count - 1];
+  return str_slice(s->src, (int64)first.start, (int64)(last.start + last.len - first.start));
+}
+
+fn same(a: Sheet*, x: Said, b: Sheet*, y: Said) -> bool {
+  if (x.count != y.count) {
+    return false;
+  }
+  for i in 0..x.count {
+    if (text_at(a, x.first + i) != text_at(b, y.first + i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn mark_pub(ast: Ast*, names: Interner*, said: Vec<Said>*) {
+  for i in 0..said->len {
+    var name: int32 = names->intern(said->data[i].name);
+    for k in 0..ast->bindings.len {
+      if (ast->bindings.data[k].name == name) {
+        ast->bindings.data[k].pub = true;
+      }
+    }
+    for k in 0..ast->types.len {
+      if (ast->types.data[k].name == name) {
+        ast->types.data[k].pub = true;
+      }
+    }
+  }
+}
+
+// checks the file against its description and gives what the description says pub
+// returns the number of errors it printed
+export fn check_contract(
+  impl_name: string,
+  impl_src: string,
+  desc_name: string,
+  desc_src: string,
+  ast: Ast*,
+  names: Interner*
+) -> int32 {
+  var desc: Sheet = read_sheet(desc_src, false);
+  var made: Sheet = read_sheet(impl_src, true);
+  var errors = 0;
+  for i in 0..desc.said.len {
+    var said: Said = desc.said.data[i];
+    var at: int32 = find_said(&made, said.name);
+    if (at < 0) {
+      diag(desc_name, desc_src, said.line, said.col, "{impl_name} defines no {said.name}");
+      errors = errors + 1;
+    } else if (!same(&desc, said, &made, made.said.data[at])) {
+      var given: Said = made.said.data[at];
+      var msg: string = "{said.name} differs from {desc_name}, which says {words(&desc, said)}";
+      diag(impl_name, impl_src, given.line, given.col, msg);
+      errors = errors + 1;
+    }
+  }
+  for i in 0..made.said.len {
+    var given: Said = made.said.data[i];
+    if (given.pub && find_said(&desc, given.name) < 0) {
+      var msg: string = "{given.name} is pub and {desc_name} does not describe it";
+      diag(impl_name, impl_src, given.line, given.col, msg);
+      errors = errors + 1;
+    }
+  }
+  mark_pub(ast, names, &desc.said);
+  return errors;
+}

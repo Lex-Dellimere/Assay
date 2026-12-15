@@ -14,6 +14,7 @@ import "../frontend/parser";
 import "../runtime/heap";
 import "../runtime/shape";
 import "../runtime/vm";
+import "contract";
 import "fixed";
 import "once";
 import "touch";
@@ -1922,6 +1923,11 @@ fn compile_module(c: Compiler*, id: int32, module: int32) -> bool {
   if (m.proto >= 0 || m.source.length == 0) {
     return true;
   }
+  if (m.proto == -3) {
+    c->errors = c->errors + 1;
+    c->abort = true;
+    return false;
+  }
   if (m.proto == -2) {
     report(c, id, "files use each other in a cycle: {cycle_text(c, module)}");
     return false;
@@ -1930,7 +1936,7 @@ fn compile_module(c: Compiler*, id: int32, module: int32) -> bool {
   var unit: int32 = unit_add(c->prog, m.name, m.source);
   c->prog->modules.data[module].unit = unit;
   var proto: int32 = compile_unit(c->prog, c, unit, module);
-  c->prog->modules.data[module].proto = proto;
+  c->prog->modules.data[module].proto = if (proto < 0) { -3 } else { proto };
   if (proto < 0) {
     c->errors = c->errors + 1;
     c->abort = true;
@@ -2530,6 +2536,9 @@ fn compile_parsed(
   c.errors = 0;
   c.nesting = 0;
   var keep: bool = module == KEEP_NAMES;
+  if (module >= prog->builtin_count && !described(prog, unit, &ast)) {
+    return -1;
+  }
   load_uses(&c, keep);
   if (c.errors > 0 || (expand && !expand_macros(&c))) {
     return -1;
@@ -2615,6 +2624,24 @@ fn compile_parsed(
     forget_types(prog, unit, own);
   }
   return if (c.errors == 0) { proto } else { -1 };
+}
+
+// a file of another file may have a description beside it that says what others see
+fn described(prog: Program*, unit: int32, ast: Ast*) -> bool {
+  var u: Unit = prog->units.data[unit];
+  var n: int64 = u.name.length;
+  if (n < 4 || str_slice(u.name, n - 3, 3) != ".as") {
+    return true;
+  }
+  var path: string = "{u.name}d";
+  match (read_file(path)) {
+    case Ok(text): {
+      return check_contract(u.name, u.src, path, text, ast, &prog->names) == 0;
+    }
+    case Err(code): {
+      return true;
+    }
+  }
 }
 
 const MACRO_ROUNDS: int32 = 16;

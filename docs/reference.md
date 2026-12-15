@@ -945,6 +945,12 @@ part, so each file has one name.
   `shapes.area(3, 4)`, `p: shapes.point`, `shapes.point { x: 1, y: 2 }`. The name a `use`
   binds is no value and cannot be defined again in the file.
 - A file runs once, at its first `use`, before the statements after that `use`.
+- A file `a/b.as` may have a description `a/b.asd` beside it. The description holds `type`
+  statements and the first lines of functions, `fn` or `fixed fn` up to the body, with any
+  `where` and `gives`. It alone says what other files see: each name it gives is `pub`, a `pub`
+  that it does not give is a load error, and the file must define each name it gives with the
+  same text, spaces and comments aside: `area differs from geo/shapes.asd, which says fn
+  area(w: num, h: num) -> num`.
 - Two files that use each other are a load error that names the cycle.
 
 ```text
@@ -955,6 +961,16 @@ pub fn square(w: num) -> num { area(w, w) }
 # main.as
 use geo.shapes
 print(shapes.square(3))
+```
+
+```text
+# geo/shapes.asd
+fn area(w: num, h: num) -> num
+fn square(w: num) -> num
+
+# geo/shapes.as
+fn area(w: num, h: num) -> num { w * h }
+fn square(w: num) -> num { area(w, w) }
 ```
 
 ## Macros

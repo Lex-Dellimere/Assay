@@ -183,6 +183,7 @@ fn project() {
   program("bits");
   program("fixed");
   program("once");
+  program("described");
   program("net");
   program("numbers");
   program("numbers64");
@@ -324,6 +325,8 @@ fn project() {
   failure("once_arm", "this when hands the once value m on in some arms only");
   failure("once_twice", "the once value m is handed on 2 times");
   failure("once_never", "the once value m is never handed on");
+  failure("desc_differs", "area differs from tests/errors/desc/bad.asd, which says fn area(w: num");
+  failure("desc_hidden", "hidden has no pub 'helper'");
   failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
   failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
   failure("index_range", "index 5 is out of range (0 to 1)");
