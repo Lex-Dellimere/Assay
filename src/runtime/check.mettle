@@ -12,7 +12,6 @@ import "value";
 import "vm";
 
 const CASES: int32 = 240;
-const ALL_CASES: int32 = 40000;
 const CALL_FUEL: int64 = 200000;
 const CHECK_DEPTH: int32 = 1000;
 const GUARD_CHAIN: int32 = 4;
@@ -220,9 +219,6 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
     if (ok && must_hold && !is_true(vm->result)) {
       complain(ck, unit, at, "this check does not hold for {call_text(ck, f, &args[0], argc)}");
       return TRY_RAN;
-    }
-    if (ck->calls > ALL_CASES) {
-      return TRY_STOPPED;
     }
   }
   return TRY_RAN;

@@ -53,6 +53,7 @@ struct LoopCtx {
 struct FuncState {
   code: Vec<Inst>;
   locals: Vec<Local>;
+  spots: Vec<int32>;
   captured: Vec<bool>;
   upvals: Vec<UpvalDesc>;
   loops: Vec<LoopCtx>;
@@ -313,16 +314,34 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
     fs->captured.push(false);
   }
   fs->locals.push(l);
+  note_spot(fs, name);
   return l.slot;
 }
 
+// `spots` maps a name of the top level to its local plus one. An entry that a closed block
+// left behind points past the end or at another name, and is ignored.
 fn find_local(fs: FuncState*, name: int32) -> int32 {
+  if (fs->top && name >= 0) {
+    var spot: int32 = if (name < fs->spots.len) { fs->spots.data[name] - 1 } else { -1 };
+    var held: bool = spot >= 0 && spot < fs->locals.len && fs->locals.data[spot].name == name;
+    return if (held) { spot } else { -1 };
+  }
   for i in 0..fs->locals.len {
     if (fs->locals.data[i].name == name) {
       return i;
     }
   }
   return -1;
+}
+
+fn note_spot(fs: FuncState*, name: int32) {
+  if (!fs->top || name < 0) {
+    return;
+  }
+  while (fs->spots.len <= name) {
+    fs->spots.push(0);
+  }
+  fs->spots.data[name] = fs->locals.len;
 }
 
 fn add_upval(fs: FuncState*, from_local: bool, index: int32) -> int32 {
@@ -2010,6 +2029,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
       l.ready = true;
       l.line = 0;
       top->locals.push(l);
+      note_spot(top, l.name);
     }
   }
   declare_roots(&c, keep);
