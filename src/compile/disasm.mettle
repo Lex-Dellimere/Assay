@@ -62,6 +62,15 @@ fn operand_text(p: Program*, inst: Inst) -> string {
     case Op.Fits: {
       return "is {type_text(p, inst.b)}";
     }
+    case Op.TypeValue: {
+      return "the description of {type_text(p, type_ref(inst.a, false))}";
+    }
+    case Op.FieldTest: {
+      return "{p->names.text(inst.b)} or to {inst.a}";
+    }
+    case Op.FieldGuard: {
+      return "{p->names.text(inst.a)}";
+    }
     case Op.LoadUp:
     case Op.StoreUp:
     case Op.SetUp: {

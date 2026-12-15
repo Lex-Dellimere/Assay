@@ -104,12 +104,49 @@ fn passes(ck: Checker*, slot: int32, v: Value) -> bool {
   return is_fun(test) && probe(ck, test, &arg, 1) && is_true(ck->vm->result);
 }
 
+// Fills the array `out` with a record for each of an even spread of the combinations of the
+// small values of its fields, as many as a function gets calls.
+fn record_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
+  var h = &ck->vm->heap;
+  var lists: int32[16];
+  var total: int64 = 1;
+  if (t.count > 16) {
+    return false;
+  }
+  for k in 0..t.count {
+    lists[k] = new_array(h, 0);
+    array_push(h, ck->pool, v_obj(lists[k]));
+    if (!candidates(ck, ck->vm->prog->fields.data[t.first + k].guard, lists[k], depth + 1)) {
+      return false;
+    }
+    total = total * (int64)h->objs.data[lists[k]].item_len;
+    total = if (total > 1000000) { 1000000 } else { total };
+  }
+  var cases: int64 = if (total < (int64)CASES) { total } else { (int64)CASES };
+  for n in 0..cases {
+    var pick: int64 = n * (total / cases);
+    var props: Value* = props_for(t.count);
+    for k in 0..t.count {
+      var count: int64 = (int64)h->objs.data[lists[k]].item_len;
+      props[k] = h->objs.data[lists[k]].items[pick % count];
+      pick = pick / count;
+    }
+    array_push(h, out, v_obj(new_obj(h, t.shape, -1, props)));
+  }
+  return true;
+}
+
 // Adds to `out` the small values of the type under a name that pass its test.
 fn narrowed(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
   var h = &ck->vm->heap;
   var base: int32 = new_array(h, 0);
   array_push(h, ck->pool, v_obj(base));
-  if (!candidates(ck, t.a, base, depth + 1)) {
+  var found: bool = if (t.form == TYPE_RECORD) {
+    record_values(ck, t, base, depth)
+  } else {
+    candidates(ck, t.a, base, depth + 1)
+  };
+  if (!found) {
     return false;
   }
   for i in 0..h->objs.data[base].item_len {
@@ -136,8 +173,21 @@ fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
   return narrowed(ck, ck->vm->prog->types.data[type_at(ref)], out, depth);
 }
 
-// A copy of an array or map, so that a call cannot change the value the next call gets.
+fn fresh_record(h: Heap*, v: Value) -> Value {
+  var o = &h->objs.data[id_of(v)];
+  var n: int32 = h->shapes->shapes.data[o->shape].count;
+  var props: Value* = props_for(n);
+  for i in 0..n {
+    props[i] = fresh(h, h->objs.data[id_of(v)].props[i]);
+  }
+  return v_obj(new_obj(h, h->objs.data[id_of(v)].shape, -1, props));
+}
+
+// A copy of an array, map or record, so that a call cannot change the value the next call gets.
 fn fresh(h: Heap*, v: Value) -> Value {
+  if (record_of(h, v) > 0) {
+    return fresh_record(h, v);
+  }
   if (is_array(h, v)) {
     var count: int32 = h->objs.data[id_of(v)].item_len;
     var copy: int32 = new_array(h, count);

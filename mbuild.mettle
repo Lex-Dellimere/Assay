@@ -138,6 +138,7 @@ fn project() {
   program("path");
   program("patterns");
   program("precedence");
+  program("records");
   program("regex");
   program("tasks");
   program("channels");
@@ -179,6 +180,12 @@ fn project() {
   failure("guard_argument", "guard_argument.as:4:5: error: 'h' of area must be num, not");
   failure("guard_by_name", "'n' of root must be nat, not -4");
   failure("guard_result", "the result of describe must be str, not 1");
+  failure("record_missing", "the field 'y' of point is missing");
+  failure("record_extra", "point has no field 'z'");
+  failure("record_field_type", "the field 'y' of point must be num, not \"two\"");
+  failure("record_assign", "the field 'y' of point must be num, not \"two\"");
+  failure("record_narrowed", "the field 'w' of box must be size, not 0");
+  failure("record_double", "the field 'x' is defined twice");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");

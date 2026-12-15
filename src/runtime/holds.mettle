@@ -18,5 +18,23 @@ const MAX_DEPTH: int32 = 100;
   if (depth > MAX_DEPTH) {
     return false;
   }
+  if (t.form == TYPE_RECORD) {
+    return record_holds(p, h, v, type_at(ref), depth);
+  }
   return type_holds(p, h, v, t.a, depth + 1);
+}
+
+// True when the value is an object of the record type and each field is of its type.
+fn record_holds(p: Program*, h: Heap*, v: Value, index: int32, depth: int32) -> bool {
+  var t: TypeDef = p->types.data[index];
+  if (record_of(h, v) != index + 1) {
+    return false;
+  }
+  var props: Value* = h->objs.data[id_of(v)].props;
+  for k in 0..t.count {
+    if (!type_holds(p, h, props[k], p->fields.data[t.first + k].guard, depth + 1)) {
+      return false;
+    }
+  }
+  return true;
 }

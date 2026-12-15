@@ -65,6 +65,8 @@ export struct Heap {
   map_trait: int32;
   error_shape: int32;
   regexes: rawptr;
+  shapes: Shapes*;
+  names: Interner*;
   max_bytes: int64;
   strs: Vec<HStr>;
   free_strs: Vec<int32>;
@@ -111,6 +113,8 @@ export fn heap_new() -> Heap {
   h.map_trait = -1;
   h.error_shape = -1;
   h.regexes = 0;
+  h.shapes = 0;
+  h.names = 0;
   h.max_bytes = NO_LIMIT;
   return h;
 }
@@ -344,6 +348,18 @@ export fn str_hash(h: Heap*, v: Value) -> uint32 {
 
 export fn map_bytes(m: HMap*) -> int64 {
   return (int64)m->cap * 20 + (int64)m->index_cap * 4;
+}
+
+// 1 plus the entry of the record type that a value is an object of, or 0 for any other value.
+export fn record_of(h: Heap*, v: Value) -> int32 {
+  if (!is_obj(v)) {
+    return 0;
+  }
+  var o = &h->objs.data[id_of(v)];
+  if (o->kind != KIND_PLAIN || o->proto >= 0) {
+    return 0;
+  }
+  return h->shapes->shapes.data[o->shape].record;
 }
 
 export fn is_array(h: Heap*, v: Value) -> bool {

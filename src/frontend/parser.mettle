@@ -577,6 +577,9 @@ fn parse_valued(p: Parser*) -> int32 {
 
 fn parse_literal(p: Parser*) -> int32 {
   var t: Token = p->cur;
+  if (at_record(p)) {
+    return parse_record(p);
+  }
   if (is_literal_token(t.kind)) {
     bump(p);
     return literal_node(p, t);
@@ -753,6 +756,62 @@ fn parse_new_table(p: Parser*) -> int32 {
     return -1;
   }
   return add(p, Node.ObjectLit(node), open.line, open.col);
+}
+
+// True at `name {` followed by a property and a colon, which starts a record. A block that
+// follows a name begins with a statement, which never has that shape.
+fn at_record(p: Parser*) -> bool {
+  if (!at(p, Tk.TIdent)) {
+    return false;
+  }
+  var ahead: Lexer = p->lx;
+  var open: Token = lex_next(&ahead);
+  var key: Token = lex_next(&ahead);
+  return open.kind == Tk.TLBrace && !open.nl && key.kind == Tk.TIdent
+    && lex_next(&ahead).kind == Tk.TColon;
+}
+
+// After a field of a record: a comma or a line break, or the closing brace.
+fn field_end(p: Parser*, what: string) -> bool {
+  if (accept(p, Tk.TComma) || p->cur.nl || at(p, Tk.TRBrace)) {
+    return true;
+  }
+  report_here(p, "expected ',', a line break or '}}' after this {what}");
+  return false;
+}
+
+fn parse_record_fields(p: Parser*, items: Vec<FieldNode>*) -> bool {
+  while (!at(p, Tk.TRBrace)) {
+    if (!parse_field(p, items) || !field_end(p, "field")) {
+      return false;
+    }
+  }
+  bump(p);
+  return true;
+}
+
+fn parse_record(p: Parser*) -> int32 {
+  var name: Token = p->cur;
+  var node: RecordNode;
+  var g: GuardNode;
+  g.kind = GUARD_USER;
+  g.name = name_id(p, name);
+  g.ref = GUARD_NONE;
+  g.line = name.line;
+  g.col = name.col;
+  g.or_nil = false;
+  node.guard = p->ast->guards.push(g);
+  bump(p);
+  bump(p);
+  var items: Vec<FieldNode>;
+  p->soft = p->soft + 1;
+  var ok: bool = parse_record_fields(p, &items);
+  p->soft = p->soft - 1;
+  node.fields = keep_fields(p, &items);
+  if (!ok) {
+    return -1;
+  }
+  return add(p, Node.RecordLit(node), name.line, name.col);
 }
 
 const GUARD_WORDS: string[8] = ["any", "bool", "num", "int", "str", "array", "map", "object"];
@@ -1569,12 +1628,55 @@ fn at_word(p: Parser*, word: string) -> bool {
   return at(p, Tk.TIdent) && lexeme(p->src, p->cur) == word;
 }
 
+fn parse_field_type(p: Parser*, out: Vec<ParamNode>*) -> bool {
+  var key: Token = p->cur;
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected the name of a field");
+    return false;
+  }
+  if (!accept(p, Tk.TColon)) {
+    report_here(p, "expected ':' and the type of this field");
+    return false;
+  }
+  var field: ParamNode;
+  field.name = name_id(p, key);
+  field.line = key.line;
+  field.col = key.col;
+  field.init = -1;
+  field.guard = parse_guard(p);
+  out->push(field);
+  return field.guard >= 0;
+}
+
+// The fields of a record type, after its opening brace.
+fn parse_record_type(p: Parser*, node: TypeNode*) -> bool {
+  var items: Vec<ParamNode>;
+  var ok = true;
+  p->soft = p->soft + 1;
+  while (ok && !at(p, Tk.TRBrace)) {
+    ok = parse_field_type(p, &items) && field_end(p, "field");
+  }
+  p->soft = p->soft - 1;
+  ok = ok && accept(p, Tk.TRBrace);
+  node->fields = keep_params(p, &items);
+  return ok;
+}
+
 // The type after `type name =` and the test after `where`.
 fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
   node->test = -1;
-  node->guard = parse_guard(p);
-  if (node->guard < 0) {
-    return false;
+  node->guard = -1;
+  node->fields.first = 0;
+  node->fields.count = 0;
+  if (accept(p, Tk.TLBrace)) {
+    if (!parse_record_type(p, node)) {
+      return false;
+    }
+  } else {
+    node->guard = parse_guard(p);
+    if (node->guard < 0) {
+      return false;
+    }
   }
   if (at_word(p, "where")) {
     bump(p);

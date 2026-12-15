@@ -662,6 +662,12 @@ struct Infer {
       }
       kind = MAY_OBJECT;
     }
+    case RecordLit(r): {
+      for i in 0..r.fields.count {
+        walk(s, s->ast->fields.data[r.fields.first + i].value);
+      }
+      kind = MAY_OBJECT;
+    }
     case FunLit(f): {
       fun_kind(s, f);
       kind = MAY_FUN;

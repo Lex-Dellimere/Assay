@@ -1,9 +1,13 @@
 // Object layouts. A shape lists property names in slot order; shapes form a tree by property added.
 import "../common/vec";
 
+// `record` is 1 plus the entry of the record type that owns the shape, or 0 for any other.
+// `name` is the name of that type.
 export struct Shape {
   keys: int32*;
   count: int32;
+  record: int32;
+  name: int32;
 }
 
 struct Edge {
@@ -51,7 +55,7 @@ export fn shape_extend(s: Shapes*, from: int32, key: int32) -> int32 {
     keys[i] = parent.keys[i];
   }
   keys[parent.count] = key;
-  var id = s->shapes.push({ keys: keys.data, count: parent.count + 1 });
+  var id = s->shapes.push({ keys: keys.data, count: parent.count + 1, record: 0, name: 0 });
   s->edges.push({ from: from, key: key, to: id });
   return id;
 }
@@ -61,5 +65,7 @@ export fn shape_direct(s: Shapes*, keys: int32*, count: int32) -> int32 {
   var made: Shape;
   made.keys = keys;
   made.count = count;
+  made.record = 0;
+  made.name = 0;
   return s->shapes.push(made);
 }
