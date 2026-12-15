@@ -255,7 +255,7 @@ fn take_leaf(d: Decoder*, s: Step, base: int32) -> int32 {
 fn size_at(d: Decoder*, s: Step, at: int32, each: int32) -> int32 {
   var t: TypeDef = d->prog->types.data[s.calc];
   var n: float64 = 0.0;
-  if (!calc_size(d->prog, d->heap, d->props[d->depth], t.first, t.count, &n)) {
+  if (!calc_size(d->prog, d->heap, d->props[d->depth], t.calc, t.ops, &n)) {
     return -1;
   }
   return if (n * (float64)each > (float64)(d->len - at)) { -1 } else { (int32)n };

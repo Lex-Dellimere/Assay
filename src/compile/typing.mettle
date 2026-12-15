@@ -86,6 +86,8 @@ fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int
   d.encoder = -1;
   d.decoder = -1;
   d.decode_at = -1;
+  d.calc = -1;
+  d.ops = 0;
   d.encode_slot = -1;
   d.decode_slot = -1;
   d.decode_at_slot = -1;
@@ -148,7 +150,6 @@ fn resolve_sized(t: Typing*, gi: int32) {
   var index: int32 = add_type(t, form, hidden(t, "#size"), place(g.line, g.col), -1);
   var d: TypeDef* = &t->prog->types.data[index];
   d->a = if (items) { t->ast->guards.data[g.elem].ref } else { GUARD_STR };
-  d->first = -1;
   d->layout = LAYOUT_NONE;
   d->steady = !items;
   t->ast->guards.data[gi].ref = type_ref(index, g.or_nil);
@@ -340,7 +341,7 @@ fn define_sizes(t: Typing*) {
   }
   for i in t->own..t->prog->types.len {
     var d: TypeDef = t->prog->types.data[i];
-    if ((d.form == TYPE_BYTES || d.form == TYPE_ITEMS) && d.first < 0) {
+    if ((d.form == TYPE_BYTES || d.form == TYPE_ITEMS) && d.calc < 0) {
       complain(t, d.at, "a size from fields can only follow the name of a field of a record");
     }
   }
@@ -469,6 +470,17 @@ fn settle(t: Typing*) {
         d->maker = hidden_name(t, i);
         changed = true;
       }
+    }
+  }
+}
+
+// The test of a type reaches a value in a record through the record, so the items of an array
+// cannot have a test of their own.
+fn check_items(t: Typing*) {
+  for i in t->own..t->prog->types.len {
+    var d: TypeDef = t->prog->types.data[i];
+    if (d.form == TYPE_ITEMS && ref_tested(t, d.a)) {
+      complain(t, d.at, "the items of an array cannot have a test of their own");
     }
   }
 }
@@ -848,6 +860,7 @@ export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) ->
   define_types(t);
   define_sizes(t);
   settle(t);
+  check_items(t);
   define_layouts(t);
   name_wrappers(t);
   make_tests(t);

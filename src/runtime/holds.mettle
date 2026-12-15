@@ -78,7 +78,7 @@ fn size_holds(p: Program*, h: Heap*, props: Value*, v: Value, ref: int32) -> boo
   if (is_nil(v)) {
     return true;
   }
-  if (!calc_size(p, h, props, t.first, t.count, &n)) {
+  if (!calc_size(p, h, props, t.calc, t.ops, &n)) {
     return false;
   }
   var items: int32 = if (is_str(v)) { str_len(h, v) } else { h->objs.data[id_of(v)].item_len };

@@ -141,7 +141,7 @@ fn sized_value(
 ) -> bool {
   var h = &ck->vm->heap;
   var n: float64 = 0.0;
-  if (!calc_size(ck->vm->prog, h, props, ty.first, ty.count, &n) || n > FILL_LIMIT) {
+  if (!calc_size(ck->vm->prog, h, props, ty.calc, ty.ops, &n) || n > FILL_LIMIT) {
     return false;
   }
   if (ty.form == TYPE_BYTES) {
@@ -578,8 +578,8 @@ fn sizes_read(p: Program*, lay: Layout, field: int32) -> bool {
 }
 
 fn calc_reads(p: Program*, t: TypeDef, field: int32) -> bool {
-  for k in 0..t.count {
-    if (p->calcs.data[t.first + k].field == field) {
+  for k in 0..t.ops {
+    if (p->calcs.data[t.calc + k].field == field) {
       return true;
     }
   }

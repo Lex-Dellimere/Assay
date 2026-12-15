@@ -171,6 +171,7 @@ fn project() {
   example("words");
   example("average");
   example("packet");
+  example("frame");
 
   formatted("messy");
 
@@ -216,6 +217,7 @@ fn project() {
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");
   failure("size_later", "'length' is not a field before the one that this size is for");
   failure("size_items", "must hold items that are whole bytes of a fixed size");
+  failure("size_items_test", "the items of an array cannot have a test of their own");
   failure("size_outside", "a size from fields can only follow the name of a field of a record");
   failure("size_encode", "of frame.encode must be frame, not frame");
   failure("decode_at_position", "the position must be a whole number from 0, not 0.5");

@@ -174,7 +174,7 @@ export fn compile_size(
   z.first = prog->calcs.len;
   z.fault = fault;
   var ok: bool = size_expr(&z, id);
-  prog->types.data[sized].first = if (ok) { z.first } else { 0 };
-  prog->types.data[sized].count = if (ok) { prog->calcs.len - z.first } else { 0 };
+  prog->types.data[sized].calc = if (ok) { z.first } else { 0 };
+  prog->types.data[sized].ops = if (ok) { prog->calcs.len - z.first } else { 0 };
   return ok;
 }

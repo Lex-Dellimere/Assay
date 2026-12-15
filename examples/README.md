@@ -23,6 +23,8 @@ Run one with `assay examples/NAME.as`.
 ## Describing data
 
 - [packet.as](packet.as) describes a game packet once and gets its encode, its decode and a method.
+- [frame.as](frame.as) reads three frames from one string, with a body whose size comes from the
+  header and a crc that a `where` test checks.
 
 ## Language
 

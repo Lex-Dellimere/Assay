@@ -66,8 +66,8 @@ export const GUARD_TYPE: int32 = 65536;
 // with a layout of its own in whole bytes has the hidden functions `encoder` and `decoder` in
 // the global slots `encode_slot` and `decode_slot`, and `decode_at` for `decode_at`. The type
 // of `bytes(size)` is a BYTES and that of `[items; size]` an ITEMS of the guard `a`. Each has
-// `count` operations of a size from `first` in the calcs of the program, or -1 until the unit
-// has worked them out.
+// `ops` operations of a size from `calc` in the calcs of the program, or -1 for `calc` until
+// the unit has worked them out.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
@@ -92,6 +92,8 @@ export struct TypeDef {
   encoder: int32;
   decoder: int32;
   decode_at: int32;
+  calc: int32;
+  ops: int32;
   encode_slot: int32;
   decode_slot: int32;
   decode_at_slot: int32;
