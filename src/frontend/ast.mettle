@@ -137,14 +137,20 @@ export struct FitsNode {
   ref: int32;
 }
 
+// `subjects` holds a Name node for each subject of `when a, b { }`, and is empty for a when
+// that has none.
 export struct CondNode {
   arms: Span;
+  subjects: Span;
   is_expr: bool;
 }
 
+// `check` is the test of the arm or -1 for an else. For a when with subjects, `pats` holds the
+// node of the pattern for each subject, or -1 for `any`, and `check` tests them.
 export struct ArmNode {
   check: int32;
   body: int32;
+  pats: Span;
 }
 
 export struct LoopNode {

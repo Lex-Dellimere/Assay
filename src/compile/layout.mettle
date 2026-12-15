@@ -91,6 +91,8 @@ fn add_leaf(p: Program*, index: int32, kinds: int32) {
   d.encode_slot = -1;
   d.decode_slot = -1;
   d.decode_at_slot = -1;
+  d.alts = 0;
+  d.alt_count = 0;
   d.tested = false;
   d.steady = true;
   p->types.push(d);

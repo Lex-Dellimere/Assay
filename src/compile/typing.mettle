@@ -91,6 +91,8 @@ fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int
   d.encode_slot = -1;
   d.decode_slot = -1;
   d.decode_at_slot = -1;
+  d.alts = 0;
+  d.alt_count = 0;
   d.kinds = ALL_KINDS;
   d.at = at;
   d.unit = t->unit;
@@ -308,6 +310,32 @@ fn define_layouts(t: Typing*) {
   }
 }
 
+fn alternative_of(t: Typing*, alt: AltNode) -> Alternative {
+  var made: Alternative = { name: alt.name, text: -1, number: 0.0 };
+  match (t->ast->nodes.data[alt.value]) {
+    case IntLit(n): {
+      made.number = (float64)n;
+    }
+    case NumLit(f): {
+      made.number = f;
+    }
+    case StrLit(s): {
+      made.text = s;
+    }
+    default: { }
+  }
+  return made;
+}
+
+fn define_alternatives(t: Typing*, node: TypeNode) {
+  var d: TypeDef* = &t->prog->types.data[node.index];
+  d->alts = t->prog->alternatives.len;
+  d->alt_count = node.alts.count;
+  for k in 0..node.alts.count {
+    t->prog->alternatives.push(alternative_of(t, t->ast->alts.data[node.alts.first + k]));
+  }
+}
+
 // Gives each type of the unit what its statement says. A type that names itself becomes
 // `any`, after one error.
 fn define_types(t: Typing*) {
@@ -317,6 +345,7 @@ fn define_types(t: Typing*) {
       define_record(t, node);
     } else if (node.index >= 0) {
       t->prog->types.data[node.index].a = t->ast->guards.data[node.guard].ref;
+      define_alternatives(t, node);
     }
   }
   for i in t->own..t->prog->types.len {
@@ -709,9 +738,14 @@ fn decoded_or_failure(t: Typing*, at: int32, maker: int32, result: int32, subjec
   args.push(subject);
   fail.push(text_node(t, at, "a field is out of range"));
   fail.push(text_node(t, at, "range"));
-  t->ast->arms.push({ check: call_node(t, at, maker, &args), body: name_node(t, at, result) });
-  t->ast->arms.push({ check: -1, body: call_node(t, at, hidden(t, "error"), &fail) });
-  return node_at(t, Node.Cond({ arms: span, is_expr: true }), at);
+  var none: Span = { first: 0, count: 0 };
+  var good: ArmNode = { check: call_node(t, at, maker, &args), body: name_node(t, at, result) };
+  var bad: ArmNode = { check: -1, body: call_node(t, at, hidden(t, "error"), &fail) };
+  good.pats = none;
+  bad.pats = none;
+  t->ast->arms.push(good);
+  t->ast->arms.push(bad);
+  return node_at(t, Node.Cond({ arms: span, subjects: none, is_expr: true }), at);
 }
 
 fn decode_call(t: Typing*, index: int32) -> int32 {

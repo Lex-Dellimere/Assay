@@ -3,6 +3,7 @@ import "std/conv";
 import "std/mem";
 import "../frontend/ast";
 import "bytecode";
+import "cover";
 import "../common/interner";
 import "../runtime/natives";
 import "../common/numtext";
@@ -55,12 +56,14 @@ export struct Kinds {
 
 // A visible name. `slot` is the binding whose kind `held` keeps, or -1 when `kind` says it.
 // `value` is the node a let was given, or -1. `under` is the entry this one hides in `spots`.
+// `ref` is the guard of a parameter, or GUARD_NONE.
 struct Bound {
   name: int32;
   under: int32;
   slot: int32;
   kind: int32;
   value: int32;
+  ref: int32;
 }
 
 // `spots` maps a name to its entry in `names` plus one. `held` joins the kinds of every value
@@ -80,6 +83,8 @@ struct Infer {
   pass: int32;
   want: int32;
   depth: int32;
+  fname: int32;
+  naming: int32;
   loose: bool;
   opaque: bool;
   dirty: bool;
@@ -143,6 +148,7 @@ struct Infer {
   b.slot = -1;
   b.kind = kind;
   b.value = -1;
+  b.ref = GUARD_NONE;
   var at: int32 = s->names.push(b);
   if (name >= 0 && name < s->name_count) {
     s->spots[name] = at + 1;
@@ -558,8 +564,105 @@ struct Infer {
   return kind | mark;
 }
 
+// The guard of the value of a node when it is certain: a parameter, a let of such a value, a
+// call of a function that has a result type, a field of a record, or a boolean.
+@noinline fn guard_of(s: Infer*, id: int32, hops: int32) -> int32 {
+  if (hops == 0) {
+    return GUARD_NONE;
+  }
+  match (s->ast->nodes.data[id]) {
+    case Name(name): {
+      return name_guard(s, name, hops);
+    }
+    case TrueLit: {
+      return GUARD_BOOL;
+    }
+    case FalseLit: {
+      return GUARD_BOOL;
+    }
+    case Call(call): {
+      return call_guard(s, call);
+    }
+    case Member(m): {
+      return field_guard(s, m, hops);
+    }
+    default: {
+      return GUARD_NONE;
+    }
+  }
+}
+
+@noinline fn name_guard(s: Infer*, name: int32, hops: int32) -> int32 {
+  var at: int32 = spot(s, name);
+  if (at < 0) {
+    return GUARD_NONE;
+  }
+  var b: Bound = s->names.data[at];
+  return if (b.value >= 0) { guard_of(s, b.value, hops - 1) } else { b.ref };
+}
+
+@noinline fn call_guard(s: Infer*, call: CallNode) -> int32 {
+  match (s->ast->nodes.data[call.callee]) {
+    case Name(name): {
+      var at: int32 = spot(s, name);
+      var value: int32 = if (at >= 0) { s->names.data[at].value } else { -1 };
+      var f: FunNode;
+      return if (value >= 0 && fun_of(s, value, &f)) { s->ast->guard(f.result).ref } else {
+        GUARD_NONE
+      };
+    }
+    default: {
+      return GUARD_NONE;
+    }
+  }
+}
+
+@noinline fn fun_of(s: Infer*, id: int32, out: FunNode*) -> bool {
+  match (s->ast->nodes.data[id]) {
+    case FunLit(f): {
+      *out = f;
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// The guard of the field `m.name` when `m.target` is a record.
+@noinline fn field_guard(s: Infer*, m: MemberNode, hops: int32) -> int32 {
+  var ref: int32 = guard_of(s, m.target, hops - 1);
+  if (!is_type(ref) || takes_nil(ref)) {
+    return GUARD_NONE;
+  }
+  var d: TypeDef = s->prog->types.data[type_at(ref)];
+  for k in 0..d.count {
+    if (d.form == TYPE_RECORD && s->prog->fields.data[d.first + k].name == m.name) {
+      return s->prog->fields.data[d.first + k].guard;
+    }
+  }
+  return GUARD_NONE;
+}
+
+// Reports the first combination of the values of the subjects that no arm answers.
+@noinline fn check_cover(s: Infer*, id: int32, cn: CondNode) {
+  var refs: Vec<int32>;
+  for k in 0..cn.subjects.count {
+    refs.push(guard_of(s, s->ast->links.data[cn.subjects.first + k], MAX_HOPS));
+  }
+  var text: string = missing_case(s->ast, s->prog, cn, refs.data);
+  var who: string = if (s->fname >= 0) { s->prog->names.text(s->fname) } else { "this when" };
+  if (text.length > 0) {
+    fault(s, id, "? does not answer ?", who, text, "", "");
+  }
+  refs.release();
+}
+
 @noinline fn cond_kind(s: Infer*, id: int32, cn: CondNode) -> int32 {
   var kind = 0;
+  if (cn.subjects.count > 0) {
+    check_cover(s, id, cn);
+  }
   for i in 0..cn.arms.count {
     var arm: ArmNode* = &s->ast->arms.data[cn.arms.first + i];
     if (arm->check >= 0) {
@@ -599,6 +702,9 @@ struct Infer {
   var params: ParamNode* = s->ast->params.data + f.params.first;
   var mark: int32 = s->names.len;
   var want: int32 = s->want;
+  var outer: int32 = s->fname;
+  s->fname = s->naming;
+  s->naming = -1;
   s->want = guard_kinds(s, f.result, 0);
   for i in 0..f.params.count {
     var held: int32 = MAY_UNKNOWN;
@@ -612,9 +718,18 @@ struct Infer {
   }
   for i in 0..f.params.count {
     s->names.data[mark + i].kind = guard_kinds(s, params[i].guard, MAY_UNKNOWN);
+    s->names.data[mark + i].ref = s->ast->guard(params[i].guard).ref;
   }
   walk(s, f.body);
   s->want = want;
+  s->fname = outer;
+}
+
+// The kind of the value of a binding. A function it holds knows the name it is given by.
+@noinline fn walk_binding(s: Infer*, bi: int32) -> int32 {
+  var b: BindingNode = s->ast->bindings.data[bi];
+  s->naming = if (is_fun(s, b.init)) { b.name } else { -1 };
+  return walk(s, b.init);
 }
 
 // The names a node defines go out of sight when it ends. A let keeps its names for the block
@@ -737,7 +852,7 @@ struct Infer {
         if (s->depth > 1) {
           declare(s, bindings.first + i, false);
         }
-        note(s, bindings.first + i, walk(s, s->ast->bindings.data[bindings.first + i].init));
+        note(s, bindings.first + i, walk_binding(s, bindings.first + i));
       }
       mark = s->names.len;
       kind = MAY_NIL;
@@ -812,6 +927,8 @@ export fn infer(ast: Ast*, prog: Program*, module: int32, loose: bool) -> Kinds 
   s->prog = prog;
   s->module = module;
   s->loose = loose;
+  s->fname = -1;
+  s->naming = -1;
   s->out.kinds = kinds.data;
   s->spots = work.data;
   s->name_count = names;

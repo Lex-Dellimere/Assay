@@ -68,7 +68,8 @@ export const GUARD_TYPE: int32 = 65536;
 // of `bytes(size)` is a BYTES and that of `[items; size]` an ITEMS of the guard `a`. Each has
 // `ops` operations of a size from `calc` in the calcs of the program, or -1 for `calc` until
 // the unit has worked them out. A LIST holds items of the guard `a` and a DICT keys of `a`
-// and values of `b`.
+// and values of `b`. A choice has `alt_count` alternatives from `alts` in the alternatives of
+// the program.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
@@ -100,8 +101,17 @@ export struct TypeDef {
   encode_slot: int32;
   decode_slot: int32;
   decode_at_slot: int32;
+  alts: int32;
+  alt_count: int32;
   tested: bool;
   steady: bool;
+}
+
+// An alternative of a choice: its name, the string it holds as `text` or -1, and its number.
+export struct Alternative {
+  name: int32;
+  text: int32;
+  number: float64;
 }
 
 export const LAYOUT_NONE: int32 = -1;
@@ -362,6 +372,7 @@ export struct Program {
   types: Vec<TypeDef>;
   fields: Vec<RecordField>;
   behaviours: Vec<Behaviour>;
+  alternatives: Vec<Alternative>;
   layouts: Vec<Layout>;
   steps: Vec<Step>;
   calcs: Vec<CalcOp>;

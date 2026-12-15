@@ -69,6 +69,11 @@ fn main() -> int32 {
   compiles("name used as a trait", "{{ let T = new nil {{ }; new T {{ } }");
   rejects("function used as a type", "fn g(n) {{ true }; fn f(n: g) {{ n }");
   compiles("array and map types", "fn f(a: [int], m: [str: [num]]) -> [str] {{ [] }");
+  compiles("choice without numbers", "type s = a | b; fn f(x: s) {{ when x {{ a -> 1, b -> 2 } }");
+  rejects("choice that misses an alternative", "type s = a | b; fn f(x: s) {{ when x {{ a -> 1 } }");
+  rejects("alternative of two choices", "type s = a | b; type t = b | c");
+  rejects("when with too few patterns", "fn f(a, b) {{ when a, b {{ 1 -> 2 } }");
+  compiles("when with subjects", "fn f(a, b) {{ when a, b {{ 1, any -> 2, else -> 3 } }");
   rejects("unknown item type", "fn f(a: [nat]) {{ a }");
   rejects("map type without values", "fn f(a: [int:]) {{ a }");
   rejects("type that names itself", "type a = b; type b = a");

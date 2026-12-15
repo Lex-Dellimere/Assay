@@ -1283,11 +1283,88 @@ fn parse_assignment(p: Parser*) -> int32 {
   return add(p, Node.Assign(node), t.line, t.col);
 }
 
-// One arm of a when: `test -> statement` or `else -> statement`.
-fn parse_arm(p: Parser*, out: Vec<ArmNode>*) -> bool {
+const MAX_SUBJECTS: int32 = 8;
+
+fn name_node(p: Parser*, name: int32, line: int32, col: int32) -> int32 {
+  return add(p, Node.Name(name), line, col);
+}
+
+// Adds the pattern of a when with subjects to `out`: -1 for `any`, else the node of a value.
+fn parse_pattern_value(p: Parser*, out: Vec<int32>*) -> bool {
+  if (at_word(p, "any")) {
+    bump(p);
+    out->push(-1);
+    return true;
+  }
+  var node: int32 = parse_binary(p, OR_LEVEL);
+  out->push(node);
+  return node >= 0;
+}
+
+// `a == p and b == q` for the patterns that are not `any`, or -1 when all are.
+fn arm_check(p: Parser*, subs: Vec<int32>*, pats: Vec<int32>*, start: Token) -> int32 {
+  var check: int32 = -1;
+  for i in 0..subs->len {
+    if (pats->data[i] < 0) {
+      continue;
+    }
+    var subject: int32 = name_node(p, subs->data[i], start.line, start.col);
+    var same: BinaryNode = { op: BinOp.OpEq, lhs: subject, rhs: pats->data[i] };
+    var test: int32 = add(p, Node.Binary(same), start.line, start.col);
+    var both: BinaryNode = { op: BinOp.OpAnd, lhs: check, rhs: test };
+    check = if (check < 0) { test } else { add(p, Node.Binary(both), start.line, start.col) };
+  }
+  return check;
+}
+
+fn subject_count_fault(p: Parser*, count: int32) {
+  report_here(p, "this when has {count} subjects, so each arm needs {count} patterns");
+}
+
+fn parse_pattern_list(p: Parser*, count: int32, pats: Vec<int32>*) -> bool {
+  var ok: bool = parse_pattern_value(p, pats);
+  for i in 1..count {
+    if (ok && !at(p, Tk.TComma)) {
+      subject_count_fault(p, count);
+      return false;
+    }
+    ok = ok && accept(p, Tk.TComma) && parse_pattern_value(p, pats);
+  }
+  if (ok && at(p, Tk.TComma)) {
+    subject_count_fault(p, count);
+    return false;
+  }
+  return ok;
+}
+
+// The patterns of an arm, one for each subject, or `else` for all of them.
+fn parse_patterns(p: Parser*, subs: Vec<int32>*, arm: ArmNode*) -> bool {
+  var pats: Vec<int32>;
+  var start: Token = p->cur;
+  var ok = true;
+  if (accept(p, Tk.TKwElse)) {
+    for i in 0..subs->len {
+      pats.push(-1);
+    }
+  } else {
+    ok = parse_pattern_list(p, subs->len, &pats);
+  }
+  arm->check = if (ok) { arm_check(p, subs, &pats, start) } else { -1 };
+  arm->pats = keep_links(p, &pats);
+  return ok;
+}
+
+// One arm of a when: `test -> statement` or `else -> statement`. A when with subjects has
+// patterns in place of the test.
+fn parse_arm(p: Parser*, out: Vec<ArmNode>*, subs: Vec<int32>*) -> bool {
   var arm: ArmNode;
   arm.check = -1;
-  if (!accept(p, Tk.TKwElse)) {
+  arm.pats = { first: 0, count: 0 };
+  if (subs->len > 0) {
+    if (!parse_patterns(p, subs, &arm)) {
+      return false;
+    }
+  } else if (!accept(p, Tk.TKwElse)) {
     arm.check = parse_binary(p, OR_LEVEL);
     if (arm.check < 0) {
       return false;
@@ -1317,10 +1394,10 @@ fn more_arms(p: Parser*, arms: Vec<ArmNode>*) -> bool {
   return arms->data[arms->len - 1].check >= 0;
 }
 
-fn parse_arms(p: Parser*, arms: Vec<ArmNode>*) -> bool {
-  var ok: bool = parse_arm(p, arms);
+fn parse_arms(p: Parser*, arms: Vec<ArmNode>*, subs: Vec<int32>*) -> bool {
+  var ok: bool = parse_arm(p, arms, subs);
   while (ok && more_arms(p, arms)) {
-    ok = parse_arm(p, arms);
+    ok = parse_arm(p, arms, subs);
   }
   if (ok && !accept(p, Tk.TRBrace)) {
     report_here(p, "expected '}' after the last arm of this when");
@@ -1329,10 +1406,98 @@ fn parse_arms(p: Parser*, arms: Vec<ArmNode>*) -> bool {
   return ok;
 }
 
-// A when that stands as a statement. Each arm holds a statement.
+// The name that a subject of a when is read by. A subject that is no name is kept in a hidden
+// name, whose value is in `inits` and -1 for a name.
+fn subject_name(p: Parser*, node: int32, inits: Vec<int32>*, subs: Vec<int32>*) {
+  match (p->ast->nodes.data[node]) {
+    case Name(name): {
+      subs->push(name);
+      inits->push(-1);
+    }
+    default: {
+      subs->push(p->ast->names->intern("#when{p->ast->nodes.len}"));
+      inits->push(node);
+    }
+  }
+}
+
+// The subjects after `when`, up to its opening brace.
+fn parse_subjects(p: Parser*, inits: Vec<int32>*, subs: Vec<int32>*) -> bool {
+  var ok = true;
+  while (ok && subs->len < MAX_SUBJECTS) {
+    var node: int32 = parse_binary(p, OR_LEVEL);
+    ok = node >= 0;
+    if (ok) {
+      subject_name(p, node, inits, subs);
+    }
+    if (ok && !accept(p, Tk.TComma)) {
+      return true;
+    }
+  }
+  if (ok) {
+    report_here(p, "a when has up to {MAX_SUBJECTS} subjects");
+  }
+  return false;
+}
+
+// The Name nodes of the subjects, which the checks of the arms read.
+fn subject_nodes(p: Parser*, subs: Vec<int32>*, open: Token) -> Span {
+  var items: Vec<int32>;
+  for i in 0..subs->len {
+    items.push(name_node(p, subs->data[i], open.line, open.col));
+  }
+  return keep_links(p, &items);
+}
+
+// `{ let #when0 = value; when ... }` for the subjects that are no names.
+fn bind_subjects(
+  p: Parser*,
+  cond: int32,
+  subs: Vec<int32>*,
+  inits: Vec<int32>*,
+  open: Token
+) -> int32 {
+  var bound: Vec<BindingNode>;
+  var items: Vec<int32>;
+  for i in 0..subs->len {
+    if (inits->data[i] < 0) {
+      continue;
+    }
+    var b: BindingNode;
+    b.name = subs->data[i];
+    b.pattern = name_node(p, b.name, open.line, open.col);
+    b.init = inits->data[i];
+    b.line = open.line;
+    b.col = open.col;
+    b.constant = true;
+    bound.push(b);
+  }
+  if (bound.len == 0) {
+    bound.release();
+    return cond;
+  }
+  items.push(add(p, Node.Def(keep_bindings(p, &bound)), open.line, open.col));
+  items.push(cond);
+  return add(p, Node.Block(keep_links(p, &items)), open.line, open.col);
+}
+
+// A when that stands as a statement. Each arm holds a statement. `when a, b { }` gives the
+// arms a pattern for each of the subjects.
 fn parse_when(p: Parser*) -> int32 {
   var open: Token = p->cur;
+  var subs: Vec<int32>;
+  var inits: Vec<int32>;
   bump(p);
+  var made: int32 = parse_when_arms(p, open, &subs, &inits);
+  subs.release();
+  inits.release();
+  return made;
+}
+
+fn parse_when_arms(p: Parser*, open: Token, subs: Vec<int32>*, inits: Vec<int32>*) -> int32 {
+  if (!at(p, Tk.TLBrace) && !parse_subjects(p, inits, subs)) {
+    return -1;
+  }
   if (!accept(p, Tk.TLBrace)) {
     report_here(p, "expected '{{' after 'when'");
     return -1;
@@ -1340,15 +1505,17 @@ fn parse_when(p: Parser*) -> int32 {
   var soft: int32 = p->soft;
   var arms: Vec<ArmNode>;
   p->soft = 0;
-  var ok: bool = parse_arms(p, &arms);
+  var ok: bool = parse_arms(p, &arms, subs);
   p->soft = soft;
   var node: CondNode;
   node.arms = keep_arms(p, &arms);
+  node.subjects = subject_nodes(p, subs, open);
   node.is_expr = false;
   if (!ok) {
     return -1;
   }
-  return add(p, Node.Cond(node), open.line, open.col);
+  var cond: int32 = add(p, Node.Cond(node), open.line, open.col);
+  return bind_subjects(p, cond, subs, inits, open);
 }
 
 fn loop_body(p: Parser*) -> int32 {
@@ -1749,8 +1916,11 @@ fn parse_record_type(p: Parser*, node: TypeNode*) -> bool {
   return ok;
 }
 
-// True at `name:`, which starts the alternatives of a choice.
-fn at_choice(p: Parser*) -> bool = at(p, Tk.TIdent) && peek_kind(p) == Tk.TColon;
+// True at `name:` or `name |`, which starts the alternatives of a choice.
+fn at_choice(p: Parser*) -> bool {
+  var next: Tk = peek_kind(p);
+  return at(p, Tk.TIdent) && (next == Tk.TColon || next == Tk.TPipe);
+}
 
 // The number after the name of an alternative, as a node.
 fn parse_alt_value(p: Parser*, node: Node*, number: float64*) -> bool {
@@ -1823,8 +1993,52 @@ fn choice_test(p: Parser*, alts: Span) -> int32 {
   return test;
 }
 
+// One alternative `name` of a choice without numbers: a constant that holds its own name.
+fn parse_word_alt(p: Parser*) -> bool {
+  var key: Token = p->cur;
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected the name of an alternative");
+    return false;
+  }
+  var alt: AltNode;
+  alt.name = name_id(p, key);
+  var text: int32 = p->ast->strings->intern(lexeme(p->src, key));
+  alt.value = add(p, Node.StrLit(text), key.line, key.col);
+  alt.line = key.line;
+  alt.col = key.col;
+  p->ast->alts.push(alt);
+  return true;
+}
+
+// The alternatives `a | b | c`, which are strings.
+fn parse_word_choice(p: Parser*, node: TypeNode*) -> bool {
+  var open: Token = p->cur;
+  var g: GuardNode;
+  g.kind = GUARD_STR;
+  g.name = -1;
+  g.ref = GUARD_NONE;
+  g.size = -1;
+  g.elem = -1;
+  g.value = -1;
+  g.line = open.line;
+  g.col = open.col;
+  g.or_nil = false;
+  node->alts.first = p->ast->alts.len;
+  var ok: bool = parse_word_alt(p);
+  while (ok && accept(p, Tk.TPipe)) {
+    ok = parse_word_alt(p);
+  }
+  node->alts.count = p->ast->alts.len - node->alts.first;
+  node->guard = p->ast->guards.push(g);
+  node->test = choice_test(p, node->alts);
+  return ok;
+}
+
 // The alternatives `a: 1 | b: 2` and the type `as u8` that holds them.
 fn parse_choice(p: Parser*, node: TypeNode*) -> bool {
+  if (peek_kind(p) == Tk.TPipe) {
+    return parse_word_choice(p, node);
+  }
   var values: Vec<float64>;
   node->alts.first = p->ast->alts.len;
   var ok: bool = parse_alt(p, &values);
