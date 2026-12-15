@@ -113,6 +113,7 @@ fn project() {
   program("esc_strings");
   program("deep_calls");
   program("describe");
+  program("choices");
   program("errors");
   program("files");
   program("for_loops");
@@ -208,6 +209,8 @@ fn project() {
   failure("describe_encode_narrowed", "'v' of kind.encode must be kind, not 9");
   failure("describe_encode_alone", "u16 has no layout of its own");
   failure("describe_decode_text", "header.decode: the argument must be a string, not number");
+  failure("choice_repeat", "another alternative has this number");
+  failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("law_hostile", "the law of pick breaks: decode of the bytes ff faults");
   failure("behaviour_other", "object has no property 'norm'");
   failure("record_test", "the test of range does not hold for range {{ low: 3, high: 1 }");

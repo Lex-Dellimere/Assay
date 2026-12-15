@@ -457,17 +457,21 @@ fn test_body(t: Typing*, index: int32) -> int32 {
   return both(t, d.at, body, t->wheres.data[index - t->own]);
 }
 
-// `let name = fun` as a statement of the top level, for a hidden function.
-fn define_hidden(t: Typing*, at: int32, name: int32, fun: FunNode) -> int32 {
+// `let name = init` as a statement of the top level.
+fn define_value(t: Typing*, at: int32, name: int32, init: int32) -> int32 {
   var b: BindingNode;
   b.name = name;
   b.pattern = node_at(t, Node.Name(name), at);
-  b.init = node_at(t, Node.FunLit(fun), at);
+  b.init = init;
   b.line = place_line(at);
   b.col = place_col(at);
   b.constant = true;
   var span: Span = { first: t->ast->bindings.push(b), count: 1 };
   return node_at(t, Node.Def(span), at);
+}
+
+fn define_hidden(t: Typing*, at: int32, name: int32, fun: FunNode) -> int32 {
+  return define_value(t, at, name, node_at(t, Node.FunLit(fun), at));
 }
 
 fn one_param(t: Typing*, at: int32, name: int32, guard: int32) -> FunNode {
@@ -672,9 +676,18 @@ fn make_methods(t: Typing*, roots: Vec<int32>*) {
   }
 }
 
+// The constant of each alternative of a choice.
+fn make_alternatives(t: Typing*, roots: Vec<int32>*) {
+  for k in 0..t->ast->alts.len {
+    var alt: AltNode = t->ast->alts.data[k];
+    roots->push(define_value(t, place(alt.line, alt.col), alt.name, alt.value));
+  }
+}
+
 // Puts the hidden functions in front of the statements of the unit.
 fn make_tests(t: Typing*) {
   var roots: Vec<int32>;
+  make_alternatives(t, &roots);
   for i in t->own..t->prog->types.len {
     if (t->prog->types.data[i].maker >= 0) {
       roots.push(make_test(t, i));
