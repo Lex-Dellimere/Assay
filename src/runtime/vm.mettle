@@ -47,7 +47,7 @@ export const RAISE_PARK: int32 = 4;
 
 // `mods` holds a tomb for each module that is not loaded. `fuel` counts down on calls and
 // backward jumps, and `halt` names why it was set to run out. `task` marks the machine of a
-// task, which runs only the definitions of the top level.
+// task. `native` lets kernels run as machine code.
 export struct Vm {
   prog: Program*;
   heap: Heap;
@@ -74,7 +74,9 @@ export struct Vm {
   fuel: int64;
   halt: string;
   max_frames: int32;
+  bail_frames: int32;
   result: Value;
+  native: bool;
 }
 
 fn grow_stack(vm: Vm*, needed: int32) -> bool {
@@ -659,7 +661,7 @@ fn set_item(vm: Vm*, inst: Inst*) -> bool {
   return true;
 }
 
-fn float_mod(x: float64, y: float64) -> float64 {
+export fn float_mod(x: float64, y: float64) -> float64 {
   var limit = 2147483648.0;
   if (x > -limit && x < limit && y > -limit && y < limit) {
     var xi: int32 = (int32)x;
@@ -978,6 +980,74 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
     return true;
   }
   return native_fail(vm, inst, id);
+}
+
+// True when every global is defined that the kernel `first` and the kernels it can reach
+// rely on. Those kernels are then ready for good.
+fn kernels_ready(vm: Vm*, first: int32) -> bool {
+  var set = &vm->prog->kernels;
+  var at = 0;
+  set->visits = set->visits + 1;
+  set->work.len = 0;
+  set->work.push(first);
+  set->list.data[first].seen = set->visits;
+  while (at < set->work.len) {
+    var k = &set->list.data[set->work.data[at]];
+    at = at + 1;
+    for i in k->first_need..k->first_need + k->need_count {
+      var need: int32 = set->needs.data[i];
+      if (need >= 0 && is_tomb(vm->globals[need])) {
+        return false;
+      }
+      if (need < 0) {
+        var other = &set->list.data[-1 - need];
+        if (!other->ready && other->seen != set->visits) {
+          other->seen = set->visits;
+          set->work.push(-1 - need);
+        }
+      }
+    }
+  }
+  for i in 0..set->work.len {
+    set->list.data[set->work.data[i]].ready = true;
+  }
+  return true;
+}
+
+// After a kernel gives up, the calls inside its interpreted run stay interpreted, so a deep
+// recursion gives up once and not once at every level.
+const NO_BAIL: int32 = 2147483647;
+
+// Runs a kernel as machine code and leaves its result in the callee slot. Returns false
+// when the kernel cannot run or gave up, and the ordinary call then runs the function. The
+// depth it gets is the frames left, or fewer when the value stack would fill first. The stub
+// takes the code, the arguments, the depth, the result slot and the top of the kernel stack.
+@noinline fn enter_kernel(vm: Vm*, proto: Proto*, callee: Value*) -> bool {
+  var set = &vm->prog->kernels;
+  var k = &set->list.data[proto->kernel - 1];
+  var depth: int64 = (int64)(vm->max_frames - vm->frames.len);
+  var room: int64 = (int64)MAX_STACK - 2 - (callee - vm->stack) - (int64)set->cost;
+  if (!vm->native || vm->checking || vm->fuel < 0 || room < 0) {
+    return false;
+  }
+  if (!k->ready && !kernels_ready(vm, proto->kernel - 1)) {
+    return false;
+  }
+  room = room / (int64)set->cost + 1;
+  if (room < depth) {
+    depth = room;
+  }
+  if (vm->frames.len < vm->bail_frames) {
+    vm->bail_frames = NO_BAIL;
+  } else {
+    return false;
+  }
+  var run = (fn(int64, Value*, int64, Value*, int64) -> int64)(uint8*)k->enter;
+  if (run(k->entry, callee + 2, depth, callee, set->stack) != 0) {
+    return true;
+  }
+  vm->bail_frames = vm->frames.len + 1;
+  return false;
 }
 
 // The loop keeps four locals so the compiler holds them in registers. A case with an empty
@@ -1412,6 +1482,10 @@ fn run_loop(vm: Vm*) -> bool {
               }
             }
           }
+          if (proto->kernel != 0 && enter_kernel(vm, proto, callee)) {
+            top = callee + 1;
+            continue;
+          }
           var needed: int32 = at + 1 + proto->slots + proto->depth;
           vm->fuel = vm->fuel - 1;
           if (vm->fuel < 0) {
@@ -1843,6 +1917,9 @@ export fn vm_forget(vm: Vm*) {
   for i in 0..vm->globals_cap {
     vm->globals[i] = v_tomb();
   }
+  for i in 0..vm->prog->kernels.list.len {
+    vm->prog->kernels.list.data[i].ready = false;
+  }
 }
 
 // Runs a compiled unit. Returns false after printing the error that ended it.
@@ -1879,6 +1956,8 @@ export fn vm_new(prog: Program*) -> Vm* {
   vm->fuel = NO_LIMIT;
   vm->halt = "out of fuel";
   vm->max_frames = DEFAULT_DEPTH;
+  vm->bail_frames = NO_BAIL;
+  vm->native = true;
   while (vm->mods.len < prog->modules.len) {
     vm->mods.push(v_tomb());
   }

@@ -138,7 +138,8 @@ export fn disassemble(p: Program*) {
   for k in 0..p->protos.len {
     var proto = p->protos.data[k];
     var tag = if (proto.top) { " ({p->units.data[proto.unit].name})" } else { "" };
-    println("proto {k}{tag}: arity {proto.arity}, slots {proto.slots}, ups {proto.upval_count}");
+    var native = if (proto.kernel != 0) { ", native" } else { "" };
+    println("proto {k}{tag}: arity {proto.arity}, slots {proto.slots}, ups {proto.upval_count}{native}");
     for i in 0..proto.code_len {
       var inst = proto.code[i];
       var line = place_line(inst.at);

@@ -7,6 +7,8 @@ import "../common/diag";
 import "../common/files";
 import "../common/interner";
 import "../common/near";
+import "../native/codegen";
+import "../native/kernel";
 import "../frontend/parser";
 import "../runtime/shape";
 import "../runtime/value";
@@ -72,12 +74,13 @@ struct FuncState {
 }
 
 // `parent` is the compiler whose import started this one, and `module` the module this
-// source defines, or -1.
+// source defines, or -1. `tops` lists the definitions of the top level for the kernel test.
 struct Compiler {
   ast: Ast*;
   prog: Program*;
   parent: Compiler*;
   funcs: Vec<FuncState*>;
+  tops: Vec<Top>;
   unit: int32;
   module: int32;
   next_name: int32;
@@ -1133,6 +1136,9 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
     }
     if (outer) {
       fs->locals.data[find_local(fs, b.name)].ready = true;
+      var made: Inst = fs->code.data[fs->code.len - 1];
+      var proto: int32 = if (made.op == Op.Closure && is_function(c, b.init)) { made.a } else { -1 };
+      c->tops.push({ name: b.name, slot: slot, init: b.init, proto: proto, constant: b.constant });
     }
     emit(c, if (outer) { Op.StoreGlobal } else { Op.StoreLocal }, slot, 0, at);
     emit(c, Op.Pop, 0, 0, at);
@@ -2006,6 +2012,10 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
     }
   }
   var proto: int32 = finish_function(&c);
+  if (c.errors == 0 && !keep) {
+    compile_kernels(prog, &ast, &c.tops);
+  }
+  c.tops.release();
   c.funcs.release();
   return if (c.errors == 0) { proto } else { -1 };
 }

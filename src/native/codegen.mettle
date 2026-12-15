@@ -1,0 +1,851 @@
+// Compiles the kernels of a unit to x86-64 machine code.
+import "std/env";
+import "std/file";
+import "std/math";
+import "std/mem";
+import "../frontend/ast";
+import "../compile/bytecode";
+import "../runtime/value";
+import "../runtime/vm";
+import "../common/vec";
+import "host";
+import "kernel";
+import "x64";
+
+const SCRATCH: int32 = 15;
+const HOME_LAST: int32 = 14;
+const SIGN_BIT: int64 = -9223372036854775807 - 1;
+const PAGE: int64 = 4096;
+
+// Stack for the Mettle functions that kernels call, below the deepest kernel frame.
+const HELPER_ROOM: int64 = 262144;
+
+// The slow path of a remainder by the literal `divisor`, placed after the function body.
+struct Slow {
+  from: int32;
+  back: int32;
+  depth: int32;
+  divisor: int32;
+}
+
+// Where a number sits when no code has to run to get it: in `reg`, or when that is negative
+// in memory at `base` plus `disp`.
+struct Operand {
+  reg: int32;
+  base: int32;
+  disp: int32;
+}
+
+// `frame_at` holds the offsets of the frame size in the code of the current function, and
+// `loops` the break and continue label of each open loop. `bail` and `helper` are the labels
+// of the code that gives up and of the code that calls a Mettle function.
+struct Gen {
+  a: Asm;
+  s: Scan*;
+  fun: Fun;
+  bail: int32;
+  helper: int32;
+  spills: int32;
+  frame: int32;
+  frame_at: Vec<int32>;
+  loops: Vec<int32>;
+  slow: Vec<Slow>;
+  failed: bool;
+}
+
+fn kind_at(g: Gen*, id: int32) -> int32 = g->s->kind.data[id];
+
+// The register that is the home of a slot, or -1 for a slot in the frame.
+fn home(g: Gen*, slot: int32) -> int32 = g->s->homes.data[g->fun.homes + slot];
+
+fn load(g: Gen*, x: int32, slot: int32) {
+  if (home(g, slot) >= 0) {
+    x_rr(&g->a, MOVAPS, x, home(g, slot));
+  } else {
+    x_rm(&g->a, MOVSD_LOAD, x, RSP, slot * 8);
+  }
+}
+
+fn store(g: Gen*, slot: int32, x: int32) {
+  if (home(g, slot) >= 0) {
+    x_rr(&g->a, MOVAPS, home(g, slot), x);
+  } else {
+    x_rm(&g->a, MOVSD_STORE, x, RSP, slot * 8);
+  }
+}
+
+fn constant(g: Gen*, x: int32, value: float64) {
+  var bits: int64 = f64_bits(value);
+  if (bits == 0) {
+    x_rr(&g->a, XORPS, x, x);
+  } else {
+    x_rm(&g->a, MOVSD_LOAD, x, RIP, x_const(&g->a, bits));
+  }
+}
+
+// Finds the operand of a literal, a constant or a local. Returns false for any other node.
+fn operand(g: Gen*, id: int32, out: Operand*) -> bool {
+  var x = 0.0;
+  out->reg = -1;
+  match (g->s->ast->nodes.data[id]) {
+    case IntLit(n): {
+      x = (float64)n;
+    }
+    case NumLit(f): {
+      x = f;
+    }
+    case Name(name): {
+      var note: int32 = g->s->note.data[id];
+      if (note >= 0) {
+        out->reg = home(g, note);
+        out->base = RSP;
+        out->disp = note * 8;
+        return true;
+      }
+      constant_value(g->s, -1 - note, &x);
+    }
+    default: {
+      return false;
+    }
+  }
+  out->base = RIP;
+  out->disp = x_const(&g->a, f64_bits(x));
+  return true;
+}
+
+fn x_at(g: Gen*, op: int32, reg: int32, from: Operand*) {
+  if (from->reg >= 0) {
+    x_rr(&g->a, op, reg, from->reg);
+  } else {
+    x_rm(&g->a, op, reg, from->base, from->disp);
+  }
+}
+
+// The register that holds an operand, which is loaded into xmm `d` when it is in memory.
+fn in_register(g: Gen*, from: Operand*, d: int32) -> int32 {
+  if (from->reg >= 0) {
+    return from->reg;
+  }
+  x_at(g, MOVSD_LOAD, d, from);
+  return d;
+}
+
+// Adds or takes the frame of the current function. The size is filled in at its end.
+fn move_frame(g: Gen*, way: int32) {
+  x_rr(&g->a, GROUP1_IMM32, way, RSP);
+  g->frame_at.push(g->a.code.len);
+  x_word(&g->a, 0);
+}
+
+// Saves the `d` live temporaries in the frame around a call, or loads them again.
+fn spill(g: Gen*, d: int32, op: int32) {
+  for i in 0..d {
+    x_rm(&g->a, op, i, RSP, (g->fun.slots + i) * 8);
+  }
+  if (d > g->spills) {
+    g->spills = d;
+  }
+}
+
+// Saves or loads the registers that are homes in this function. A kernel keeps the homes of
+// its caller, so the frame slot of a local with a home holds what the caller had there.
+fn keep_homes(g: Gen*, op: int32) {
+  for i in 0..g->fun.slots {
+    if (home(g, i) >= 0) {
+      x_rm(&g->a, op, home(g, i), RSP, i * 8);
+    }
+  }
+}
+
+// Calls a Mettle function on the numbers in xmm `d` and up. The result lands in xmm `d`.
+fn call_helper(g: Gen*, target: int64, d: int32, argc: int32) {
+  var a = &g->a;
+  spill(g, d, MOVSD_STORE);
+  if (d > 0) {
+    for i in 0..argc {
+      x_rr(a, MOVAPS, i, d + i);
+    }
+  }
+  x_imm64(a, RAX, target);
+  x_jump(a, CALL, g->helper);
+  if (d > 0) {
+    x_rr(a, MOVAPS, d, 0);
+  }
+  spill(g, d, MOVSD_LOAD);
+}
+
+// Jumps to `miss` when xmm `x` does not hold a whole number, as `is_whole` tests it. The
+// number is in rax as an integer after it.
+fn whole_test(g: Gen*, x: int32, miss: int32) {
+  var a = &g->a;
+  x_rr(a, CVTTSD2SI, RAX, x);
+  x_rr(a, XORPS, SCRATCH, SCRATCH);
+  x_rr(a, CVTSI2SD, SCRATCH, RAX);
+  x_rr(a, UCOMISD, SCRATCH, x);
+  x_jump(a, CC_NE, miss);
+  x_jump(a, CC_P, miss);
+}
+
+// Returns the number in xmm `d`, after the test of an `int` result.
+fn leave(g: Gen*, id: int32, d: int32) {
+  var a = &g->a;
+  if (d != 0) {
+    x_rr(a, MOVAPS, 0, d);
+  }
+  if (g->fun.result == GUARD_INT && kind_at(g, id) != K_WHOLE) {
+    whole_test(g, 0, g->bail);
+  }
+  keep_homes(g, MOVSD_LOAD);
+  move_frame(g, G1_ADD);
+  x_rr(a, GROUP1_IMM8, G1_ADD, RBX);
+  x_byte(a, 1);
+  x_ret(a);
+}
+
+// The remainder of xmm `d` by a literal above 0, as Op.ModInt computes it: a whole number
+// from 0 up to 2^32 takes two multiplications, any other goes to float_mod.
+fn mod_literal(g: Gen*, d: int32, divisor: int32, whole: bool) {
+  var a = &g->a;
+  var slow: Slow;
+  slow.from = x_label(a);
+  slow.back = x_label(a);
+  slow.depth = d;
+  slow.divisor = divisor;
+  if (whole) {
+    x_rr(a, CVTTSD2SI, RAX, d);
+  } else {
+    whole_test(g, d, slow.from);
+  }
+  x_rr(a, MOV_LOAD32, RDX, RAX);
+  x_rr(a, CMP, RDX, RAX);
+  x_jump(a, CC_NE, slow.from);
+  x_imm64(a, RCX, (int64)((uint64)0xFFFFFFFFFFFFFFFF / (uint64)divisor + 1));
+  x_rr(a, IMUL, RAX, RCX);
+  x_imm32(a, RCX, divisor);
+  x_rr(a, GROUP3, G3_MUL, RCX);
+  x_rr(a, XORPS, d, d);
+  x_rr(a, CVTSI2SD, d, RDX);
+  x_bind(a, slow.back);
+  g->slow.push(slow);
+}
+
+fn arith_op(op: BinOp) -> int32 = switch (op) {
+  case BinOp.OpAdd: ADDSD,
+  case BinOp.OpSub: SUBSD,
+  case BinOp.OpMul: MULSD,
+  default: DIVSD,
+};
+
+// Computes xmm `d` `op` the node `rhs` into xmm `d`. `whole` says that xmm `d` is whole.
+fn apply(g: Gen*, op: BinOp, rhs: int32, d: int32, whole: bool) {
+  var from: Operand;
+  var divisor: int32 = divisor_of(g->s, rhs);
+  if (op == BinOp.OpMod && divisor > 0) {
+    mod_literal(g, d, divisor, whole);
+  } else if (op == BinOp.OpMod) {
+    gen(g, rhs, d + 1);
+    call_helper(g, (int64)(rawptr)&float_mod, d, 2);
+  } else if (operand(g, rhs, &from)) {
+    x_at(g, arith_op(op), d, &from);
+  } else {
+    gen(g, rhs, d + 1);
+    x_rr(&g->a, arith_op(op), d, d + 1);
+  }
+}
+
+// Jumps to `target` when the comparison gives `sense`. An unordered pair makes every
+// comparison false but `!=`. `<` and `<=` compare the right side with the left, so that one
+// jump tells both the unordered and the false case.
+fn gen_compare(g: Gen*, b: BinaryNode, sense: bool, target: int32, d: int32) {
+  var a = &g->a;
+  var left: Operand;
+  var right: Operand;
+  var less: bool = b.op == BinOp.OpLt || b.op == BinOp.OpLe;
+  var plain_right: bool = operand(g, b.rhs, &right);
+  var plain: bool = operand(g, b.lhs, &left) && plain_right;
+  if (less && plain) {
+    x_at(g, UCOMISD, in_register(g, &right, d), &left);
+  } else if (plain) {
+    x_at(g, UCOMISD, in_register(g, &left, d), &right);
+  } else if (!less && plain_right) {
+    gen(g, b.lhs, d);
+    x_at(g, UCOMISD, d, &right);
+  } else {
+    gen(g, b.lhs, d);
+    gen(g, b.rhs, d + 1);
+    x_rr(a, UCOMISD, if (less) { d + 1 } else { d }, if (less) { d } else { d + 1 });
+  }
+  if (b.op == BinOp.OpLt || b.op == BinOp.OpGt) {
+    x_jump(a, if (sense) { CC_A } else { CC_BE }, target);
+  } else if (b.op == BinOp.OpLe || b.op == BinOp.OpGe) {
+    x_jump(a, if (sense) { CC_AE } else { CC_B }, target);
+  } else if (sense == (b.op == BinOp.OpNe)) {
+    x_jump(a, CC_NE, target);
+    x_jump(a, CC_P, target);
+  } else {
+    var skip: int32 = x_label(a);
+    x_jump(a, CC_P, skip);
+    x_jump(a, CC_E, target);
+    x_bind(a, skip);
+  }
+}
+
+// Jumps to `target` when the boolean expression gives `sense`, and goes on otherwise.
+fn gen_jump(g: Gen*, id: int32, sense: bool, target: int32, d: int32) {
+  var a = &g->a;
+  match (g->s->ast->nodes.data[id]) {
+    case TrueLit: {
+      if (sense) {
+        x_jump(a, JUMP, target);
+      }
+    }
+    case FalseLit: {
+      if (!sense) {
+        x_jump(a, JUMP, target);
+      }
+    }
+    case Unary(u): {
+      gen_jump(g, u.inner, !sense, target, d);
+    }
+    case Binary(b): {
+      if (b.op != BinOp.OpAnd && b.op != BinOp.OpOr) {
+        gen_compare(g, b, sense, target, d);
+      } else if (sense == (b.op == BinOp.OpOr)) {
+        gen_jump(g, b.lhs, sense, target, d);
+        gen_jump(g, b.rhs, sense, target, d);
+      } else {
+        var skip: int32 = x_label(a);
+        gen_jump(g, b.lhs, !sense, skip, d);
+        gen_jump(g, b.rhs, sense, target, d);
+        x_bind(a, skip);
+      }
+    }
+    default: {
+      gen(g, id, d);
+      x_rr(a, TEST32, RAX, RAX);
+      x_jump(a, if (sense) { CC_NE } else { CC_E }, target);
+    }
+  }
+}
+
+// Leaves 1 or 0 in eax for a boolean expression.
+fn gen_flag(g: Gen*, id: int32, d: int32) {
+  var a = &g->a;
+  var no: int32 = x_label(a);
+  var done: int32 = x_label(a);
+  gen_jump(g, id, false, no, d);
+  x_imm32(a, RAX, 1);
+  x_jump(a, JUMP, done);
+  x_bind(a, no);
+  x_rr(a, XOR32, RAX, RAX);
+  x_bind(a, done);
+}
+
+fn gen_name(g: Gen*, id: int32, d: int32) {
+  var note: int32 = g->s->note.data[id];
+  var x = 0.0;
+  if (note < 0) {
+    constant_value(g->s, -1 - note, &x);
+    constant(g, d, x);
+  } else if (kind_at(g, id) == K_BOOL) {
+    x_rm(&g->a, MOV_LOAD32, RAX, RSP, note * 8);
+  } else {
+    load(g, d, note);
+  }
+}
+
+// An assignment. A compound one reads the name after its right side has run. When the
+// value is not `used` and the name has a home, the home takes the result at once.
+fn gen_assign(g: Gen*, n: AssignNode, d: int32, used: bool) {
+  var a = &g->a;
+  var slot: int32 = g->s->note.data[n.dest];
+  var from: Operand;
+  if (n.op == AssignOp.AsSet) {
+    gen(g, n.src, d);
+    if (kind_at(g, n.src) == K_BOOL) {
+      x_rm(a, MOV_STORE32, RAX, RSP, slot * 8);
+    } else {
+      store(g, slot, d);
+    }
+    return;
+  }
+  var op: BinOp = switch (n.op) {
+    case AssignOp.AsAdd: BinOp.OpAdd,
+    case AssignOp.AsSub: BinOp.OpSub,
+    case AssignOp.AsMul: BinOp.OpMul,
+    case AssignOp.AsDiv: BinOp.OpDiv,
+    default: BinOp.OpMod,
+  };
+  var plain: bool = operand(g, n.src, &from);
+  if (!used && home(g, slot) >= 0 && op != BinOp.OpMod) {
+    if (!plain) {
+      gen(g, n.src, d);
+      from.reg = d;
+    }
+    x_at(g, arith_op(op), home(g, slot), &from);
+    return;
+  }
+  if (plain || (op == BinOp.OpMod && divisor_of(g->s, n.src) > 0)) {
+    load(g, d, slot);
+    apply(g, op, n.src, d, false);
+  } else {
+    gen(g, n.src, d + 1);
+    load(g, d, slot);
+    if (op == BinOp.OpMod) {
+      call_helper(g, (int64)(rawptr)&float_mod, d, 2);
+    } else {
+      x_rr(a, arith_op(op), d, d + 1);
+    }
+  }
+  store(g, slot, d);
+}
+
+// A call of a kernel: the arguments go to xmm0 and up, the result comes back in xmm0. An
+// argument for an `int` parameter that may have a fraction is tested here.
+fn gen_call(g: Gen*, id: int32, call: CallNode, d: int32) {
+  var a = &g->a;
+  var f: Fun = g->s->funs.data[g->s->note.data[id]];
+  for i in 0..call.args.count {
+    var arg: int32 = g->s->ast->links.data[call.args.first + i];
+    var p: ParamNode = g->s->ast->params.data[f.params.first + i];
+    gen(g, arg, d + i);
+    if (p.guard.kind == GUARD_INT && kind_at(g, arg) != K_WHOLE) {
+      whole_test(g, d + i, g->bail);
+    }
+  }
+  spill(g, d, MOVSD_STORE);
+  if (d > 0) {
+    for i in 0..call.args.count {
+      x_rr(a, MOVAPS, i, d + i);
+    }
+  }
+  x_jump(a, CALL, f.entry);
+  if (d > 0) {
+    x_rr(a, MOVAPS, d, 0);
+  }
+  spill(g, d, MOVSD_LOAD);
+}
+
+// A cond expression with no true arm is a fault, so it leaves the kernel.
+fn gen_cond(g: Gen*, cn: CondNode, d: int32) {
+  var a = &g->a;
+  var end: int32 = x_label(a);
+  var open = true;
+  for i in 0..cn.arms.count {
+    var arm: ArmNode = g->s->ast->arms.data[cn.arms.first + i];
+    var next: int32 = x_label(a);
+    if (arm.check >= 0) {
+      gen_jump(g, arm.check, false, next, d);
+    } else {
+      open = false;
+    }
+    if (cn.is_expr) {
+      gen(g, arm.body, d);
+    } else {
+      gen_stmt(g, arm.body, d, false);
+    }
+    if (arm.check >= 0 && (cn.is_expr || i < cn.arms.count - 1)) {
+      x_jump(a, JUMP, end);
+    }
+    x_bind(a, next);
+  }
+  if (cn.is_expr && open) {
+    x_jump(a, JUMP, g->bail);
+  }
+  x_bind(a, end);
+}
+
+fn gen_loop(g: Gen*, lp: LoopNode, d: int32) {
+  var a = &g->a;
+  var body: int32 = x_label(a);
+  var test: int32 = x_label(a);
+  var next: int32 = x_label(a);
+  var done: int32 = x_label(a);
+  gen(g, lp.init, d);
+  x_jump(a, JUMP, test);
+  x_bind(a, body);
+  g->loops.push(done);
+  g->loops.push(next);
+  gen_stmt(g, lp.body, d, false);
+  x_bind(a, next);
+  gen(g, lp.update, d);
+  x_bind(a, test);
+  gen_jump(g, lp.check, true, body, d);
+  g->loops.len = g->loops.len - 2;
+  x_bind(a, done);
+}
+
+// A loop over a range, as Op.ForRange runs it: the end is computed once, and each pass
+// gives the loop name the next number and adds 1 to that number before the body runs.
+fn gen_for(g: Gen*, id: int32, f: ForNode, d: int32) {
+  var a = &g->a;
+  var slot: int32 = g->s->note.data[id];
+  var body: int32 = x_label(a);
+  var test: int32 = x_label(a);
+  var done: int32 = x_label(a);
+  var next: int32 = if (home(g, slot) >= 0) { home(g, slot) } else { d };
+  var end: Operand;
+  end.reg = home(g, slot + 1);
+  end.base = RSP;
+  end.disp = (slot + 1) * 8;
+  gen(g, f.seq, d);
+  store(g, slot, d);
+  gen(g, f.stop, d);
+  store(g, slot + 1, d);
+  x_jump(a, JUMP, test);
+  x_bind(a, body);
+  store(g, slot + 2, next);
+  x_rm(a, ADDSD, next, RIP, x_const(a, f64_bits(1.0)));
+  if (next == d) {
+    store(g, slot, d);
+  }
+  g->loops.push(done);
+  g->loops.push(test);
+  gen_stmt(g, f.body, d, false);
+  g->loops.len = g->loops.len - 2;
+  x_bind(a, test);
+  if (next == d) {
+    load(g, d, slot);
+  }
+  x_rr(a, UCOMISD, in_register(g, &end, SCRATCH), next);
+  x_jump(a, CC_A, body);
+  x_bind(a, done);
+}
+
+// Runs a statement. The value of an expression statement stays in xmm `d` or eax, where
+// the block that ends with it finds its own value. `used` says that the block has a value.
+fn gen_stmt(g: Gen*, id: int32, d: int32, used: bool) {
+  var a = &g->a;
+  match (g->s->ast->nodes.data[id]) {
+    case Def(bindings): {
+      for i in 0..bindings.count {
+        var b: BindingNode = g->s->ast->bindings.data[bindings.first + i];
+        var slot: int32 = g->s->slot_of.data[bindings.first + i];
+        gen(g, b.init, d);
+        if (kind_at(g, b.init) == K_BOOL) {
+          x_rm(a, MOV_STORE32, RAX, RSP, slot * 8);
+        } else {
+          store(g, slot, d);
+        }
+      }
+    }
+    case Break(v): {
+      x_jump(a, JUMP, g->loops.data[g->loops.len - 2]);
+    }
+    case Continue(v): {
+      x_jump(a, JUMP, g->loops.data[g->loops.len - 1]);
+    }
+    case Ret(v): {
+      gen(g, v, d);
+      leave(g, v, d);
+    }
+    case ExprStmt(e): {
+      match (g->s->ast->nodes.data[e]) {
+        case Assign(n): {
+          gen_assign(g, n, d, used);
+        }
+        default: {
+          gen(g, e, d);
+        }
+      }
+    }
+    default: {
+      gen(g, id, d);
+    }
+  }
+}
+
+// The last statement of a block that the walk gave a value leaves that value in place.
+fn gen_block(g: Gen*, id: int32, items: Span, d: int32) {
+  var valued: bool = is_number(kind_at(g, id)) || kind_at(g, id) == K_BOOL;
+  for i in 0..items.count {
+    gen_stmt(g, g->s->ast->links.data[items.first + i], d, valued && i == items.count - 1);
+  }
+}
+
+// Evaluates a node with `d` number temporaries live. A number lands in xmm `d` and a
+// boolean in eax.
+fn gen(g: Gen*, id: int32, d: int32) {
+  var a = &g->a;
+  var k: int32 = kind_at(g, id);
+  if (g->failed || (d >= NREG && is_number(k))) {
+    g->failed = true;
+    return;
+  }
+  match (g->s->ast->nodes.data[id]) {
+    case NilLit: { }
+    case TrueLit: {
+      x_imm32(a, RAX, 1);
+    }
+    case FalseLit: {
+      x_rr(a, XOR32, RAX, RAX);
+    }
+    case IntLit(n): {
+      constant(g, d, (float64)n);
+    }
+    case NumLit(f): {
+      constant(g, d, f);
+    }
+    case Name(name): {
+      gen_name(g, id, d);
+    }
+    case Unary(u): {
+      if (u.op == UnOp.UnNeg) {
+        gen(g, u.inner, d);
+        x_rm(a, MOVSD_LOAD, SCRATCH, RIP, x_const(a, SIGN_BIT));
+        x_rr(a, XORPD, d, SCRATCH);
+      } else {
+        gen_flag(g, id, d);
+      }
+    }
+    case Binary(b): {
+      if (k == K_BOOL) {
+        gen_flag(g, id, d);
+      } else {
+        gen(g, b.lhs, d);
+        apply(g, b.op, b.rhs, d, kind_at(g, b.lhs) == K_WHOLE);
+      }
+    }
+    case Assign(n): {
+      gen_assign(g, n, d, true);
+    }
+    case Call(call): {
+      gen_call(g, id, call, d);
+    }
+    case Cond(cn): {
+      gen_cond(g, cn, d);
+    }
+    case Loop(lp): {
+      gen_loop(g, lp, d);
+    }
+    case For(f): {
+      gen_for(g, id, f, d);
+    }
+    case Block(items): {
+      gen_block(g, id, items, d);
+    }
+    default: {
+      g->failed = true;
+    }
+  }
+}
+
+// The code of one kernel. `outer` loads the arguments from the value stack at rsi and runs
+// into `entry`, which counts the call against the depth in rbx and makes the frame.
+fn gen_fun(g: Gen*, f: Fun) {
+  var a = &g->a;
+  g->fun = f;
+  g->spills = 0;
+  g->frame_at.len = 0;
+  g->slow.len = 0;
+  g->loops.len = 0;
+  x_bind(a, f.outer);
+  for i in 0..f.params.count {
+    x_rm(a, MOVSD_LOAD, i, RSI, i * 8);
+  }
+  x_bind(a, f.entry);
+  x_rr(a, GROUP1_IMM8, G1_SUB, RBX);
+  x_byte(a, 1);
+  x_jump(a, CC_B, g->bail);
+  move_frame(g, G1_SUB);
+  keep_homes(g, MOVSD_STORE);
+  for i in 0..f.params.count {
+    store(g, i, i);
+  }
+  gen(g, f.body, 0);
+  if (is_number(kind_at(g, f.body))) {
+    leave(g, f.body, 0);
+  }
+  for i in 0..g->slow.len {
+    var slow: Slow = g->slow.data[i];
+    x_bind(a, slow.from);
+    constant(g, slow.depth + 1, (float64)slow.divisor);
+    call_helper(g, (int64)(rawptr)&float_mod, slow.depth, 2);
+    x_jump(a, JUMP, slow.back);
+  }
+  var frame: int32 = (f.slots + g->spills) * 8;
+  if (frame % 16 == 0) {
+    frame = frame + 8;
+  }
+  for i in 0..g->frame_at.len {
+    x_put32(a, g->frame_at.data[i], frame);
+  }
+  if (frame + 8 > g->frame) {
+    g->frame = frame + 8;
+  }
+}
+
+// The stub that the interpreter calls with a kernel in rdi, its arguments at rsi, the depth
+// left in rdx, the place of the result in rcx and the top of the kernel stack in r8. It
+// returns 1, or 0 after a kernel jumped to `bail`. After it comes the code that calls the
+// Mettle function in rax and keeps the homes, which such a function is free to change.
+fn gen_stub(g: Gen*) {
+  var a = &g->a;
+  var out: int32 = x_label(a);
+  var homes: int32 = HOME_LAST - HOME_FIRST + 1;
+  x_push(a, RBP);
+  x_rr(a, MOV_LOAD, RBP, RSP);
+  x_push(a, RBX);
+  x_push(a, R12);
+  x_rr(a, MOV_LOAD, RSP, R8);
+  x_rr(a, MOV_LOAD, RBX, RDX);
+  x_rr(a, MOV_LOAD, R12, RCX);
+  x_rr(a, GROUP5, G5_CALL, RDI);
+  x_rm(a, MOVSD_STORE, 0, R12, 0);
+  x_imm32(a, RAX, 1);
+  x_bind(a, out);
+  x_rm(a, LEA, RSP, RBP, -16);
+  x_pop(a, R12);
+  x_pop(a, RBX);
+  x_pop(a, RBP);
+  x_ret(a);
+  x_bind(a, g->bail);
+  x_rr(a, XOR32, RAX, RAX);
+  x_jump(a, JUMP, out);
+  x_bind(a, g->helper);
+  x_rr(a, GROUP1_IMM8, G1_SUB, RSP);
+  x_byte(a, homes * 8);
+  for i in 0..homes {
+    x_rm(a, MOVSD_STORE, HOME_FIRST + i, RSP, i * 8);
+  }
+  x_rr(a, GROUP5, G5_CALL, RAX);
+  for i in 0..homes {
+    x_rm(a, MOVSD_LOAD, HOME_FIRST + i, RSP, i * 8);
+  }
+  x_rr(a, GROUP1_IMM8, G1_ADD, RSP);
+  x_byte(a, homes * 8);
+  x_ret(a);
+}
+
+// Maps a stack that holds the deepest run of calls of the largest kernel frame, with a page
+// below it that stops a run past its end.
+fn fit_stack(set: KernelSet*, frame: int32) -> bool {
+  if (frame <= set->frame && set->stack != 0) {
+    return true;
+  }
+  var size: int64 = (int64)DEFAULT_DEPTH * (int64)frame + HELPER_ROOM + PAGE;
+  size = (size + PAGE - 1) / PAGE * PAGE;
+  var at: int64 = host_map(size);
+  if (at == 0 || !host_protect(at, PAGE, HOST_NONE)) {
+    return false;
+  }
+  if (set->stack != 0) {
+    host_unmap(set->stack - set->stack_size, set->stack_size);
+  }
+  set->stack = at + size;
+  set->stack_size = size;
+  set->frame = frame;
+  return true;
+}
+
+// Copies the code to memory that can run it and returns its address, or 0.
+fn install(a: Asm*) -> int64 {
+  var size: int64 = ((int64)a->code.len + PAGE - 1) / PAGE * PAGE;
+  var at: int64 = host_map(size);
+  if (at == 0) {
+    return 0;
+  }
+  mem_copy((cstring)at, (cstring)a->code.data, (int64)a->code.len);
+  if (!host_protect(at, size, HOST_READ_EXEC)) {
+    host_unmap(at, size);
+    return 0;
+  }
+  return at;
+}
+
+fn add_need(set: KernelSet*, first: int32, need: int32) {
+  for i in first..set->needs.len {
+    if (set->needs.data[i] == need) {
+      return;
+    }
+  }
+  set->needs.push(need);
+}
+
+// Records each kernel with what it needs: its own global, the constants it reads and the
+// kernels it calls. The pairs in `reads` and `calls` are in the order of the functions.
+fn publish(prog: Program*, s: Scan*, g: Gen*, base: int64, stub: int32) {
+  var set = &prog->kernels;
+  var next: int32 = set->list.len;
+  var index: Vec<int32>;
+  var read = 0;
+  var call = 0;
+  for i in 0..s->funs.len {
+    index.push(next);
+    if (s->funs.data[i].ok) {
+      next = next + 1;
+    }
+  }
+  for i in 0..s->funs.len {
+    var f: Fun = s->funs.data[i];
+    var proto = &prog->protos.data[s->tops->data[f.top].proto];
+    var k: Kernel;
+    k.entry = base + (int64)g->a.labels.data[f.outer];
+    k.enter = base + (int64)stub;
+    k.first_need = set->needs.len;
+    k.seen = 0;
+    k.ready = false;
+    set->needs.push(s->tops->data[f.top].slot);
+    while (read < s->reads.len && s->reads.data[read] == i) {
+      add_need(set, k.first_need, s->tops->data[s->reads.data[read + 1]].slot);
+      read = read + 2;
+    }
+    while (call < s->calls.len && s->calls.data[call] == i) {
+      if (s->calls.data[call + 1] != i) {
+        add_need(set, k.first_need, -1 - index.data[s->calls.data[call + 1]]);
+      }
+      call = call + 2;
+    }
+    if (f.ok) {
+      k.need_count = set->needs.len - k.first_need;
+      proto->kernel = set->list.push(k) + 1;
+      if (proto->slots + proto->depth > set->cost) {
+        set->cost = proto->slots + proto->depth;
+      }
+    } else {
+      set->needs.len = k.first_need;
+    }
+  }
+  index.release();
+}
+
+// Compiles the kernels among the top level definitions of a unit.
+export fn compile_kernels(prog: Program*, ast: Ast*, tops: Vec<Top>*) {
+  var set = &prog->kernels;
+  var s: Scan;
+  var g: Gen;
+  if (set->off || !host_native()) {
+    return;
+  }
+  if (scan_unit(&s, ast, tops, prog->names.texts.len) > 0) {
+    g.s = &s;
+    g.bail = x_label(&g.a);
+    g.helper = x_label(&g.a);
+    var stub: int32 = g.a.code.len;
+    gen_stub(&g);
+    for i in 0..s.funs.len {
+      s.funs.data[i].entry = x_label(&g.a);
+      s.funs.data[i].outer = x_label(&g.a);
+    }
+    for i in 0..s.funs.len {
+      if (s.funs.data[i].ok) {
+        gen_fun(&g, s.funs.data[i]);
+      }
+    }
+    x_finish(&g.a);
+    if (env_get_or("ASSAY_DUMP", "").length > 0) {
+      var fd: int64 = file_open(env_get_or("ASSAY_DUMP", ""), FILE_WRITE | FILE_CREATE | FILE_TRUNCATE);
+      file_write_at(fd, g.a.code.data, (int64)g.a.code.len, 0);
+      file_close(fd);
+    }
+    var base: int64 = if (!g.failed && fit_stack(set, g.frame)) { install(&g.a) } else { 0 };
+    if (base != 0) {
+      publish(prog, &s, &g, base, stub);
+    }
+    x_release(&g.a);
+    g.frame_at.release();
+    g.loops.release();
+    g.slow.release();
+  }
+  scan_release(&s);
+}

@@ -30,6 +30,7 @@ struct Options {
   prompt: bool;
   format: bool;
   write: bool;
+  interpret: bool;
   fuel: int64;
   megabytes: int64;
   depth: int64;
@@ -51,6 +52,7 @@ fn show_help() {
   println("  --fuel N    stop after N calls and loop passes");
   println("  --memory N  stop when the values held pass N megabytes");
   println("  --depth N   stop when calls nest deeper than N");
+  println("  --no-native run every function in the interpreter");
   println("  -v          print the version");
   println("  -h          print this text");
 }
@@ -64,6 +66,7 @@ fn usage_error(msg: string) -> int32 {
 fn apply_limits(vm: Vm*, o: Options*) {
   if (o->fuel > 0) {
     vm->fuel = o->fuel;
+    vm->native = false;
   }
   if (o->megabytes > 0) {
     vm->heap.max_bytes = o->megabytes * 1048576;
@@ -246,6 +249,8 @@ fn main() -> int32 {
       o.format = true;
     } else if (a == "-w") {
       o.write = true;
+    } else if (a == "--no-native") {
+      o.interpret = true;
     } else if (a == "-e" && i < n) {
       o.code = value;
       o.has_code = true;
@@ -277,6 +282,7 @@ fn main() -> int32 {
   }
   var prog: Program;
   natives_all(&prog);
+  prog.kernels.off = o.interpret;
   if (o.prompt) {
     return run_prompt(&prog, &o);
   }

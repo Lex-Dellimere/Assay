@@ -56,7 +56,8 @@ export const GUARD_BY_NAME: int32 = 65536;
 export const GUARD_OPAQUE: int32 = -1;
 
 // `guards` holds a guard for each parameter, then the guard of the result. `guarded` is set
-// when a call has to test the kind of an argument.
+// when a call has to test the kind of an argument. `kernel` is 0, or 1 plus the index of the
+// kernel that holds this function as machine code.
 export struct Proto {
   code: Inst*;
   code_len: int32;
@@ -72,6 +73,7 @@ export struct Proto {
   name: int32;
   line: int32;
   unit: int32;
+  kernel: int32;
   top: bool;
 }
 
@@ -162,6 +164,34 @@ export struct ModuleDef {
   proto: int32;
 }
 
+// A function compiled to machine code. `entry` is the address of its code and `enter` of the
+// stub that calls it. Its needs are a span of `needs` in KernelSet. `seen` marks a visit of
+// the search that sets `ready`.
+export struct Kernel {
+  entry: int64;
+  enter: int64;
+  first_need: int32;
+  need_count: int32;
+  seen: int32;
+  ready: bool;
+}
+
+// The machine code of a program. A need is a global slot that must hold a value before a
+// kernel runs, or -1 minus the index of a kernel it calls. `stack` is the top of the stack
+// kernels run on, `frame` the bytes of the largest kernel frame and `cost` the most slots of
+// the value stack that one kernel call takes in the interpreter.
+export struct KernelSet {
+  list: Vec<Kernel>;
+  needs: Vec<int32>;
+  work: Vec<int32>;
+  stack: int64;
+  stack_size: int64;
+  frame: int32;
+  cost: int32;
+  visits: int32;
+  off: bool;
+}
+
 // One source text: the program, a module or a line typed at the prompt.
 export struct Unit {
   name: string;
@@ -185,6 +215,7 @@ export struct Program {
   global_names: Vec<int32>;
   global_vars: Vec<bool>;
   checked: Vec<CheckedFn>;
+  kernels: KernelSet;
   global_count: int32;
   builtin_count: int32;
 }

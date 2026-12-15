@@ -129,6 +129,25 @@ A collection marks from the stack, the globals, the frames, the open upvalues, t
 modules and the traits, then frees what is unmarked. It runs when live objects pass 10922,
 other cells pass 20000 or held bytes pass 1 MB, and then waits until the live amount doubles.
 
+## Native code
+
+After a program loads, `src/native/` walks each function a top level `def` binds. A function
+that passes the test for numbers only becomes x86-64 code: numbers in xmm registers, locals in
+the frame, direct calls between such functions. The code runs on its own stack.
+
+```mermaid
+flowchart LR
+  call["call in the interpreter"] ==> stub["entry stub<br/>switches stacks"]
+  stub ==> code["machine code"]
+  code == result ==> call
+  code -. "gives up" .-> again["the interpreter runs the call"]
+```
+
+Such a function writes nothing but its own locals, so running it twice cannot be seen.
+Machine code never raises an error. Where the interpreter would raise one, on an `int` guard
+that fails, a `cond` with no true arm or calls nested too deep, it gives up and the
+interpreter runs the call from the start and raises the error with its trace.
+
 ## Tasks
 
 A task runs on a thread of a pool, with its own machine and heap. It

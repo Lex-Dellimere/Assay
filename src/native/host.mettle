@@ -1,0 +1,5 @@
+// Memory for machine code. Only x86-64 Linux has it, every other target gets `host_none`.
+import "host_x64" if x86_64;
+import "host_none" if aarch64;
+import "host_none" if riscv64;
+import "host_none" if riscv32;

@@ -69,6 +69,8 @@ fn cli_tests() {
   cli("version", "assay -v", "0", "assay 0.3.0");
   cli("prompt", "sh -c 'printf \"def x = 20;\\nx + 1\\n\" | {piped} -i'", "0", "21");
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
+  cli("native", "sh -c '{piped} tests/native.as {piped}'", "0", "files ran the same both ways");
+  cli("native_mark", "assay -d bench/fib.as", "0", "native");
   cli("format", "sh -c '{piped} tests/format.as {piped}'", "0", "files keep their format");
   cli("format_runs", "assay tests/format/messy.as", "0", "");
   cli("format_syntax", "assay -f tests/errors/syntax.as", "1", "syntax.as:3:10: error:");

@@ -18,6 +18,7 @@ program through [`os.args`](lib/os.md).
 - `-c` runs the check pass, prints what it checked and does not run the program.
 - `-u` runs the program without the check pass.
 - `-d` prints the bytecode and does not run the program. `-r` runs it as well.
+- `--no-native` runs every function in the interpreter.
 - `-f` prints each file in the [format](#format) of the examples and does not run it. With
   `-w` it writes each file back and prints the names of the files it changed.
 - `--fuel N` ends the program after N calls and loop passes.
@@ -363,6 +364,24 @@ printf("?\n", port);
 
 An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`, the source line
 with a caret under the column, and one line for each active call.
+
+## Native code
+
+A function that only computes with numbers runs as machine code on x86-64 Linux. The guards
+say that it does, so a function with guards runs faster than one without.
+
+- The function is bound by a `def` of the top level, each parameter has the guard `num` or
+  `int`, and its body uses number literals, its parameters, its own `def` and `var` names,
+  arithmetic, comparisons, `&& || !`, `cond`, blocks, `ret`, `for` over a range, `loop`,
+  `break`, `continue` and calls to functions of the same kind.
+- Any other function is interpreted. Both ways give the same result for every input.
+- `assay -d` marks such a function with `native`, and `--no-native` interprets everything.
+
+```assay
+def fib = fun (n: int): int -> cond { n < 2: n, else: fib(n - 1) + fib(n - 2) };
+
+printf("?\n", fib(30));
+```
 
 ## Tasks and channels
 

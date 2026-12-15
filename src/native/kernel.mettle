@@ -1,0 +1,723 @@
+// The kernel test: one strict walk over a function that says what each expression gives.
+import "../frontend/ast";
+import "../runtime/value";
+import "../common/vec";
+
+// What a node gives: nothing a kernel can hold, no value, a boolean, a number, a number
+// that `is_whole` holds for, or no way on to the code after it.
+export const K_NO: int32 = 0;
+export const K_NIL: int32 = 1;
+export const K_BOOL: int32 = 2;
+export const K_NUM: int32 = 3;
+export const K_WHOLE: int32 = 4;
+export const K_NEVER: int32 = 5;
+
+// The temporaries of a number expression sit in xmm0 to xmm7 by depth. The locals that
+// loops use most have xmm8 to xmm14 as their homes.
+export const NREG: int32 = 8;
+export const HOME_FIRST: int32 = 8;
+const HOME_COUNT: int32 = 7;
+const MAX_HEAT: int32 = 6;
+
+const MAX_PARAMS: int32 = 8;
+const MAX_SLOTS: int32 = 500;
+const MAX_NESTING: int32 = 400;
+
+// A whole number plus or minus a literal this small is whole: it cannot round to 2^63.
+const STEP_LIMIT: int32 = 511;
+
+// One definition of the top level of a unit: its name, global slot and value node, and the
+// function it compiled to or -1.
+export struct Top {
+  name: int32;
+  slot: int32;
+  init: int32;
+  proto: int32;
+  constant: bool;
+}
+
+// A name that a kernel can see. `fixed` marks a constant.
+struct Var {
+  name: int32;
+  slot: int32;
+  kind: int32;
+  fixed: bool;
+}
+
+// A function that may be a kernel. `homes` is where its slots start in the `homes` of the
+// walk. `entry` and `outer` are the labels of its code for calls from kernels and from the
+// interpreter.
+export struct Fun {
+  top: int32;
+  params: Span;
+  body: int32;
+  result: int32;
+  slots: int32;
+  homes: int32;
+  entry: int32;
+  outer: int32;
+  ok: bool;
+}
+
+// The walk of one unit. `kind` and `note` have an entry for each node: what the node gives,
+// and the frame slot of a name, -1 minus the top of a constant, the function of a call or
+// the first of the three slots of a `for`. `slot_of` has the frame slot of each binding.
+// `calls` and `reads` hold pairs: a function with a function it calls or a constant it reads.
+// `homes` has the register of each slot of each function, or -1 for a slot in the frame.
+// `weight` counts the uses of each slot of the current function inside `heat` loops.
+export struct Scan {
+  ast: Ast*;
+  tops: Vec<Top>*;
+  funs: Vec<Fun>;
+  by_name: Vec<int32>;
+  fun_of: Vec<int32>;
+  kind: Vec<int32>;
+  note: Vec<int32>;
+  slot_of: Vec<int32>;
+  calls: Vec<int32>;
+  reads: Vec<int32>;
+  homes: Vec<int32>;
+  weight: Vec<int32>;
+  vars: Vec<Var>;
+  breaks: Vec<bool>;
+  now: int32;
+  slots: int32;
+  nesting: int32;
+  heat: int32;
+}
+
+export fn is_number(k: int32) -> bool = k == K_NUM || k == K_WHOLE;
+
+fn filled(n: int32, x: int32) -> Vec<int32> {
+  var v: Vec<int32>;
+  for i in 0..n {
+    v.push(x);
+  }
+  return v;
+}
+
+fn find_var(s: Scan*, name: int32) -> int32 {
+  for i in 0..s->vars.len {
+    if (s->vars.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn new_slot(s: Scan*) -> int32 {
+  s->slots = s->slots + 1;
+  return s->weight.push(0);
+}
+
+// Counts a use of a number slot. A use inside a loop weighs 8 times one outside it.
+fn touch(s: Scan*, slot: int32) {
+  if (s->heat > 0) {
+    var heat: int32 = if (s->heat < MAX_HEAT) { s->heat } else { MAX_HEAT };
+    s->weight.data[slot] = s->weight.data[slot] + (1 << (heat * 3));
+  }
+}
+
+fn declare(s: Scan*, name: int32, kind: int32, fixed: bool) -> int32 {
+  var v: Var;
+  v.name = name;
+  v.slot = new_slot(s);
+  v.kind = kind;
+  v.fixed = fixed;
+  s->vars.push(v);
+  return v.slot;
+}
+
+fn literal_value(s: Scan*, id: int32, out: float64*) -> bool {
+  match (s->ast->nodes.data[id]) {
+    case IntLit(n): {
+      *out = (float64)n;
+      return true;
+    }
+    case NumLit(f): {
+      *out = f;
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// The number a top level constant holds when its value is a literal or a negated literal.
+export fn constant_value(s: Scan*, top: int32, out: float64*) -> bool {
+  var t: Top = s->tops->data[top];
+  if (!t.constant) {
+    return false;
+  }
+  match (s->ast->nodes.data[t.init]) {
+    case Unary(u): {
+      if (u.op != UnOp.UnNeg || !literal_value(s, u.inner, out)) {
+        return false;
+      }
+      *out = -*out;
+      return true;
+    }
+    default: {
+      return literal_value(s, t.init, out);
+    }
+  }
+}
+
+// The value of a node that is an integer literal in `lo` to `hi`, or `miss`.
+fn int_literal(s: Scan*, id: int32, lo: int32, hi: int32, miss: int32) -> int32 {
+  match (s->ast->nodes.data[id]) {
+    case IntLit(n): {
+      return if (n >= lo && n <= hi) { n } else { miss };
+    }
+    default: {
+      return miss;
+    }
+  }
+}
+
+// The positive integer literal that a node is, or 0.
+export fn divisor_of(s: Scan*, id: int32) -> int32 = int_literal(s, id, 1, 2147483647, 0);
+
+fn is_step(s: Scan*, id: int32) -> bool {
+  return int_literal(s, id, -STEP_LIMIT, STEP_LIMIT, STEP_LIMIT + 1) <= STEP_LIMIT;
+}
+
+fn join(a: int32, b: int32) -> int32 {
+  if (a == K_NO || b == K_NO) {
+    return K_NO;
+  }
+  if (a == K_NEVER || a == b) {
+    return b;
+  }
+  if (b == K_NEVER) {
+    return a;
+  }
+  return if (is_number(a) && is_number(b)) { K_NUM } else { K_NO };
+}
+
+fn name_kind(s: Scan*, id: int32, name: int32, d: int32) -> int32 {
+  var vi: int32 = find_var(s, name);
+  var x = 0.0;
+  if (vi >= 0) {
+    var v: Var = s->vars.data[vi];
+    s->note.data[id] = v.slot;
+    if (is_number(v.kind)) {
+      touch(s, v.slot);
+    }
+    return if (is_number(v.kind) && d >= NREG) { K_NO } else { v.kind };
+  }
+  var top: int32 = s->by_name.data[name];
+  if (top < 0 || d >= NREG || !constant_value(s, top, &x)) {
+    return K_NO;
+  }
+  s->note.data[id] = -1 - top;
+  s->reads.push(s->now);
+  s->reads.push(top);
+  return if (is_whole(x)) { K_WHOLE } else { K_NUM };
+}
+
+fn binary_kind(s: Scan*, b: BinaryNode, d: int32) -> int32 {
+  if (b.op == BinOp.OpAnd || b.op == BinOp.OpOr) {
+    var both: bool = value(s, b.lhs, d) == K_BOOL && value(s, b.rhs, d) == K_BOOL;
+    return if (both) { K_BOOL } else { K_NO };
+  }
+  var l: int32 = value(s, b.lhs, d);
+  if (!is_number(l)) {
+    return K_NO;
+  }
+  var r: int32 = value(s, b.rhs, d + 1);
+  if (!is_number(r)) {
+    return K_NO;
+  }
+  var whole = false;
+  switch (b.op) {
+    case BinOp.OpAdd: {
+      whole = (l == K_WHOLE && is_step(s, b.rhs)) || (r == K_WHOLE && is_step(s, b.lhs));
+    }
+    case BinOp.OpSub: {
+      whole = l == K_WHOLE && is_step(s, b.rhs);
+    }
+    case BinOp.OpMod: {
+      whole = l == K_WHOLE && int_literal(s, b.rhs, -2147483647 - 1, 2147483647, 0) != 0;
+    }
+    case BinOp.OpMul:
+    case BinOp.OpDiv: {
+      whole = false;
+    }
+    case BinOp.OpLt:
+    case BinOp.OpLe:
+    case BinOp.OpGt:
+    case BinOp.OpGe:
+    case BinOp.OpEq:
+    case BinOp.OpNe: {
+      return K_BOOL;
+    }
+    default: {
+      return K_NO;
+    }
+  }
+  return if (whole) { K_WHOLE } else { K_NUM };
+}
+
+// An assignment to a `var` of the function. A compound one reads the name after its right
+// side has run, with the right side one register up.
+fn assign_kind(s: Scan*, a: AssignNode, d: int32) -> int32 {
+  var name = -1;
+  match (s->ast->nodes.data[a.dest]) {
+    case Name(n): {
+      name = n;
+    }
+    default: {
+      return K_NO;
+    }
+  }
+  var vi: int32 = find_var(s, name);
+  if (vi < 0 || s->vars.data[vi].fixed) {
+    return K_NO;
+  }
+  var v: Var = s->vars.data[vi];
+  s->note.data[a.dest] = v.slot;
+  if (v.kind == K_NUM) {
+    touch(s, v.slot);
+  }
+  if (a.op != AssignOp.AsSet) {
+    var k: int32 = value(s, a.src, d + 1);
+    return if (v.kind == K_NUM && is_number(k) && d < NREG) { K_NUM } else { K_NO };
+  }
+  var k: int32 = value(s, a.src, d);
+  if (v.kind == K_BOOL) {
+    return if (k == K_BOOL) { K_BOOL } else { K_NO };
+  }
+  return if (is_number(k)) { k } else { K_NO };
+}
+
+// A call to a function of the top level by its name, with argument `i` at depth `d + i`.
+fn call_kind(s: Scan*, id: int32, call: CallNode, d: int32) -> int32 {
+  var name = -1;
+  match (s->ast->nodes.data[call.callee]) {
+    case Name(n): {
+      name = n;
+    }
+    default: {
+      return K_NO;
+    }
+  }
+  var top: int32 = s->by_name.data[name];
+  if (find_var(s, name) >= 0 || top < 0 || s->fun_of.data[top] < 0) {
+    return K_NO;
+  }
+  var fi: int32 = s->fun_of.data[top];
+  var f: Fun = s->funs.data[fi];
+  if (call.args.count != f.params.count || d >= NREG || d + call.args.count > NREG) {
+    return K_NO;
+  }
+  for i in 0..call.args.count {
+    if (!is_number(value(s, s->ast->links.data[call.args.first + i], d + i))) {
+      return K_NO;
+    }
+  }
+  s->note.data[id] = fi;
+  s->calls.push(s->now);
+  s->calls.push(fi);
+  return if (f.result == GUARD_INT) { K_WHOLE } else { K_NUM };
+}
+
+// An `else` arm has to come last. A definition cannot be an arm on its own, since its name
+// would outlive the arm.
+fn cond_kind(s: Scan*, cn: CondNode, d: int32) -> int32 {
+  var k: int32 = K_NEVER;
+  var open = true;
+  for i in 0..cn.arms.count {
+    var arm: ArmNode = s->ast->arms.data[cn.arms.first + i];
+    if (!open) {
+      return K_NO;
+    }
+    if (arm.check < 0) {
+      open = false;
+    } else if (value(s, arm.check, d) != K_BOOL) {
+      return K_NO;
+    }
+    var given: int32 = K_NO;
+    if (cn.is_expr) {
+      given = value(s, arm.body, d);
+    } else {
+      match (s->ast->nodes.data[arm.body]) {
+        case Def(bindings): {
+          return K_NO;
+        }
+        default: {
+          given = stmt(s, arm.body, d);
+        }
+      }
+    }
+    k = join(k, given);
+    if (k == K_NO) {
+      return K_NO;
+    }
+  }
+  if (cn.is_expr) {
+    return k;
+  }
+  return if (!open && k == K_NEVER) { K_NEVER } else { K_NIL };
+}
+
+fn is_true_literal(s: Scan*, id: int32) -> bool {
+  match (s->ast->nodes.data[id]) {
+    case TrueLit: {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn is_nil_literal(s: Scan*, id: int32) -> bool {
+  match (s->ast->nodes.data[id]) {
+    case NilLit: {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// A loop whose test is `true` and that holds no `break` never ends by itself.
+fn loop_kind(s: Scan*, lp: LoopNode, d: int32) -> int32 {
+  if (value(s, lp.init, d) == K_NO) {
+    return K_NO;
+  }
+  s->heat = s->heat + 1;
+  s->breaks.push(false);
+  var sound: bool = value(s, lp.check, d) == K_BOOL && stmt(s, lp.body, d) != K_NO;
+  sound = sound && value(s, lp.update, d) != K_NO;
+  s->breaks.len = s->breaks.len - 1;
+  s->heat = s->heat - 1;
+  var broke: bool = s->breaks.data[s->breaks.len];
+  if (!sound) {
+    return K_NO;
+  }
+  return if (is_true_literal(s, lp.check) && !broke) { K_NEVER } else { K_NIL };
+}
+
+// A loop over a range takes three slots: the next number, the end and the loop name. The
+// name is whole when the start is, since adding 1 to a whole number cannot reach 2^63.
+fn for_kind(s: Scan*, id: int32, f: ForNode, d: int32) -> int32 {
+  if (f.key >= 0 || f.stop < 0) {
+    return K_NO;
+  }
+  var from: int32 = value(s, f.seq, d);
+  if (!is_number(from) || !is_number(value(s, f.stop, d))) {
+    return K_NO;
+  }
+  var mark: int32 = s->vars.len;
+  s->heat = s->heat + 1;
+  s->note.data[id] = new_slot(s);
+  touch(s, new_slot(s));
+  touch(s, s->note.data[id]);
+  touch(s, declare(s, f.item, from, true));
+  s->breaks.push(false);
+  var body: int32 = stmt(s, f.body, d);
+  s->breaks.len = s->breaks.len - 1;
+  s->heat = s->heat - 1;
+  s->vars.len = mark;
+  return if (body == K_NO) { K_NO } else { K_NIL };
+}
+
+fn define(s: Scan*, bindings: Span, d: int32) -> int32 {
+  for i in 0..bindings.count {
+    var b: BindingNode = s->ast->bindings.data[bindings.first + i];
+    var k: int32 = value(s, b.init, d);
+    if (k != K_BOOL && !is_number(k)) {
+      return K_NO;
+    }
+    if (!b.constant && k == K_WHOLE) {
+      k = K_NUM;
+    }
+    var slot: int32 = declare(s, b.name, k, b.constant);
+    s->slot_of.data[bindings.first + i] = slot;
+    if (k != K_BOOL) {
+      touch(s, slot);
+    }
+  }
+  return K_NIL;
+}
+
+// A statement: K_NIL when the code after it can run, K_NEVER when it cannot.
+fn stmt(s: Scan*, id: int32, d: int32) -> int32 {
+  var k: int32 = K_NO;
+  match (s->ast->nodes.data[id]) {
+    case Def(bindings): {
+      return define(s, bindings, d);
+    }
+    case Break(v): {
+      if (s->breaks.len == 0 || !is_nil_literal(s, v)) {
+        return K_NO;
+      }
+      s->breaks.data[s->breaks.len - 1] = true;
+      return K_NEVER;
+    }
+    case Continue(v): {
+      return if (s->breaks.len > 0 && is_nil_literal(s, v)) { K_NEVER } else { K_NO };
+    }
+    case Ret(v): {
+      return if (is_number(value(s, v, d))) { K_NEVER } else { K_NO };
+    }
+    case ExprStmt(e): {
+      k = value(s, e, d);
+    }
+    case Block(items): {
+      return block_kind(s, items, d, false);
+    }
+    case Check(claim): {
+      return K_NO;
+    }
+    default: {
+      k = value(s, id, d);
+    }
+  }
+  return if (k == K_NO || k == K_NEVER) { k } else { K_NIL };
+}
+
+// The last item of a block that is used as a value decides what the block gives.
+fn last_kind(s: Scan*, id: int32, d: int32) -> int32 {
+  match (s->ast->nodes.data[id]) {
+    case ExprStmt(e): {
+      return value(s, e, d);
+    }
+    case Block(items): {
+      return value(s, id, d);
+    }
+    default: {
+      return stmt(s, id, d);
+    }
+  }
+}
+
+fn block_kind(s: Scan*, items: Span, d: int32, wanted: bool) -> int32 {
+  var mark: int32 = s->vars.len;
+  var k: int32 = K_NIL;
+  var never = false;
+  for i in 0..items.count {
+    var item: int32 = s->ast->links.data[items.first + i];
+    k = if (wanted && i == items.count - 1) { last_kind(s, item, d) } else { stmt(s, item, d) };
+    if (k == K_NO) {
+      return K_NO;
+    }
+    never = never || k == K_NEVER;
+  }
+  s->vars.len = mark;
+  return if (never) { K_NEVER } else { k };
+}
+
+fn kind_of(s: Scan*, id: int32, d: int32) -> int32 {
+  match (s->ast->nodes.data[id]) {
+    case NilLit: {
+      return K_NIL;
+    }
+    case TrueLit: {
+      return K_BOOL;
+    }
+    case FalseLit: {
+      return K_BOOL;
+    }
+    case IntLit(n): {
+      return if (d < NREG) { K_WHOLE } else { K_NO };
+    }
+    case NumLit(f): {
+      if (d >= NREG) {
+        return K_NO;
+      }
+      return if (is_whole(f)) { K_WHOLE } else { K_NUM };
+    }
+    case Name(name): {
+      return name_kind(s, id, name, d);
+    }
+    case Unary(u): {
+      var inner: int32 = value(s, u.inner, d);
+      if (u.op == UnOp.UnNeg && is_number(inner)) {
+        return K_NUM;
+      }
+      return if (u.op == UnOp.UnNot && inner == K_BOOL) { K_BOOL } else { K_NO };
+    }
+    case Binary(b): {
+      return binary_kind(s, b, d);
+    }
+    case Assign(a): {
+      return assign_kind(s, a, d);
+    }
+    case Call(call): {
+      return call_kind(s, id, call, d);
+    }
+    case Cond(cn): {
+      return cond_kind(s, cn, d);
+    }
+    case Loop(lp): {
+      return loop_kind(s, lp, d);
+    }
+    case For(f): {
+      return for_kind(s, id, f, d);
+    }
+    case Block(items): {
+      return block_kind(s, items, d, true);
+    }
+    default: {
+      return K_NO;
+    }
+  }
+}
+
+// What a node gives with `d` number temporaries live, which it also records in `kind`.
+fn value(s: Scan*, id: int32, d: int32) -> int32 {
+  if (s->nesting >= MAX_NESTING) {
+    return K_NO;
+  }
+  s->nesting = s->nesting + 1;
+  var k: int32 = kind_of(s, id, d);
+  s->nesting = s->nesting - 1;
+  s->kind.data[id] = k;
+  return k;
+}
+
+// True for a function whose guards allow a kernel: up to 8 parameters that are `num` or
+// `int` with no default, and a result that is free, `num` or `int`.
+fn has_kernel_guards(s: Scan*, f: FunNode) -> bool {
+  var free: bool = f.result.kind == GUARD_NONE || f.result.kind == GUARD_ANY;
+  if (f.params.count > MAX_PARAMS || f.result.or_nil) {
+    return false;
+  }
+  if (!free && f.result.kind != GUARD_NUM && f.result.kind != GUARD_INT) {
+    return false;
+  }
+  for i in 0..f.params.count {
+    var p: ParamNode = s->ast->params.data[f.params.first + i];
+    var numeric: bool = p.guard.kind == GUARD_NUM || p.guard.kind == GUARD_INT;
+    if (!numeric || p.guard.or_nil || p.init >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Gives the registers to the slots that weigh most.
+fn pick_homes(s: Scan*, fi: int32) {
+  var first: int32 = s->homes.len;
+  s->funs.data[fi].homes = first;
+  for i in 0..s->slots {
+    s->homes.push(-1);
+  }
+  for r in 0..HOME_COUNT {
+    var best = -1;
+    for i in 0..s->slots {
+      var free: bool = s->weight.data[i] > 0 && s->homes.data[first + i] < 0;
+      if (free && (best < 0 || s->weight.data[i] > s->weight.data[best])) {
+        best = i;
+      }
+    }
+    if (best < 0) {
+      return;
+    }
+    s->homes.data[first + best] = HOME_FIRST + r;
+  }
+}
+
+fn walk_fun(s: Scan*, fi: int32) -> bool {
+  var f: Fun = s->funs.data[fi];
+  s->vars.len = 0;
+  s->breaks.len = 0;
+  s->weight.len = 0;
+  s->slots = 0;
+  s->nesting = 0;
+  s->heat = 0;
+  s->now = fi;
+  for i in 0..f.params.count {
+    var p: ParamNode = s->ast->params.data[f.params.first + i];
+    declare(s, p.name, if (p.guard.kind == GUARD_INT) { K_WHOLE } else { K_NUM }, true);
+  }
+  var k: int32 = value(s, f.body, 0);
+  s->funs.data[fi].slots = s->slots;
+  if ((!is_number(k) && k != K_NEVER) || s->slots > MAX_SLOTS) {
+    return false;
+  }
+  pick_homes(s, fi);
+  return true;
+}
+
+fn add_candidates(s: Scan*) {
+  for i in 0..s->tops->len {
+    var t: Top = s->tops->data[i];
+    s->fun_of.push(-1);
+    match (s->ast->nodes.data[t.init]) {
+      case FunLit(f): {
+        if (t.constant && t.proto >= 0 && has_kernel_guards(s, f)) {
+          var fun: Fun;
+          fun.top = i;
+          fun.params = f.params;
+          fun.body = f.body;
+          fun.result = f.result.kind;
+          fun.ok = true;
+          s->fun_of.data[i] = s->funs.push(fun);
+        }
+      }
+      default: { }
+    }
+  }
+}
+
+// Finds the kernels among the definitions of a unit and returns how many there are. `names`
+// is the count of interned names.
+export fn scan_unit(s: Scan*, ast: Ast*, tops: Vec<Top>*, names: int32) -> int32 {
+  s->ast = ast;
+  s->tops = tops;
+  add_candidates(s);
+  if (s->funs.len == 0) {
+    return 0;
+  }
+  s->by_name = filled(names, -1);
+  s->kind = filled(ast->nodes.len, K_NO);
+  s->note = filled(ast->nodes.len, 0);
+  s->slot_of = filled(ast->bindings.len, 0);
+  for i in 0..tops->len {
+    s->by_name.data[tops->data[i].name] = i;
+  }
+  for i in 0..s->funs.len {
+    s->funs.data[i].ok = walk_fun(s, i);
+  }
+  var changed = true;
+  while (changed) {
+    changed = false;
+    var k = 0;
+    while (k < s->calls.len) {
+      var caller = &s->funs.data[s->calls.data[k]];
+      if (caller->ok && !s->funs.data[s->calls.data[k + 1]].ok) {
+        caller->ok = false;
+        changed = true;
+      }
+      k = k + 2;
+    }
+  }
+  var count = 0;
+  for i in 0..s->funs.len {
+    if (s->funs.data[i].ok) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+export fn scan_release(s: Scan*) {
+  s->funs.release();
+  s->by_name.release();
+  s->fun_of.release();
+  s->kind.release();
+  s->note.release();
+  s->slot_of.release();
+  s->calls.release();
+  s->reads.release();
+  s->homes.release();
+  s->weight.release();
+  s->vars.release();
+  s->breaks.release();
+}
