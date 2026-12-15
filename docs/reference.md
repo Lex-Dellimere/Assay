@@ -65,7 +65,8 @@ A word or a symbol that other languages use is a load error that says what to wr
 - Numbers are held as 64 bit floats: `42`, `3.5`, `1e3`. A whole number is exact up to
   9007199254740992. The layout types `u1` to `u7`, `u8`, `u16`, `u32`, `i8`, `i16`, `i32`,
   `f32` and `f64` are numbers narrowed to a range, and they fix the bits a value takes when it
-  is encoded. They do not change how a running program holds the number. `0x2A` and `0b101010` are 32 bit signed literals. `'a'` is the number of
+  is encoded. They do not change how a running program holds the number.
+  `0x2A` and `0b101010` are 32 bit signed literals. `'a'` is the number of
   that byte.
 - Strings are bytes that never change: `"text"`. The escapes are
   `\n \t \r \v \\ \" \{ \xHH`, and `{expression}` puts a value in the text. See
