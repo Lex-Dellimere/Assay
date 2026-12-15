@@ -171,6 +171,7 @@ fn project() {
   program("maps");
   program("modules");
   program("timing");
+  program("collector");
   program("net");
   program("numbers");
   program("numbers64");

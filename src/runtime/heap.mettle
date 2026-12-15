@@ -85,6 +85,11 @@ export struct Heap {
   live_other: int32;
   obj_limit: int32;
   other_limit: int32;
+  runs: int64;
+  held: int32;
+  policy: int32;
+  policy_limit: int64;
+  collect_now: bool;
 }
 
 const KIND_OBJ: int32 = 0;
@@ -116,6 +121,11 @@ export fn heap_new() -> Heap {
   h.shapes = 0;
   h.names = 0;
   h.max_bytes = NO_LIMIT;
+  h.policy = -1;
+  h.policy_limit = 0;
+  h.runs = 0;
+  h.held = 0;
+  h.collect_now = false;
   return h;
 }
 
@@ -124,11 +134,20 @@ export fn heap_bytes(h: Heap*) -> int64 {
   return h->bytes + (int64)h->live_objs * 64 + (int64)h->live_other * 40;
 }
 
+// a held heap collects only to stay under its limit and a policy sets one limit of bytes
 export fn heap_wants_gc(h: Heap*) -> bool {
+  if (h->collect_now || heap_bytes(h) > h->max_bytes) {
+    return true;
+  }
+  if (h->held > 0) {
+    return false;
+  }
+  if (h->policy >= 0) {
+    return heap_bytes(h) > h->policy_limit;
+  }
   return h->live_objs > h->obj_limit
     || h->live_other > h->other_limit
-    || h->bytes > h->byte_limit
-    || heap_bytes(h) > h->max_bytes;
+    || h->bytes > h->byte_limit;
 }
 
 @noinline fn alloc_values(n: int32) -> Value* {

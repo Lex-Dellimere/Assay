@@ -350,6 +350,11 @@ fn collect(vm: Vm*) {
   mark_value(h, vm->result);
   trace_all(h, &vm->prog->shapes);
   sweep(h, &shared_drop);
+  h->runs = h->runs + 1;
+  h->collect_now = false;
+  if (h->policy >= 0) {
+    h->policy_limit = policy_limit(vm);
+  }
   for i in 0..vm->prog->caches.len {
     vm->prog->caches.data[i] = ic_new();
   }
@@ -357,6 +362,28 @@ fn collect(vm: Vm*) {
     vm->fuel = -1;
     vm->halt = "out of memory";
   }
+}
+
+// asks the policy kernel how many bytes the heap may hold before the next collection
+fn policy_limit(vm: Vm*) -> int64 {
+  var kept: int64 = heap_bytes(&vm->heap);
+  var set = &vm->prog->kernels;
+  var proto: Proto* = &vm->prog->protos.data[vm->heap.policy];
+  var k = &set->list.data[proto->kernel - 1];
+  if (!k->ready && !kernels_ready(vm, proto->kernel - 1)) {
+    return kept * 2;
+  }
+  var cells: Value[4];
+  cells[0] = v_nil();
+  cells[1] = v_nil();
+  cells[2] = v_num((float64)kept);
+  cells[3] = v_num((float64)vm->heap.runs);
+  var run = (fn(int64, Value*, int64, Value*, int64) -> int64)(uint8*)k->enter;
+  if (run(k->entry, &cells[2], 64, &cells[0], set->stack) == 0 || !is_num(cells[0])) {
+    return kept * 2;
+  }
+  var limit: float64 = as_num(cells[0]);
+  return if (limit > 4.0e18) { NO_LIMIT } else if (limit < 0.0) { 0 } else { (int64)limit };
 }
 
 @noinline fn maybe_collect(vm: Vm*) {
