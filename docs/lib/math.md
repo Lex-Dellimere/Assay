@@ -1,6 +1,6 @@
 # math
 
-`def math = import "math";`
+`let math = import "math"`
 
 Every function takes numbers and raises a fault for any other value.
 

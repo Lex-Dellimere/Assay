@@ -1,6 +1,6 @@
 # time
 
-`def time = import "time";`
+`let time = import "time"`
 
 A time is a number of seconds since the start of 1970 in UTC, with a fraction.
 
@@ -25,5 +25,5 @@ print("waited at least 10 ms: {time.clock() - started >= 0.01}")
 
 let launch = 1700000000
 print(time.text(launch))
-print("day {time.date(launch)["day"]} of month {time.date(launch)["month"]}")
+print("day", time.date(launch)["day"], "of month", time.date(launch)["month"])
 ```

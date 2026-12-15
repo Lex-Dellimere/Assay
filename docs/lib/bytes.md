@@ -1,6 +1,6 @@
 # bytes
 
-`def bytes = import "bytes";`
+`let bytes = import "bytes"`
 
 A string holds bytes, and these functions turn bytes into text and into numbers.
 

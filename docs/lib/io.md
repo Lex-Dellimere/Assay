@@ -1,6 +1,6 @@
 # io
 
-`def io = import "io";`
+`let io = import "io"`
 
 - `io.write(...)` writes the text of each argument to standard output, with nothing between
   them and no line break at the end.

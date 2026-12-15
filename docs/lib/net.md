@@ -1,6 +1,6 @@
 # net
 
-`def net = import "net";`
+`let net = import "net"`
 
 A connection is what `net.connect` and `net.accept` return, and a listener is what `net.listen`
 returns. Both are numbers that name an open socket. Each function that takes one raises a fault

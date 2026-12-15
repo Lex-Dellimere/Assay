@@ -14,7 +14,7 @@ assay -f -w FILES
 program through [`os.args`](lib/os.md).
 
 - `-e CODE` runs the code given on the command line.
-- `-i` reads lines and runs each one. A line that leaves a bracket open continues on the next.
+- `-i` reads lines and runs each one. A line that leaves a bracket open goes on with the next.
 - `-c` runs the check pass, prints what it checked and does not run the program.
 - `-u` runs the program without the check pass.
 - `-d` prints the bytecode and does not run the program. `-r` runs it as well.
@@ -54,6 +54,11 @@ The error for an unknown name or guard ends with the closest visible name, as in
 member of a module ends the same way. A name is close when one letter is wrong, missing, added
 or swapped with its neighbour. A name of six letters or more may differ in two such places.
 
+A word or a symbol that other languages use is a load error that says what to write, as in
+`Assay has no 'while': write for test { }, or for { } with a break`. The words are `if`,
+`else`, `elif`, `switch`, `match`, `cond`, `while`, `loop`, `def`, `const`, `fun`, `func`,
+`function`, `ret`, `printf` and `fmt`, and the symbols are `&&`, `||` and `!`.
+
 ## Values
 
 - `nil`, `true` and `false`.
@@ -61,25 +66,46 @@ or swapped with its neighbour. A name of six letters or more may differ in two s
   9007199254740992. `0x2A` and `0b101010` are 32 bit signed literals. `'a'` is the number of
   that byte.
 - Strings are bytes that never change: `"text"`. The escapes are
-  `\n \t \r \v \\ \" \xHH`, and `\(expression)` puts a value in the text. See
+  `\n \t \r \v \\ \" \{ \xHH`, and `{expression}` puts a value in the text. See
   [string](lib/string.md).
 - An array is written `[1, 2]` and the empty one `[]`. See [array](lib/array.md).
 - A map is written `["a": 1]` and the empty one `[:]`. See [map](lib/map.md).
 - An object is written `new Trait { a: 1 }`.
-- A function is written `fun (a, b) -> a + b`.
+- A function is written `fn (a, b) { a + b }`.
 
 Two numbers are equal when their values are equal, and two strings when their bytes are. Two
 arrays are equal when they hold equal items in the same order, and two maps when they hold
 equal values under the same keys. Any other two values are equal only when they are the same
 value.
 
-A backtick starts a comment and the next backtick ends it.
+## Lines
+
+A statement ends at the end of its line. `;` parts two statements that share a line.
+
+```assay
+let a = 1; let b = 2
+let sum = a +
+    b
+let text = [a, b]
+    .map(fn (n) { n * 2 })
+    .join(" ")
+print(sum, text) # prints 3 and the text 2 4
+```
+
+- A line goes on when it ends inside `( )` or `[ ]`, or inside the `{ }` of an object, of a
+  pattern or of a value in a string.
+- A line goes on when it ends with a binary operator, a comma, `->` or `=`.
+- A line goes on when the next line starts with `.`, with `catch` or with a binary operator
+  other than `-`.
+- A line that starts with `-`, `[` or `(` starts a statement.
+- `# text` is a comment that runs to the end of its line.
 
 ## Values inside strings
 
-`\(expression)` in a string stands for the text of the value, the text `str` gives. Any
-expression fits between the parentheses, and a string in it can hold a `\(` of its own. The
-parts are evaluated from left to right, once each. A `\(` that no `)` closes is a syntax error.
+`{expression}` in a string stands for the text of the value, the text `str` gives. Any
+expression fits between the braces, and a string in it can hold a `{` of its own. The parts
+are evaluated from left to right, once each. A `{` that no `}` closes is a syntax error, and
+`\{` is a brace in the text.
 
 ```assay
 let items = ["pen", "ink"]
@@ -91,7 +117,8 @@ print("the first is {items[0].upper()}, {when { price > 2 -> "dear", else -> "ch
 
 ## Names
 
-`def` defines a constant and `var` a name that an assignment can change.
+`let` defines a constant and `var` a name that an assignment can change. `fn name(...) { }`
+defines the constant `name` with a function as its value.
 
 ```assay
 let limit = 10
@@ -105,23 +132,23 @@ print("{count} of {limit}")
 - A name cannot be defined where a name with the same spelling is visible, and no name can
   reuse a [built in](lib/builtins.md) name.
 - Parameters, the names of a `for` loop and the name of a `catch` are constants.
-- The value of a `def` or `var` can use the name it defines only when the value is a function
+- The value of a `let` or `var` can use the name it defines only when the value is a function
   or holds only functions and literals. A function can so call itself.
 - A function can use a name that the top level of its file defines further down. Reading it
   before that definition has run is a fault.
 - Each pass of a loop body has its own names. A function made in the body keeps the names of
   the pass that made it.
-- A `def` or `var` inside a function or a `{ }` block must be read, by the code of its block
+- A `let` or `var` inside a function or a `{ }` block must be read, by the code of its block
   or by a function made there. `'held' is never used` is the load error for a name that is
   only defined, only assigned, or read only by its own value.
 - A `var` inside a function or a `{ }` block must be assigned after its definition.
-  `'count' never changes, use def` is the load error. `+= -= *= /= %=` read and assign.
+  `'count' never changes, use let` is the load error. `+= -= *= /= %=` read and assign.
 - A name of the top level of a file, a parameter, a name of a `for` loop and the name of a
   `catch` may stay unused.
 
 ## Patterns
 
-A `def` or `var` can take an array, a map or an object apart and define a name for each part.
+A `let` or `var` can take an array, a map or an object apart and define a name for each part.
 
 ```assay
 let [width, height] = [4, 3]
@@ -138,14 +165,16 @@ print(width * height, first, others, name, at, low)
   stands only at the end.
 - `{ x, y }` reads the properties `x` and `y` of an object, or the keys `"x"` and `"y"` of a map.
   A missing one is a fault. `{ x: px }` reads `x` and defines `px`.
-- A part of a pattern can be a pattern, as in `def [id, {name}] = row;`.
+- A part of a pattern can be a pattern, as in `let [id, { name }] = row`.
 - The value is evaluated once, before the names are defined. Each name obeys the rules of
   [names](#names).
 
 ## Functions
 
-`fun (a, b) -> body` makes a function. The body is one expression, often a block. `ret value;`
-leaves the function early, and `ret;` gives `nil`.
+`fn name(a, b) { body }` defines the constant `name`, at the top level or inside a body.
+`fn (a, b) { body }` without a name is a value. The body is a block, and the function gives
+the value of the last statement of the block when that is an expression, and `nil` otherwise.
+`return value` leaves the function early, and `return` alone gives `nil`.
 
 A call passes exactly as many arguments as the function has parameters. A parameter written
 `name = value` may be left out by the caller, and then takes the value, which can read the
@@ -169,7 +198,7 @@ print(greet("ann"), greet("bob", "?"), next())
 ## Guards
 
 A guard says what a parameter or a result must be. It follows the name of a parameter after
-`:`, and the closing parenthesis for the result.
+`:`, and the closing parenthesis after `->` for the result.
 
 ```assay
 fn nat(n: int) { n >= 0 }
@@ -184,11 +213,11 @@ print(half(5), repeat("ab"), size(nil))
 A guard is one of these kinds, or the name of a function:
 
 - `num` is a number and `int` a number without a fraction.
-- `str`, `bool`, `array`, `map`, `object`, `fun` and `nil` name the other kinds of value.
+- `str`, `bool`, `array`, `map`, `object`, `fn` and `nil` name the other kinds of value.
 - `any` lets every value through.
 - A function of one argument is a guard when its name stands in a guard's place. The value
   passes when the function gives `true`. `nat` above is one.
-- `?` in front of a guard also lets `nil` through.
+- `?` after a guard also lets `nil` through, as in `str?`.
 
 A call with an argument that fails its guard is a fault at the call. A result that fails its
 guard is a fault in the function.
@@ -199,7 +228,7 @@ Before a program runs, the loader runs its definitions and checks them.
 
 ```mermaid
 flowchart TB
-  defs["run each def of the top level<br/>of the file and of its modules"] ==> funs
+  defs["run each let and fn of the top level<br/>of the file and of its modules"] ==> funs
   funs["for each function with a guard on every parameter:<br/>call it with small values"]
   funs ==> checks
   checks["run each check statement"] ==> verdict{"any fault?"}
@@ -207,10 +236,10 @@ flowchart TB
   verdict == yes ==> refuse["print each failing call, status 1"]
 ```
 
-- A `def` of the top level runs. A `var` and any other statement of the top level waits for
-  the run, and a `var` of the top level has no value during the pass.
-- A function is tried when a `def` of the top level defines it, it has a parameter, and each
-  parameter has a guard other than `any`, `fun` and `object`.
+- A `let` and an `fn` of the top level run. A `var` and any other statement of the top level
+  wait for the run, and a `var` of the top level has no value during the pass.
+- A function is tried when a `let` or an `fn` of the top level defines it, it has a parameter,
+  and each parameter has a guard other than `any`, `fn` and `object`.
 - The small values of `bool` are `false` and `true`. Of `int`: 0, 1, -1, 2, 3 and 10. Of
   `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
   `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
@@ -222,7 +251,7 @@ flowchart TB
   passes, since a failure is an answer a caller can catch.
 - A call that needs the world outside the program is set aside: reading input, a file, the
   clock, the environment, a random number, or a `var` of the top level. So is a call that
-  takes more than 200000 calls and loop passes. `printf` and the output functions of `io`
+  takes more than 200000 calls and loop passes. `print` and the output functions of `io`
   print nothing during the pass.
 
 `check` states a fact about the program. It stands at the top level and is skipped when the
@@ -238,20 +267,20 @@ check all n: nat -> fact(n + 1) == (n + 1) * fact(n)
 print(fact(10))
 ```
 
-- `check expression;` fails unless the expression gives `true`. When the expression is an
+- `check expression` fails unless the expression gives `true`. When the expression is an
   `==`, the error prints both sides.
-- `check fun (a: guard, ...) -> expression;` fails unless the function gives `true` for every
-  combination of the small values of its guards.
+- `check all a: guard, b: guard -> expression` fails unless the expression gives `true` for
+  every combination of the small values of the guards.
 
 With the guard `n: int` in place of `n: nat`, the same program does not start:
 
 ```text
-fact.as:2:5: error: fact(-1) fails
-    def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
-        ^
-fact.as:2:65: error: stack overflow
-    def fact = fun (n: int): nat -> cond { n == 0: 1, else: n * fact(n - 1) };
-                                                                    ^
+fact.as:2:4: error: fact(-1) fails
+    fn fact(n: int) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
+       ^
+fact.as:2:62: error: stack overflow
+    fn fact(n: int) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
+                                                                 ^
   in fact (fact.as:2)
   and 989 more
 ```
@@ -284,19 +313,22 @@ From tightest to loosest:
 
 ```mermaid
 flowchart TB
-  unary["unary ! - ~ # ?"] ==> co["??"] ==> mul["* / %"] ==> add["+ -"] ==> band["&"]
+  unary["unary - ~"] ==> co["??"] ==> mul["* / %"] ==> add["+ -"] ==> band["&"]
   band ==> bxor["^"] ==> bor["|"] ==> shift["<< >>"] ==> cmp["< <= > >="]
-  cmp ==> eq["== !="] ==> and["&&"] ==> or["||"] ==> assign["= += -= *= /= %="]
+  cmp ==> eq["== !="] ==> not["not"] ==> and["and"] ==> or["or"]
+  or ==> assign["= += -= *= /= %="]
 ```
 
 - `+ - * / %` and unary `-` need numbers. `a / b` is the IEEE quotient, so `7 / 2` is `3.5`
   and `1 / 0` is infinity. `a % b` has the sign of `a`.
 - `a + b` also joins two strings, and `< <= > >=` also order two strings by bytes.
 - `& | ^ << >> ~` round their operands down to 32 bit integers.
-- `#x` is the count of a string, an array or a map.
-- `?x` is `true` when `x` is `nil`, and `a ?? b` is `b` when `a` is `nil` and `a` otherwise.
-- `!x` needs a boolean. `a && b` and `a || b` need a boolean on the left and skip the right
-  side when the left side decides.
+- `x == nil` is `true` when `x` is `nil`, and `a ?? b` is `b` when `a` is `nil` and `a`
+  otherwise.
+- `not x` needs a boolean. It takes everything up to the next `and` or `or`, so `not a == b`
+  is `not (a == b)`.
+- `a and b` and `a or b` need a boolean on the left and skip the right side when the left
+  side decides.
 - `=` assigns to a `var`, to a property or to an item. `+= -= *= /= %=` read, compute and
   assign. An assignment is an expression with the assigned value.
 
@@ -306,32 +338,54 @@ An operand of the wrong kind is a fault such as `cannot add nil and number`.
 
 Each of these gives a value and can stand where a value is expected.
 
-- `cond { test: expr, test: expr, else: expr }` gives the value of the first arm whose test is
-  `true`, or of the `else` arm. A test must be a boolean. A cond with no true arm and no
-  `else` is a fault.
-- `for (x in seq) { }` runs the body for each item of an array, each byte of a string or each
-  key of a map. `for (i, x in seq) { }` also gives the index, or the key with its value for a
-  map. `for (i in a..b) { }` counts from `a` up to `b`, and never reaches `b`. The value of a
-  `for` is `nil`, or the value of the `break` that ended it.
-- `loop (first; test; step) { }` runs the body while `test` is `true` and evaluates `step`
-  after each pass. Its value is `first`, replaced by the value of each `break` or `continue`
-  that runs.
-- `try expr catch (e) expr` gives the value of the first expression, or of the second when
-  the first raises a failure.
+- `when { test -> value, test -> value, else -> value }` gives the value of the first arm
+  whose test is `true`, or of the `else` arm, which stands last. A test must be a boolean, and
+  a value is an expression or a block. The arms stand one on a line or with commas between
+  them. A `when` with no true arm and no `else` is a fault.
+- `for x in seq { }` runs the body for each item of an array, each byte of a string or each
+  key of a map. `for i, x in seq { }` also gives the index, or the key with its value for a
+  map. `for i in a..b { }` counts from `a` up to `b`, and never reaches `b`.
+- `for test { }` runs the body while `test` is `true`, and `for { }` runs it until a `break`.
+- The value of a `for` is `nil`, or the value of the `break` that ended it.
+- `try expr catch e { ... }` gives the value of the expression, or of the block when the
+  expression raises a failure. `e` names the failure inside the block.
 - `{ ... }` runs its statements and gives the value of the last one when that is an
   expression, and `nil` otherwise.
 - `import "name"` gives the value of a module.
 
+```assay
+fn grade(score) {
+    when {
+        score >= 90 -> "high"
+        score >= 50 -> "pass"
+        else -> "low"
+    }
+}
+
+var n = 27, steps = 0
+for n != 1 {
+    n = when { n % 2 == 0 -> n / 2, else -> 3 * n + 1 }
+    steps += 1
+}
+let first = for i in 0..100 { when { i * i > 50 -> break i } }
+print(grade(72), steps, first)
+```
+
 ## Statements
 
-- `def a = 1, b = 2;` and `var a = 1;` define names. A [pattern](#patterns) can stand in the
+- `let a = 1, b = 2` and `var a = 1` define names. A [pattern](#patterns) can stand in the
   place of a name.
-- `ret expr;` leaves the function, `break expr;` leaves the loop, and `continue expr;` starts
-  the next pass. Each gives `nil` when the expression is left out.
-- `check expr;` states a fact for the check pass.
-- `expr;` evaluates an expression.
-- `cond { test: statement, test: statement }` as a statement holds a statement in each arm,
-  with its own `;` or block, and needs no true arm.
+- `fn name(a, b) { }` defines a function under its name.
+- `return expr` leaves the function and `break expr` leaves the loop with a value for it.
+  Each gives `nil` when the expression is left out. `continue` starts the next pass.
+- `check expr` states a fact for the check pass.
+- `expr` evaluates an expression.
+- A `when` that starts a statement stands as a statement. Its arms hold statements, among
+  them `let`, `return`, `break` and `continue`, and it needs no true arm. Arms that are blocks
+  need no commas between them.
+- A `when` that is the last statement of a block gives the value of the block when that value
+  is used. The body of a function is such a block, so a `when` that ends a function must have
+  an arm that is true.
 
 ## Failures and faults
 
@@ -359,7 +413,7 @@ run. The limits `--fuel`, `--memory` and `--depth` end a program the same way.
 ```assay
 fn parse_port(text: str) -> int {
     let n = num(text) ?? error("not a number: " + text, "bad_port")
-    when { n != n | 0 or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
+    when { n != (n | 0) or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
     return n
 }
 
@@ -377,10 +431,10 @@ with a caret under the column, and one line for each active call.
 A function that only computes with numbers runs as machine code on x86-64 Linux. The guards
 say that it does, so a function with guards runs faster than one without.
 
-- The function is bound by a `def` of the top level, each parameter has the guard `num` or
-  `int`, and its body uses number literals, its parameters, its own `def` and `var` names,
-  arithmetic, comparisons, `&& || !`, `cond`, blocks, `ret`, `for` over a range, `loop`,
-  `break`, `continue` and calls to functions of the same kind.
+- The function is bound by a `let` or an `fn` of the top level, each parameter has the guard
+  `num` or `int`, and its body uses number literals, its parameters, its own `let` and `var`
+  names, arithmetic, comparisons, `and or not`, `when`, blocks, `return`, `for` over a range,
+  `for` with a test, `break`, `continue` and calls to functions of the same kind.
 - Any other function is interpreted. Both ways give the same result for every input.
 - `assay -d` marks such a function with `native`, and `--no-native` interprets everything.
 
@@ -393,7 +447,7 @@ print(fib(30))
 ## Tasks and channels
 
 `spawn f(args)` starts the call as a task on another thread and gives a task value at once.
-`f` is the name of a function that a `def` of the top level binds.
+`f` is the name of a function that a `let` or an `fn` of the top level binds.
 
 ```mermaid
 flowchart LR
@@ -406,8 +460,8 @@ flowchart LR
 - A task has its own values. Arguments, results and messages are copied, so no value is
   visible to two tasks. Numbers, strings, booleans, nil, arrays, maps, channels and task
   values can cross. Sending a function or an object is a fault.
-- A task sees every `def` of the top level and no `var` of it. Reading a top level `var` in a
-  task is a fault.
+- A task sees every `let` and `fn` of the top level and no `var` of it. Reading a top level
+  `var` in a task is a fault.
 - `t.wait()` gives the result of the call, and `t.done()` says whether it has ended. A failure
   in the task comes out of `wait` and `try` catches it. A fault in the task is a fault at
   `wait`.
@@ -418,7 +472,7 @@ flowchart LR
 - `ch.receive()` waits for a value. On a channel that is closed and empty it raises a failure
   with the data `"closed"`.
 - `ch.close()` closes the channel. A send on a closed channel is a fault.
-- `for (v in ch) { }` takes values until the channel is closed and empty, and `#ch` is the
+- `for v in ch { }` takes values until the channel is closed and empty, and `len(ch)` is the
   number of values that wait.
 
 ```assay
@@ -449,18 +503,19 @@ when it is missing. No search path, variable or folder of packages takes part.
 
 - A module file runs once, the first time a program reaches an import of it. Each later import
   gives the same value.
-- The value of a module is the value of its last statement, or of a `ret` at its top level.
+- The value of a module is the value of its last statement, or of a `return` at its top
+  level.
 - The names a file defines are visible only in that file.
 - Two files that import each other are a load error that names the cycle.
 
 ```text
-`shapes.as`
-def area = fun (w: num, h: num): num -> w * h;
-new nil { area: area, square: fun (w: num): num -> area(w, w) };
+# shapes.as
+fn area(w: num, h: num) -> num { w * h }
+new nil { area: area, square: fn (w: num) -> num { area(w, w) } }
 
-`main.as`
-def shapes = import "shapes";
-printf("?\n", shapes.square(3));
+# main.as
+let shapes = import "shapes"
+print(shapes.square(3))
 ```
 
 ## Format
@@ -475,22 +530,23 @@ every comment and every line break, so each line holds what its author put on it
 - One space follows `,`, `;` and `:` and stands on each side of a binary operator, `=` and
   `->`. One space stands inside `{ }`, also when the braces are empty.
 - No space stands inside `( )` and `[ ]`, around `.` and `..`, between a function and the
-  `(` of its call, between a value and the `[` of its index, or after a unary operator.
-  `- -a` and `? ?a` keep their space.
+  `(` of its call, between a value and the `[` of its index, after a unary `-` or `~`, or
+  before the `?` of a guard. `- -a` keeps its space.
 - No line ends with a space, no two blank lines follow each other, no blank line starts or
   ends the file, and the file ends with one line break.
 - A comment keeps its text. One space parts it from the code on its line.
+- A string keeps its text, and so does a value inside it.
 
 ```text
-def   add=fun(a,b)->a+b ;
-for(i in 0 .. 3){total+=add(i,- 1);}
+fn   add(a,b){a+b}
+for i in 0 .. 3{total+=add(i,- 1)}
 ```
 
 `assay -f` prints these two lines as:
 
 ```text
-def add = fun (a, b) -> a + b;
-for (i in 0..3) { total += add(i, -1); }
+fn add(a, b) { a + b }
+for i in 0..3 { total += add(i, -1) }
 ```
 
 A file with a syntax error is reported and stays as it is, and the exit status is 1.

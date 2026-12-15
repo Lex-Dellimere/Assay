@@ -1,6 +1,6 @@
 # utf8
 
-`def utf8 = import "utf8";`
+`let utf8 = import "utf8"`
 
 A string holds bytes. These functions read its bytes as UTF-8 text and count in code points.
 

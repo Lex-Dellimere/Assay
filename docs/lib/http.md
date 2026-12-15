@@ -1,6 +1,6 @@
 # http
 
-`def http = import "http";`
+`let http = import "http"`
 
 HTTP/1.1 over [net](net.md). Each exchange uses one connection, which closes when the answer ends.
 
@@ -75,6 +75,6 @@ print(try http.get("http://127.0.0.1:" + str(port) + "/") catch e { e.data })
 A client calls `http.get` against the address of a server that runs in another program.
 
 ```text
-def reply = http.get("http://127.0.0.1:8080/greet?lang=en");
-printf("? ?\n", reply["status"], reply["body"]);
+let reply = http.get("http://127.0.0.1:8080/greet?lang=en")
+print(reply["status"], reply["body"])
 ```

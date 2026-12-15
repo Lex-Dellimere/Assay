@@ -1,6 +1,6 @@
 # path
 
-`def path = import "path";`
+`let path = import "path"`
 
 A path is a string. The separator is `/`. No function reads the file system.
 

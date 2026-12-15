@@ -1,6 +1,6 @@
 # term
 
-`def term = import "term";`
+`let term = import "term"`
 
 These functions use standard input and standard output as a terminal.
 

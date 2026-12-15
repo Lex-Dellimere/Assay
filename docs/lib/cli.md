@@ -1,6 +1,6 @@
 # cli
 
-`def cli = import "cli";`
+`let cli = import "cli"`
 
 - `cli.parse(args, spec)` reads an array of strings, such as `os.args()`, and returns a map.
 

@@ -1,6 +1,6 @@
 # hash
 
-`def hash = import "hash";`
+`let hash = import "hash"`
 
 Each function takes a string and hashes its bytes.
 

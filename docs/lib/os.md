@@ -1,6 +1,6 @@
 # os
 
-`def os = import "os";`
+`let os = import "os"`
 
 - `os.args()` returns the command line arguments after the program name, as an array of strings.
 - `os.env(name)` returns the value of an environment variable, or `nil` when it is not set.
@@ -21,7 +21,7 @@ let os = import "os"
 
 let sorted = os.run(["sort"], "pear\napple\nfig\n")
 print(sorted["out"].split())
-print("status {os.run(["sh", "-c", "exit 3"])["status"]}")
+print("status", os.run(["sh", "-c", "exit 3"])["status"])
 print(try os.run(["no-such-program"]) catch e { e.data })
 print("{len(os.args())} arguments, home is set: {os.env("HOME") != nil}")
 ```

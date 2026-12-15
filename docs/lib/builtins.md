@@ -4,9 +4,10 @@ These names are visible in every file. No definition may reuse them.
 
 - `assert(test, message)` raises a fault with `message` unless `test` is `true`. `message` may
   be left out.
-- `printf(format, ...)` prints `format` with each `?` replaced by the text of the next argument.
-  A `?` with no argument left prints nothing.
-- `fmt(format, ...)` returns the text that `printf` would print.
+- `print(...)` writes the text of each argument to standard output, with one space between
+  them and a line break at the end. `print()` writes the line break alone.
+- `len(x)` returns the count of the bytes of a string, the items of an array, the entries of a
+  map or the values that wait in a channel.
 - `str(x)` returns the text of a value.
 - `num(text)` returns the number written in `text`, or `nil` when `text` is not one number. It
   reads a decimal with an optional sign, fraction and exponent, `0x` hex and `0b` binary, and
@@ -31,8 +32,9 @@ These names are visible in every file. No definition may reuse them.
 ```assay
 let price = num("12.50")
 assert(type(price) == "number", "Expected a number")
-let line = "{"tea"} costs {price}"
-print(line)
+let item = "tea"
+print("{item} costs {price}")
+print(item, len(item))
 print(str([1, "two", ["k": nil]]))
 let reason = try error("out of stock", ["item": "tea"]) catch e { e.data["item"] }
 print(reason)

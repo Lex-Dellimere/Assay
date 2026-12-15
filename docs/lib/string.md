@@ -3,8 +3,8 @@
 A string is a row of bytes that never changes. Every method returns a value and leaves the
 string as it was. Indexes count bytes from 0.
 
-`#s` is the number of bytes, `s[i]` is byte `i` as a number, `a + b` joins two strings,
-`< <= > >=` order them by bytes, and `for (b in s)` visits each byte.
+`len(s)` is the number of bytes, `s[i]` is byte `i` as a number, `a + b` joins two strings,
+`< <= > >=` order them by bytes, and `for b in s` visits each byte.
 
 - `s.slice(from, to)` returns the bytes from index `from` up to `to`. `from` starts at 0 and
   `to` at the end when left out. A negative index counts from the end. An index past either

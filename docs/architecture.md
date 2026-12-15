@@ -1,6 +1,6 @@
 # Architecture
 
-The interpreter is written in Mettle. It builds to one static file of about 600 KB with no
+The interpreter is written in Mettle. It builds to one static file of about 750 KB with no
 dependency on a C library.
 
 ## Source layout
@@ -28,6 +28,11 @@ flowchart LR
   program ==> check["check pass"] ==> vm["run"]
 ```
 
+The lexer marks each token that starts a line. The parser ends a statement at such a token,
+unless the rules of [lines](reference.md#lines) say that the line goes on. It reads a `when`
+that starts a statement with a statement in each arm, and makes it give a value when it ends
+a block whose value is used.
+
 The parser stores every node in one arena. A node refers to its children by index, and a list
 of children is a span of a shared array. The compiler compiles a module the first time an
 `import` names it, so every file of a program is loaded before any line runs.
@@ -39,7 +44,7 @@ copies each one as it is written and decides only what stands in front of it: no
 space, or a line break with an indent. It sorts a token by its first byte and its length, so a
 token it does not know takes a space on each side. The indent comes from a stack of the open
 brackets, each with the indent of the line that opened it. Before the text goes out, the lexer
-reads it again, and its tokens must equal the tokens of the source.
+reads it again, and its tokens must equal the tokens of the source and start the same lines.
 
 ## Compiler
 
@@ -53,7 +58,7 @@ operands and the source line and column.
 - A name found in an enclosing function becomes an upvalue. When a block ends, an instruction
   closes the upvalues of the names a closure captured there, so each pass of a loop has its
   own.
-- A string with `\(expr)` parts compiles to its parts in order and one instruction that joins
+- A string with `{expr}` parts compiles to its parts in order and one instruction that joins
   their texts in one block.
 - A pattern compiles to one instruction that puts the items of an array on the stack, or one
   instruction for each name it reads from an object or a map, and a store for each name.
@@ -62,7 +67,7 @@ operands and the source line and column.
 - Three passes merge pairs of instructions that no jump lands between. A local and a constant
   with an operator, a compare with a jump, an add with a store, a guard with a return, and a
   method lookup that keeps its receiver each become one instruction.
-- Each top level statement is compiled for both the check pass and the run. A `def` runs in
+- Each top level statement is compiled for both the check pass and the run. A `let` runs in
   both, under a handler that sets it aside when a check cannot finish it. Any other statement
   is jumped over in the check pass, and a `check` is jumped over in the run.
 
@@ -133,7 +138,7 @@ other cells pass 20000 or held bytes pass 1 MB, and then waits until the live am
 
 ## Native code
 
-After a program loads, `src/native/` walks each function a top level `def` binds. A function
+After a program loads, `src/native/` walks each function a top level `let` binds. A function
 that passes the test for numbers only becomes x86-64 code: numbers in xmm registers, locals in
 the frame, direct calls between such functions. The code runs on its own stack.
 
@@ -147,7 +152,7 @@ flowchart LR
 
 Such a function writes nothing but its own locals, so running it twice cannot be seen.
 Machine code never raises an error. Where the interpreter would raise one, on an `int` guard
-that fails, a `cond` with no true arm or calls nested too deep, it gives up and the
+that fails, a `when` with no true arm or calls nested too deep, it gives up and the
 interpreter runs the call from the start and raises the error with its trace.
 
 ## Tasks

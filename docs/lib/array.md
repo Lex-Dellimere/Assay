@@ -1,8 +1,8 @@
 # array
 
 An array holds values in order. Indexes are whole numbers from 0. `[]` is the empty array,
-`#a` is the count, `a[i]` reads and `a[i] = v` writes an item that exists, and `for (x in a)`
-or `for (i, x in a)` visits the items.
+`len(a)` is the count, `a[i]` reads and `a[i] = v` writes an item that exists, and
+`for x in a` or `for i, x in a` visits the items.
 
 ## Methods that change the array
 

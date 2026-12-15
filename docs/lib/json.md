@@ -1,6 +1,6 @@
 # json
 
-`def json = import "json";`
+`let json = import "json"`
 
 - `json.parse(text)` returns the value that the JSON text holds.
 - `json.text(value, indent)` returns the value as JSON text. With an `indent` above 0 each
@@ -31,7 +31,7 @@ A map keeps the order of the keys in the text. `\u` escapes become UTF-8 bytes.
 let json = import "json"
 
 let order = json.parse("\{\"item\": \"tea\", \"count\": 2, \"tags\": [\"hot\", null]}")
-print("{order["count"]} x {order["item"]}")
+print(order["count"], "x", order["item"])
 order["count"] += 1
 print(json.text(order))
 print(json.text(["a": [1, 2]], 2))

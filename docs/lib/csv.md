@@ -1,6 +1,6 @@
 # csv
 
-`def csv = import "csv";`
+`let csv = import "csv"`
 
 - `csv.parse(text, sep)` returns the rows of the text as an array of arrays of strings.
 - `csv.text(rows, sep)` returns the text of an array of arrays of strings, with each row ended

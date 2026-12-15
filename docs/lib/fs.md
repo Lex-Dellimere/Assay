@@ -1,6 +1,6 @@
 # fs
 
-`def fs = import "fs";`
+`let fs = import "fs"`
 
 A path is a string. A relative path starts at the directory the program was started in.
 

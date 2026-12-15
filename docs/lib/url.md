@@ -1,6 +1,6 @@
 # url
 
-`def url = import "url";`
+`let url = import "url"`
 
 - `url.parse(text)` returns a map with the parts of a URL.
 - `url.text(parts)` returns the URL that a map of parts stands for. It reads the same keys as

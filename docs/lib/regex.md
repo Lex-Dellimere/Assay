@@ -1,6 +1,6 @@
 # regex
 
-`def regex = import "regex";`
+`let regex = import "regex"`
 
 A pattern is a string that describes text. A match takes time in proportion to the length of
 the text times the length of the pattern, whatever the pattern is.
@@ -70,7 +70,7 @@ let regex = import "regex"
 let line = "2026-12-13 ann@example.org paid 40 and then 2"
 
 let date = regex.find("(\\d+)-(\\d+)-(\\d+)", line)
-print("{date["text"]} at {date["start"]} to {date["end"]}, groups {date["groups"]}")
+print(date["text"], "at", date["start"], "to", date["end"], "with groups", date["groups"])
 print(regex.test("^\\d\{4}-", line))
 
 let amounts = regex.all("\\b\\d+\\b", line.slice(11))

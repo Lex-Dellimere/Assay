@@ -23,22 +23,22 @@ benchmarks.
 `largest` takes an array of numbers and gives the largest one.
 
 ```text
-def numbers = fun (xs: array) -> xs.all(fun (x) -> type(x) == "number");
+fn numbers(xs: array) { xs.all(fn (x) { type(x) == "number" }) }
 
-def largest = fun (xs: numbers): num -> xs.sort()[#xs - 1];
+fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
 
-printf("?\n", largest([3, 9, 4]));
+print(largest([3, 9, 4]))
 ```
 
 The program does not start. The loader tried `largest` on small arrays of numbers first:
 
 ```text
-largest.as:3:5: error: largest([]) fails
-    def largest = fun (xs: numbers): num -> xs.sort()[#xs - 1];
-        ^
-largest.as:3:50: error: index -1 is out of range (it is empty)
-    def largest = fun (xs: numbers): num -> xs.sort()[#xs - 1];
-                                                     ^
+largest.as:3:4: error: largest([]) fails
+    fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
+       ^
+largest.as:3:43: error: index -1 is out of range (it is empty)
+    fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
+                                              ^
   in largest (largest.as:3)
 ```
 

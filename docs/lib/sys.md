@@ -1,6 +1,6 @@
 # sys
 
-`def sys = import "sys";`
+`let sys = import "sys"`
 
 Each function reads the machine or the process. No function takes an argument except
 `sys.disk`.

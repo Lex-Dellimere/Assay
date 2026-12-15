@@ -5,8 +5,8 @@ any value but `nil` and nan. Numbers are equal keys when their values are equal,
 their text is equal, and any other value only when it is the same value.
 
 `["a": 1, "b": 2]` makes a map and `[:]` the empty one. `m[k]` is the value of `k`, or `nil`
-when the map has no such key. `m[k] = v` adds or replaces an entry. `#m` is the count.
-`for (k in m)` visits the keys and `for (k, v in m)` the keys with their values.
+when the map has no such key. `m[k] = v` adds or replaces an entry. `len(m)` is the
+count. `for k in m` visits the keys and `for k, v in m` the keys with their values.
 
 - `m.has(k)` is `true` when the map has the key.
 - `m.remove(k)` removes the entry and returns its value, or `nil` when there was none.
