@@ -677,6 +677,7 @@ fn one_param(t: Typing*, at: int32, name: int32, guard: int32) -> FunNode {
   fun.params.count = 1;
   fun.result = -1;
   fun.tests = 0;
+  fun.first = -1;
   return fun;
 }
 
@@ -853,6 +854,7 @@ fn method_fun(t: Typing*, at: int32, name: int32, f: FunNode) -> FunNode {
   fun.params.count = f.params.count - 1;
   fun.result = -1;
   fun.tests = 0;
+  fun.first = -1;
   args.push(node_at(t, Node.SelfRef, at));
   for k in 1..f.params.count {
     var param: ParamNode = t->ast->params.data[f.params.first + k];

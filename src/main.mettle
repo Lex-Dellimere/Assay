@@ -79,6 +79,7 @@ fn apply_limits(vm: Vm*, o: Options*) {
 }
 
 fn run_text(prog: Program*, name: string, src: string, o: Options*) -> int32 {
+  prog->coverage = o->check;
   var proto: int32 = compile(prog, name, src);
   if (proto < 0) {
     return 1;

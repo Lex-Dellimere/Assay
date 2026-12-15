@@ -25,9 +25,15 @@ const GUARD_CHAIN: int32 = 8;
 const TRY_NO_VALUES: int32 = 0;
 const TRY_RAN: int32 = 1;
 const TRY_STOPPED: int32 = 2;
+const TRY_NO_PARAMS: int32 = 3;
 
+const MAX_TOTAL: int64 = 1000000000000;
+
+// `lit_first` and `lit_count` are the literals of the function being tried.
 struct Checker {
   vm: Vm*;
+  lit_first: int32;
+  lit_count: int32;
   pool: int32;
   functions: int32;
   claims: int32;
@@ -48,8 +54,44 @@ fn list_of(h: Heap*, a: Value, b: Value, count: int32) -> Value {
   return v_obj(id);
 }
 
+// Adds `v` to the array `out` unless it holds an equal value.
+fn push_unique(h: Heap*, out: int32, v: Value) {
+  for i in 0..h->objs.data[out].item_len {
+    if (values_equal(h, h->objs.data[out].items[i], v)) {
+      return;
+    }
+  }
+  array_push(h, out, v);
+}
+
+// Adds a number of a literal, and the numbers one below and one above it, to the small values
+// of an int or a num. An int has whole numbers only.
+fn add_number(h: Heap*, kind: int32, out: int32, x: float64) {
+  for step in -1..2 {
+    var n: float64 = x + (float64)step;
+    if (kind == GUARD_NUM || is_whole(n)) {
+      push_unique(h, out, v_num(n));
+    }
+  }
+}
+
+// Adds the numbers and strings that the function writes to the small values of a kind.
+fn add_literals(ck: Checker*, kind: int32, out: int32) {
+  var h = &ck->vm->heap;
+  var p: Program* = ck->vm->prog;
+  for i in 0..ck->lit_count {
+    var lit: Literal = p->literals.data[ck->lit_first + i];
+    if (lit.text && kind == GUARD_STR) {
+      push_unique(h, out, text_value(h, p->strings.text(lit.index)));
+    } else if (!lit.text && (kind == GUARD_NUM || kind == GUARD_INT)) {
+      add_number(h, kind, out, lit.number);
+    }
+  }
+}
+
 // Adds the small values of a kind to the array `out`. Returns false for a kind that has none.
-fn small_values(h: Heap*, kind: int32, out: int32) -> bool {
+fn small_values(ck: Checker*, kind: int32, out: int32) -> bool {
+  var h = &ck->vm->heap;
   if (kind == GUARD_BOOL) {
     array_push(h, out, v_bool(false));
     array_push(h, out, v_bool(true));
@@ -60,12 +102,14 @@ fn small_values(h: Heap*, kind: int32, out: int32) -> bool {
     array_push(h, out, v_num(2.0));
     array_push(h, out, v_num(if (kind == GUARD_INT) { 3.0 } else { 0.5 }));
     array_push(h, out, v_num(if (kind == GUARD_INT) { 10.0 } else { -2.5 }));
+    add_literals(ck, kind, out);
   } else if (kind == GUARD_STR) {
     array_push(h, out, text_value(h, ""));
     array_push(h, out, text_value(h, "a"));
     array_push(h, out, text_value(h, "ab"));
     array_push(h, out, text_value(h, " "));
     array_push(h, out, text_value(h, "Zz9"));
+    add_literals(ck, kind, out);
   } else if (kind == GUARD_ARRAY) {
     array_push(h, out, list_of(h, v_nil(), v_nil(), 0));
     array_push(h, out, list_of(h, v_num(0.0), v_nil(), 1));
@@ -352,7 +396,7 @@ fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
     array_push(h, out, v_nil());
   }
   if (!is_type(ref)) {
-    return small_values(h, ref & 15, out);
+    return small_values(ck, ref & 15, out);
   }
   return narrowed(ck, type_at(ref), out, depth);
 }
@@ -415,6 +459,37 @@ fn complain(ck: Checker*, unit: int32, at: int32, msg: string) {
   ck->failed = ck->failed + 1;
 }
 
+fn gcd(a: int64, b: int64) -> int64 {
+  var x: int64 = a;
+  var y: int64 = b;
+  while (y != 0) {
+    var rest: int64 = x % y;
+    x = y;
+    y = rest;
+  }
+  return x;
+}
+
+// The step between the combinations that a function is tried with: near an even spread, and
+// with no factor of `total`, so that every digit of the combination changes.
+fn stride_of(total: int64, cases: int64) -> int64 {
+  var step: int64 = total / cases;
+  while (gcd(step, total) != 1) {
+    step = step + 1;
+  }
+  return step;
+}
+
+// Counts the combinations of the small values of the parameters, up to a limit.
+fn combinations(h: Heap*, lists: int32*, argc: int32) -> int64 {
+  var total: int64 = 1;
+  for i in 0..argc {
+    var count: int64 = (int64)h->objs.data[lists[i]].item_len;
+    total = if (total > MAX_TOTAL / count) { MAX_TOTAL } else { total * count };
+  }
+  return total;
+}
+
 // Calls `f` with small values for its guarded parameters. With `must_hold` each call has to
 // give true. Returns one of the TRY numbers.
 fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool) -> int32 {
@@ -424,23 +499,25 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
   var argc: int32 = proto->arity;
   var lists: int32[16];
   var args: Value[16];
-  var total: int64 = 1;
   if (argc > 16) {
     return TRY_NO_VALUES;
   }
+  ck->lit_first = proto->lits;
+  ck->lit_count = proto->lit_count;
   h->objs.data[ck->pool].item_len = 0;
   array_push(h, ck->pool, f);
   for i in 0..argc {
     lists[i] = new_array(h, 0);
     array_push(h, ck->pool, v_obj(lists[i]));
-    if (!candidates(ck, proto->guards[i], lists[i], 0)) {
+    if (!candidates(ck, proto->guards[i], lists[i], 0) || h->objs.data[lists[i]].item_len == 0) {
       return TRY_NO_VALUES;
     }
-    total = total * (int64)h->objs.data[lists[i]].item_len;
   }
+  var total: int64 = combinations(h, &lists[0], argc);
   var cases: int64 = if (total < (int64)CASES) { total } else { (int64)CASES };
+  var stride: int64 = stride_of(total, cases);
   for k in 0..cases {
-    var pick: int64 = k * (total / cases);
+    var pick: int64 = (k * stride) % total;
     for i in 0..argc {
       var count: int64 = (int64)h->objs.data[lists[i]].item_len;
       args[i] = fresh(h, h->objs.data[lists[i]].items[pick % count]);
@@ -737,6 +814,77 @@ fn check_laws(ck: Checker*) {
   p->laws_from = p->types.len;
 }
 
+// Tries the checked function `i`. `calls` gets the calls it took.
+fn try_checked(ck: Checker*, i: int32, calls: int32*) -> int32 {
+  var fn_entry: CheckedFn = ck->vm->prog->checked.data[i];
+  var f: Value = ck->vm->globals[fn_entry.slot];
+  var before: int32 = ck->calls;
+  if (!is_fun(f) || proto_of_fun(ck->vm, f)->arity == 0) {
+    *calls = 0;
+    return TRY_NO_PARAMS;
+  }
+  var got: int32 = try_function(ck, f, fn_entry.unit, fn_entry.at, false);
+  *calls = ck->calls - before;
+  return got;
+}
+
+// Why a function with a parameter that has no small values is not tried.
+fn untried_reason(ck: Checker*, f: Value) -> string {
+  var proto: Proto* = proto_of_fun(ck->vm, f);
+  var p: Program* = ck->vm->prog;
+  for i in 0..proto->arity {
+    var guard: int32 = proto->guards[i];
+    var name: string = p->names.text(proto->params[i]);
+    if (!is_type(guard) && (guard & 15) == GUARD_NONE) {
+      return "the parameter '{name}' has no type";
+    }
+    if (!is_type(guard) && !small_values(ck, guard & 15, new_array(&ck->vm->heap, 0))) {
+      return "the parameter '{name}' is {type_text(p, guard)}";
+    }
+  }
+  return "a parameter has no small values";
+}
+
+fn function_line(ck: Checker*, i: int32, got: int32, calls: int32) -> string {
+  var p: Program* = ck->vm->prog;
+  var slot: int32 = p->checked.data[i].slot;
+  var name: string = p->names.text(p->global_names.data[slot]);
+  if (got == TRY_RAN) {
+    return "{name} checked with {calls} calls";
+  }
+  if (got == TRY_STOPPED) {
+    return "{name} set aside, it needs the world outside the program";
+  }
+  if (got == TRY_NO_PARAMS) {
+    return "{name} not tried, it has no parameters";
+  }
+  return "{name} not tried, {untried_reason(ck, ck->vm->globals[slot])}";
+}
+
+// Prints what became of each function of the unit `unit`.
+fn list_functions(ck: Checker*, from: int32, unit: int32, outcomes: Vec<int32>*) {
+  for i in from..ck->vm->prog->checked.len {
+    var k: int32 = (i - from) * 2;
+    if (ck->vm->prog->checked.data[i].unit == unit) {
+      println(function_line(ck, i, outcomes->data[k], outcomes->data[k + 1]));
+    }
+  }
+}
+
+// Prints each `when` arm of a checked function of the unit that no call reached.
+fn list_arms(ck: Checker*, from: int32, unit: int32, outcomes: Vec<int32>*) {
+  var p: Program* = ck->vm->prog;
+  for i in 0..p->arms.len {
+    var arm: ArmMark = p->arms.data[i];
+    var ran: bool = arm.owner >= from && outcomes->data[(arm.owner - from) * 2] == TRY_RAN;
+    if (arm.unit == unit && ran && !ck->vm->reached.data[i]) {
+      var what: string = if (arm.is_else) { "else" } else { "when arm" };
+      println("{p->units.data[unit].name}:{place_line(arm.at)}:{place_col(arm.at)}: "
+        + "no call reached this {what}");
+    }
+  }
+}
+
 // Runs the check pass of a unit. Returns false after printing what failed. With `report` it
 // prints what it checked.
 export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> bool {
@@ -744,9 +892,14 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
   var fuel: int64 = vm->fuel;
   var depth: int32 = vm->max_frames;
   var loaded: Vec<bool>;
+  var native: bool = vm->native;
   for k in 0..vm->prog->modules.len {
     loaded.push(k < vm->mods.len && !is_tomb(vm->mods.data[k]));
   }
+  while (vm->reached.len < vm->prog->arms.len) {
+    vm->reached.push(false);
+  }
+  vm->native = native && !vm->prog->coverage;
   ck.vm = vm;
   ck.functions = 0;
   ck.claims = 0;
@@ -764,13 +917,13 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
     ck.failed = ck.failed + 1;
   }
   vm->checks.push(v_obj(ck.pool));
+  var outcomes: Vec<int32>;
   for i in from..vm->prog->checked.len {
-    var fn_entry: CheckedFn = vm->prog->checked.data[i];
-    var f: Value = vm->globals[fn_entry.slot];
-    var takes: bool = is_fun(f) && proto_of_fun(vm, f)->arity > 0;
-    if (takes && try_function(&ck, f, fn_entry.unit, fn_entry.at, false) == TRY_RAN) {
-      ck.functions = ck.functions + 1;
-    }
+    var calls: int32 = 0;
+    var got: int32 = try_checked(&ck, i, &calls);
+    outcomes.push(got);
+    outcomes.push(calls);
+    ck.functions = ck.functions + (if (got == TRY_RAN) { 1 } else { 0 });
   }
   check_laws(&ck);
   for i in 0..vm->checks.len - 1 {
@@ -791,7 +944,12 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
   vm->halt = "out of fuel";
   vm->error = v_nil();
   if (report && ck.failed == 0) {
+    var unit: int32 = vm->prog->protos.data[proto].unit;
+    list_functions(&ck, from, unit, &outcomes);
+    list_arms(&ck, from, unit, &outcomes);
     println("checked {ck.functions} functions and {ck.claims} checks with {ck.calls} calls");
   }
+  outcomes.release();
+  vm->native = native;
   return ck.failed == 0;
 }

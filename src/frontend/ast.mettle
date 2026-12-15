@@ -99,12 +99,14 @@ export struct ParamNode {
 }
 
 // `result` is the guard of the result in `Ast.guards`, or -1. `tests` is 0, or 1 plus the
-// type whose test this function runs.
+// type whose test this function runs. The nodes of its text are those from `first` up to its
+// own node, and `first` is -1 for a function the loader writes.
 export struct FunNode {
   params: Span;
   body: int32;
   result: int32;
   tests: int32;
+  first: int32;
 }
 
 // A `type` statement: a guard in `Ast.guards` and the test on `it` after `where`, or -1. A

@@ -43,6 +43,31 @@ fn cli_tests() {
   );
   cli("file_args", "assay tests/programs/args.as -x 1", "0", "[\"-x\", \"1\"]");
   cli("check", "assay -c tests/programs/checks.as", "0", "checked 6 functions and 7 checks");
+  cli("check_list", "assay -c tests/programs/coverage.as", "0", "sign checked with 6 calls");
+  cli(
+    "check_list_untried",
+    "assay -c tests/programs/coverage.as",
+    "0",
+    "same not tried, the parameter 'x' is any"
+  );
+  cli(
+    "check_list_no_parameters",
+    "assay -c tests/programs/coverage.as",
+    "0",
+    "answer not tried, it has no parameters"
+  );
+  cli(
+    "check_list_set_aside",
+    "assay -c tests/programs/coverage.as",
+    "0",
+    "load set aside, it needs the world outside the program"
+  );
+  cli(
+    "check_list_arm",
+    "assay -c tests/programs/coverage.as",
+    "0",
+    "coverage.as:7:9: no call reached this when arm"
+  );
   cli("check_laws", "assay -c tests/programs/laws.as", "0", "checked 1 functions");
   cli("check_only", "assay -c tests/errors/index_range.as", "0", "checked 0 functions");
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
@@ -120,6 +145,7 @@ fn project() {
   program("describe");
   program("choices");
   program("lists");
+  program("coverage");
   program("contracts");
   program("choice_words");
   program("sizes");
@@ -232,6 +258,8 @@ fn project() {
   failure("gives_broken", "the result of bump breaks r > n");
   failure("where_condition", "a condition must be true or false, not number");
   failure("fn_untyped", "the function 'add' needs a type for its parameter 'a', which may be any");
+  failure("check_literal_number", "pick(4041) fails");
+  failure("check_literal_text", "pick(\"boom\") fails");
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("size_record", "the test of frame does not hold for");
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");

@@ -74,6 +74,14 @@ fn main() -> int32 {
   t_ok("function that faults on an empty array", !sound("fn f(a: array) -> any {{ a[0] }"));
   t_ok("pattern an empty array fails", !sound("fn f(v: array) -> nil {{ let [a] = v }"));
   t_ok("result that breaks its guard", !sound("fn f(n: int) -> str {{ n }"));
+  t_ok(
+    "number that the function writes is tried",
+    !sound("fn f(n: int) -> int {{ when {{ n == 41 -> [][0], else -> n } }")
+  );
+  t_ok(
+    "string that the function writes is tried",
+    !sound("fn f(s: str) -> int {{ when {{ s == \"boom\" -> [][0], else -> 1 } }")
+  );
   t_ok("recursion with no end", !sound("fn f(n: int) -> any {{ f(n - 1) }"));
   t_ok("check that is false", !sound("check 2 + 2 == 5"));
   t_ok("property with a counterexample", !sound("check all n: int -> n * n > 0"));

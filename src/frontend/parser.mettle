@@ -1112,6 +1112,7 @@ fn parse_function(p: Parser*, open: Token) -> int32 {
   var node: FunNode;
   node.result = -1;
   node.tests = 0;
+  node.first = p->ast->nodes.len;
   if (!accept(p, Tk.TLParen)) {
     report_here(p, "expected '(' to start the parameters");
     return -1;
@@ -1853,6 +1854,7 @@ fn parse_all(p: Parser*) -> int32 {
   var node: FunNode;
   node.result = -1;
   node.tests = 0;
+  node.first = -1;
   if (!parse_params(p, Tk.TArrow, &node.params)) {
     return -1;
   }

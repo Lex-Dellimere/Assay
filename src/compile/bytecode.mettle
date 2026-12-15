@@ -24,7 +24,7 @@ export enum Op {
   SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
   GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
   ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn,
-  TypeValue, FieldTest, FieldGuard, Needs
+  TypeValue, FieldTest, FieldGuard, Needs, Reach
 }
 
 // `at` packs the source line and column: see `place`.
@@ -211,7 +211,8 @@ export fn lay_bytes(l: Layout) -> bool = l.size > 0 || l.dynamic;
 
 // `guards` holds a guard for each parameter, then the guard of the result. `guarded` is set
 // when a call has to test the kind of an argument. `kernel` is 0, or 1 plus the index of the
-// kernel that holds this function as machine code.
+// kernel that holds this function as machine code. The `lit_count` literals of its text from
+// `lits` in the literals of the program are values for the check pass.
 export struct Proto {
   code: Inst*;
   code_len: int32;
@@ -228,6 +229,8 @@ export struct Proto {
   line: int32;
   unit: int32;
   kernel: int32;
+  lits: int32;
+  lit_count: int32;
   top: bool;
 }
 
@@ -306,6 +309,22 @@ export struct CheckedFn {
   at: int32;
 }
 
+// A number or a string that a function writes in its text.
+export struct Literal {
+  text: bool;
+  number: float64;
+  index: int32;
+}
+
+// A `when` arm of the function `owner` in the checked functions, where the check pass counts
+// the arms that a call reached.
+export struct ArmMark {
+  owner: int32;
+  at: int32;
+  unit: int32;
+  is_else: bool;
+}
+
 // A module: native members, Assay text, or both. `proto` is the compiled text, -1 before it
 // is compiled and -2 while it is.
 export struct ModuleDef {
@@ -369,6 +388,8 @@ export struct Program {
   global_names: Vec<int32>;
   global_vars: Vec<bool>;
   checked: Vec<CheckedFn>;
+  literals: Vec<Literal>;
+  arms: Vec<ArmMark>;
   types: Vec<TypeDef>;
   fields: Vec<RecordField>;
   behaviours: Vec<Behaviour>;
@@ -380,12 +401,13 @@ export struct Program {
   laws_from: int32;
   session_types: int32;
   session: bool;
+  coverage: bool;
   kernels: KernelSet;
   global_count: int32;
   builtin_count: int32;
 }
 
-const OP_NAMES: string[107] = [
+const OP_NAMES: string[108] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
@@ -404,7 +426,7 @@ const OP_NAMES: string[107] = [
   "SetLocal", "SetUp", "SetGlobal", "AddInt", "SubInt", "LtInt", "LeInt", "GtInt", "GeInt",
   "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
   "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
-  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs"
+  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs", "Reach"
 ];
 
 export fn op_name(op: Op) -> string = OP_NAMES[(int32)op];

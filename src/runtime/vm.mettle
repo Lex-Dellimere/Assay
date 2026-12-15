@@ -71,6 +71,7 @@ export struct Vm {
   task: bool;
   failed: int32;
   checks: Vec<Value>;
+  reached: Vec<bool>;
   driver: Inst*;
   driver_clo: int32;
   call: NativeCall;
@@ -1448,6 +1449,11 @@ fn run_loop(vm: Vm*) -> bool {
         top = top - 1;
         if (!is_true(top[0])) {
           return guard_fail(vm, inst, if (inst->a == 0) { top[-1] } else { bp[inst->a] });
+        }
+      }
+      case Op.Reach: {
+        if (inst->a < vm->reached.len) {
+          vm->reached.data[inst->a] = true;
         }
       }
       case Op.Needs: {
