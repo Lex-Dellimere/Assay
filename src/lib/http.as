@@ -43,7 +43,9 @@ fn is_clean(word: str) -> bool {
     return true
 }
 
-fn is_headers(headers: map?) -> bool {
+type is_headers = map? where headers_hold(it)
+
+fn headers_hold(headers: map?) -> bool {
     when { headers == nil -> { return true } }
     for k, v in headers {
         when { type(k) != "string" or type(v) != "string" -> { return false } }
@@ -183,7 +185,7 @@ fn ask(options: map) -> map {
     let body = options["body"]
     assert(type(address) == "string", "http.request: \"url\" must be a string")
     assert(type(method) == "string" and is_token(method), "http.request: bad \"method\"")
-    assert(is_headers(given), "http.request: \"headers\" must be a map of strings")
+    assert(headers_hold(given), "http.request: \"headers\" must be a map of strings")
     assert(body == nil or type(body) == "string", "http.request: \"body\" must be a string")
     let [host, port, target] = split_address(address, who)
     let out = ["host": when { port == 80 -> host, else -> host + ":" + str(port) }]
@@ -246,9 +248,9 @@ fn accept(server: int) -> map {
     }
 }
 
-fn is_pending(request: map) -> bool { pending.has(request) }
+type is_pending = map where pending.has(it)
 
-fn status_code(status: int) -> bool { status >= 100 and status <= 599 }
+type status_code = int where it >= 100 and it <= 599
 
 fn reply(request: is_pending, status: status_code, headers: is_headers, body: str = "") -> nil {
     let conn = pending[request]

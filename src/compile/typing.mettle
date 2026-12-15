@@ -1,0 +1,387 @@
+// Resolves the types of a unit. Each guard becomes the code the machine reads, and each type
+// with a test gets a hidden function that runs it.
+import "std/conv";
+import "../frontend/ast";
+import "bytecode";
+import "../common/interner";
+import "../common/near";
+import "../runtime/value";
+import "../common/vec";
+
+export struct KindError {
+  at: int32;
+  msg: string;
+}
+
+// The kinds each GUARD number lets through, in the bits of the kind pass. FIXED_KINDS are
+// the kinds of a value that never changes: nil, a boolean, a number or a string.
+const GUARD_KINDS: int32[11] = [0, 0, 2, 12, 4, 16, 32, 64, 128, 1, 256];
+const ALL_KINDS: int32 = 511;
+const FIXED_KINDS: int32 = 31;
+const KIND_WORDS: string = "any bool num int str array map object fn nil";
+const KINDS: string[10] = [
+  "any", "bool", "num", "int", "str", "array", "map", "object", "fn", "nil"
+];
+const MAX_CHAIN: int32 = 64;
+
+// `first` is the first type the unit can name and `own` the first one it defines. `wheres`
+// has the test of each type the unit defines, or -1. `it` is the name of the tested value.
+export struct Typing {
+  ast: Ast*;
+  prog: Program*;
+  errors: Vec<KindError>;
+  wheres: Vec<int32>;
+  first: int32;
+  own: int32;
+  unit: int32;
+  it: int32;
+}
+
+fn complain(t: Typing*, at: int32, msg: string) {
+  t->errors.push({ at: at, msg: msg });
+}
+
+fn text_of(t: Typing*, name: int32) -> string = t->prog->names.text(name);
+
+// The kinds a guard lets through, or `none` when it names no kind.
+export fn ref_kinds(p: Program*, ref: int32, none: int32) -> int32 {
+  var nil_bit: int32 = if (takes_nil(ref)) { 1 } else { 0 };
+  if (is_type(ref)) {
+    return p->types.data[type_at(ref)].kinds | nil_bit;
+  }
+  var kinds: int32 = GUARD_KINDS[ref & 15];
+  return if (kinds == 0) { none } else { kinds | nil_bit };
+}
+
+// The entry of the type `name` among those from `first` on, or -1.
+export fn find_type(p: Program*, first: int32, name: int32) -> int32 {
+  for i in first..p->types.len {
+    if (p->types.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int32 {
+  var d: TypeDef;
+  d.form = form;
+  d.name = name;
+  d.a = GUARD_ANY;
+  d.b = GUARD_ANY;
+  d.maker = -1;
+  d.test = -1;
+  d.kinds = ALL_KINDS;
+  d.at = at;
+  d.unit = t->unit;
+  d.tested = test >= 0;
+  d.steady = true;
+  t->wheres.push(test);
+  return t->prog->types.push(d);
+}
+
+// What is wrong with a name for a type, or "".
+fn name_fault(t: Typing*, name: int32) -> string {
+  var text: string = text_of(t, name);
+  for i in 0..KINDS.length {
+    if (KINDS[i] == text) {
+      return "'{text}' is a kind and cannot name a type";
+    }
+  }
+  if (member_find(t->prog, 0, text) >= 0) {
+    return "'{text}' is the name of a built in function";
+  }
+  if (find_type(t->prog, t->first, name) >= 0) {
+    return "the type '{text}' is already defined";
+  }
+  return "";
+}
+
+fn declare_types(t: Typing*) {
+  for i in 0..t->ast->types.len {
+    var node: TypeNode* = &t->ast->types.data[i];
+    var at: int32 = place(node->line, node->col);
+    var fault: string = name_fault(t, node->name);
+    node->index = -1;
+    if (fault.length > 0) {
+      complain(t, at, fault);
+    } else {
+      node->index = add_type(t, TYPE_NAMED, node->name, at, node->test);
+    }
+  }
+}
+
+fn unknown_type(t: Typing*, g: GuardNode*) {
+  var text: string = text_of(t, g->name);
+  var near: Near = near_new(text);
+  for i in t->first..t->prog->types.len {
+    near_try(&near, text_of(t, t->prog->types.data[i].name));
+  }
+  near_words(&near, KIND_WORDS);
+  complain(t, place(g->line, g->col), "unknown type '{text}'{near_hint(&near)}");
+}
+
+// Sets the code of the guard at `gi`. A name that is no type lets everything through, so
+// that one error is reported for it.
+fn resolve(t: Typing*, gi: int32) {
+  var g: GuardNode* = &t->ast->guards.data[gi];
+  if (g->kind < GUARD_USER) {
+    g->ref = g->kind + (if (g->or_nil) { GUARD_OR_NIL } else { 0 });
+    return;
+  }
+  var index: int32 = find_type(t->prog, t->first, g->name);
+  g->ref = if (index >= 0) { type_ref(index, g->or_nil) } else { GUARD_ANY };
+  if (index < 0) {
+    unknown_type(t, g);
+  }
+}
+
+// True when the names from a type on lead back to it.
+fn loops(t: Typing*, start: int32) -> bool {
+  var at: int32 = start;
+  for hop in 0..MAX_CHAIN {
+    var d: TypeDef = t->prog->types.data[at];
+    if (d.form != TYPE_NAMED || !is_type(d.a)) {
+      return false;
+    }
+    at = type_at(d.a);
+    if (at == start) {
+      return true;
+    }
+  }
+  return true;
+}
+
+// Gives each type of the unit what its statement says. A type that names itself becomes
+// `any`, after one error.
+fn define_types(t: Typing*) {
+  for i in 0..t->ast->types.len {
+    var node: TypeNode = t->ast->types.data[i];
+    if (node.index >= 0) {
+      t->prog->types.data[node.index].a = t->ast->guards.data[node.guard].ref;
+    }
+  }
+  for i in t->own..t->prog->types.len {
+    if (loops(t, i)) {
+      var d: TypeDef* = &t->prog->types.data[i];
+      complain(t, d->at, "the type '{text_of(t, d->name)}' is defined by itself");
+      d->a = GUARD_ANY;
+    }
+  }
+}
+
+fn kinds_of(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var nil_bit: int32 = if (takes_nil(d.a)) { 1 } else { 0 };
+  if (is_type(d.a)) {
+    return kinds_of(t, type_at(d.a)) | nil_bit;
+  }
+  return ref_kinds(t->prog, d.a, ALL_KINDS);
+}
+
+// True for a test that gives the same answer for the same value every time: it reads only
+// `it` and literals.
+fn is_fixed(t: Typing*, id: int32, depth: int32) -> bool {
+  if (depth > MAX_CHAIN) {
+    return false;
+  }
+  match (t->ast->nodes.data[id]) {
+    case Name(name): {
+      return name == t->it;
+    }
+    case Unary(u): {
+      return is_fixed(t, u.inner, depth + 1);
+    }
+    case Binary(b): {
+      return is_fixed(t, b.lhs, depth + 1) && is_fixed(t, b.rhs, depth + 1);
+    }
+    case IntLit(n): {
+      return true;
+    }
+    case NumLit(f): {
+      return true;
+    }
+    case StrLit(s): {
+      return true;
+    }
+    case TrueLit: {
+      return true;
+    }
+    case FalseLit: {
+      return true;
+    }
+    case NilLit: {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn ref_steady(t: Typing*, ref: int32) -> bool {
+  return !is_type(ref) || t->prog->types.data[type_at(ref)].steady;
+}
+
+fn ref_tested(t: Typing*, ref: int32) -> bool {
+  return is_type(ref) && t->prog->types.data[type_at(ref)].maker >= 0;
+}
+
+// True when a value of the type stays of the type: no part of it can change, or the machine
+// tests each change.
+fn stays(t: Typing*, index: int32) -> bool {
+  var d: TypeDef = t->prog->types.data[index];
+  var test: int32 = t->wheres.data[index - t->own];
+  if (!ref_steady(t, d.a)) {
+    return false;
+  }
+  return test < 0 || ((d.kinds & ~FIXED_KINDS) == 0 && is_fixed(t, test, 0));
+}
+
+// True when the type has a test of its own or holds a type that has one.
+fn wants_test(t: Typing*, index: int32) -> bool {
+  var d: TypeDef = t->prog->types.data[index];
+  return d.tested || ref_tested(t, d.a);
+}
+
+fn hidden_name(t: Typing*, index: int32) -> int32 {
+  var names: Interner* = &t->prog->names;
+  return names->intern("#{text_of(t, t->prog->types.data[index].name)}");
+}
+
+// Works out the kinds of each type, then which types stay true and which need a hidden
+// function. Each round can only take `steady` away or add a function, so the rounds end.
+fn settle(t: Typing*) {
+  var types: Vec<TypeDef>* = &t->prog->types;
+  var changed = true;
+  for i in t->own..types->len {
+    types->data[i].kinds = kinds_of(t, i);
+  }
+  while (changed) {
+    changed = false;
+    for i in t->own..types->len {
+      var d: TypeDef* = &types->data[i];
+      if (d->steady && !stays(t, i)) {
+        d->steady = false;
+        changed = true;
+      }
+      if (d->maker < 0 && wants_test(t, i)) {
+        d->maker = hidden_name(t, i);
+        changed = true;
+      }
+    }
+  }
+}
+
+fn node_at(t: Typing*, n: Node, at: int32) -> int32 {
+  return t->ast->add(n, place_line(at), place_col(at));
+}
+
+fn both(t: Typing*, at: int32, lhs: int32, rhs: int32) -> int32 {
+  if (rhs < 0) {
+    return lhs;
+  }
+  return node_at(t, Node.Binary({ op: BinOp.OpAnd, lhs: lhs, rhs: rhs }), at);
+}
+
+// The call of the hidden function of the type `ref` on the name `value`, or -1 for a type
+// that has none. nil passes a type that takes it.
+fn call_test(t: Typing*, at: int32, ref: int32, value: int32) -> int32 {
+  if (!ref_tested(t, ref)) {
+    return -1;
+  }
+  var args: Vec<int32>;
+  var maker: int32 = t->prog->types.data[type_at(ref)].maker;
+  args.push(node_at(t, Node.Name(value), at));
+  var call: CallNode;
+  call.callee = node_at(t, Node.Name(maker), at);
+  call.args = t->ast->link(&args);
+  args.release();
+  var made: int32 = node_at(t, Node.Call(call), at);
+  if (!takes_nil(ref)) {
+    return made;
+  }
+  var none: UnaryNode = { op: UnOp.UnIsNil, inner: node_at(t, Node.Name(value), at) };
+  var free: int32 = node_at(t, Node.Unary(none), at);
+  return node_at(t, Node.Binary({ op: BinOp.OpOr, lhs: free, rhs: made }), at);
+}
+
+// The body of the hidden function of a type: the test the machine does by itself, then the
+// tests of the types it holds, then its own.
+fn test_body(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var value: int32 = node_at(t, Node.Name(t->it), d.at);
+  var body: int32 = node_at(t, Node.Fits({ value: value, ref: type_ref(index, false) }), d.at);
+  body = both(t, d.at, body, call_test(t, d.at, d.a, t->it));
+  return both(t, d.at, body, t->wheres.data[index - t->own]);
+}
+
+// `let #name = fn (it) { tests }` for a type, as a statement of the top level.
+fn make_test(t: Typing*, index: int32) -> int32 {
+  var d: TypeDef = t->prog->types.data[index];
+  var line: int32 = place_line(d.at);
+  var col: int32 = place_col(d.at);
+  var fun: FunNode;
+  fun.params.first = t->ast->params.push({ name: t->it, guard: -1, init: -1, line: line, col: col });
+  fun.params.count = 1;
+  fun.body = test_body(t, index);
+  fun.result = -1;
+  fun.tests = index + 1;
+  var b: BindingNode;
+  b.name = d.maker;
+  b.pattern = node_at(t, Node.Name(d.maker), d.at);
+  b.init = node_at(t, Node.FunLit(fun), d.at);
+  b.line = line;
+  b.col = col;
+  b.constant = true;
+  var span: Span = { first: t->ast->bindings.push(b), count: 1 };
+  return node_at(t, Node.Def(span), d.at);
+}
+
+// Puts the hidden functions in front of the statements of the unit.
+fn make_tests(t: Typing*) {
+  var roots: Vec<int32>;
+  for i in t->own..t->prog->types.len {
+    if (t->prog->types.data[i].maker >= 0) {
+      roots.push(make_test(t, i));
+    }
+  }
+  for i in 0..t->ast->roots.count {
+    roots.push(t->ast->links.data[t->ast->roots.first + i]);
+  }
+  t->ast->roots = t->ast->link(&roots);
+  roots.release();
+}
+
+// Resolves the types of a parsed unit. `first` is the first type of the program that the
+// unit can name. The errors it found are in the result.
+export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) -> Typing {
+  var state: Typing;
+  var t: Typing* = &state;
+  var names: Interner* = &prog->names;
+  t->ast = ast;
+  t->prog = prog;
+  t->first = first;
+  t->own = prog->types.len;
+  t->unit = unit;
+  t->it = names->intern("it");
+  declare_types(t);
+  for gi in 0..ast->guards.len {
+    resolve(t, gi);
+  }
+  define_types(t);
+  settle(t);
+  make_tests(t);
+  t->wheres.release();
+  return state;
+}
+
+// Takes the names from the types a unit defined, after the unit failed to compile.
+export fn forget_types(prog: Program*, unit: int32, from: int32) {
+  var names: Interner* = &prog->names;
+  for i in from..prog->types.len {
+    if (prog->types.data[i].unit == unit) {
+      prog->types.data[i].name = names->intern("#");
+    }
+  }
+}

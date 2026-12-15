@@ -39,7 +39,7 @@ An array holds values in order. Indexes are whole numbers from 0. `[]` is the em
 ```assay
 let array = import "array"
 
-fn numbers(xs: array) { xs.all(fn (x) { type(x) == "number" }) }
+type numbers = array where it.all(fn (x) { type(x) == "number" })
 
 fn total(xs: numbers) -> num { xs.fold(fn (sum, x) { sum + x }, 0) }
 

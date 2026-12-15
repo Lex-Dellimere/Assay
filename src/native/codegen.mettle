@@ -409,7 +409,7 @@ fn gen_call(g: Gen*, id: int32, call: CallNode, d: int32) {
     var arg: int32 = g->s->ast->links.data[call.args.first + i];
     var p: ParamNode = g->s->ast->params.data[f.params.first + i];
     gen(g, arg, d + i);
-    if (p.guard.kind == GUARD_INT && kind_at(g, arg) != K_WHOLE) {
+    if (g->s->ast->guard(p.guard).kind == GUARD_INT && kind_at(g, arg) != K_WHOLE) {
       whole_test(g, d + i, g->bail);
     }
   }

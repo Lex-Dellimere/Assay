@@ -47,7 +47,7 @@ let [even, odd] = [
 ]
 assert(even(10) and not even(7), "Expected top level names of a pattern to see each other")
 
-fn vec2(v: array) { len(v) == 2 and type(v[0]) == "number" and type(v[1]) == "number" }
+type vec2 = array where len(it) == 2 and type(it[0]) == "number" and type(it[1]) == "number"
 fn norm(v: vec2) -> num {
     let [dx, dy] = v
     var { scale } = ["scale": 2]

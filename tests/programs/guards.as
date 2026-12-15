@@ -1,4 +1,4 @@
-# a guard says what a parameter or a result must be: a kind, or a function that tests it
+# a type says what a parameter or a result must be: a kind, or a named type with a test
 
 fn half(n: num) -> num { n / 2 }
 assert(half(3) == 1.5, "Expected a num to pass")
@@ -12,13 +12,13 @@ assert(label("a", true, [:], half, new nil { }, nil, 5) == "a", "Expected each k
 fn size(text: str?) -> int { when { text == nil -> 0, else -> len(text) } }
 assert(size(nil) == 0 and size("abc") == 3, "Expected ? to let nil through")
 
-fn nat(n: int) { n >= 0 }
-fn even(n: nat) { n % 2 == 0 }
+type nat = int where it >= 0
+type even = nat where it % 2 == 0
 fn halve(n: even) -> nat { n / 2 }
-assert(halve(10) == 5, "Expected a guard that is a function, itself guarded by another")
+assert(halve(10) == 5, "Expected a type that narrows a narrowed type")
 
 fn pick(n: nat?) -> nat? { n }
-assert(pick(nil) == nil and pick(3) == 3, "Expected ? with a guard by name")
+assert(pick(nil) == nil and pick(3) == 3, "Expected ? with a named type")
 
 fn greet(name: str, mark: str = "!", times: nat = 1) { (name + mark).repeat(times) }
 assert(greet("hi") == "hi!", "Expected the defaults")
@@ -37,9 +37,12 @@ let method_holder = new nil {
 }
 assert(method_holder.scale(2) == 6, "Expected guards on a method")
 
-fn inner_guard() {
-    fn small(n: int) { n < 10 }
-    fn use(n: small) { n + 1 }
-    return use(4)
-}
-assert(inner_guard() == 5, "Expected a guard defined inside a function")
+type small = int where it < limit
+let limit = 10
+fn use(n: small) -> small? { when { n + 1 < limit -> n + 1, else -> nil } }
+assert(use(4) == 5 and use(9) == nil, "Expected a test that reads a name of the top level")
+
+type whole = int
+type count = whole where it >= 0
+fn next(n: count) -> whole { n + 1 }
+assert(next(0) == 1, "Expected a type that names another type")

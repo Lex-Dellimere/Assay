@@ -42,7 +42,7 @@ fn cli_tests() {
     "[\"one\", \"two\"]"
   );
   cli("file_args", "assay tests/programs/args.as -x 1", "0", "[\"-x\", \"1\"]");
-  cli("check", "assay -c tests/programs/checks.as", "0", "checked 8 functions and 7 checks");
+  cli("check", "assay -c tests/programs/checks.as", "0", "checked 6 functions and 7 checks");
   cli("check_only", "assay -c tests/errors/index_range.as", "0", "checked 0 functions");
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
   cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
@@ -220,7 +220,11 @@ fn project() {
   failure("backtick", "backtick.as:1:1: error: this text is not part of the language: a comment");
   failure("no_arm_body", "no_arm_body.as:4:5: error: no arm of this when is true");
   failure("suggest_builtin", "unknown name 'prnt', did you mean 'print'?");
-  failure("suggest_guard", "unknown guard 'nmu', did you mean 'num'?");
+  failure("suggest_guard", "unknown type 'nmu', did you mean 'num'?");
+  failure("type_test", "type_test.as:5:5: error: 'n' of half must be even, not 3");
+  failure("type_kind", "'n' of next must be nat, not \"one\"");
+  failure("type_loop", "the type 'a' is defined by itself");
+  failure("type_inside", "a type must stand at the top level of a file");
   failure("suggest_member", "object has no property 'flor', did you mean 'floor'?");
   failure("suggest_method", "array has no property 'psuh', did you mean 'push'?");
   failure("suggest_property", "object has no property 'side', did you mean 'sides'?");

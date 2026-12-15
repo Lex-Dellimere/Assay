@@ -18,7 +18,7 @@ count. `for k in m` visits the keys and `for k, v in m` the keys with their valu
 ## Example
 
 ```assay
-fn counts(m: map) { m.values().all(fn (v) { type(v) == "number" }) }
+type counts = map where it.values().all(fn (v) { type(v) == "number" })
 
 fn in_stock(shelf: counts) -> array { shelf.keys().filter(fn (k) { shelf[k] > 0 }) }
 

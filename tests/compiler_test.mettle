@@ -62,12 +62,17 @@ fn main() -> int32 {
   compiles("caught error name", "let r = try 1 catch e {{ e.message }");
   compiles("built in module", "let m = import \"array\"");
   compiles("function sees its own name", "fn f(n) {{ f(n) }");
-  compiles("guard by a later name", "fn f(n: nat) {{ n }; fn nat(n: int) {{ n >= 0 }");
+  compiles("type from a later line", "fn f(n: nat) {{ n }; type nat = int where it >= 0");
   compiles("name read by a closure", "{{ let x = 1; fn f() {{ x }; f() }");
   compiles("var changed by a closure", "{{ var x = 1; fn f() {{ x = 2 }; f(); x }");
   compiles("compound assignment reads its name", "{{ var x = 1; x += 1 }");
   compiles("name used as a trait", "{{ let T = new nil {{ }; new T {{ } }");
-  compiles("name used as a guard", "{{ fn g(n) {{ true }; fn (n: g) {{ n } }");
+  rejects("function used as a type", "fn g(n) {{ true }; fn f(n: g) {{ n }");
+  rejects("type that names itself", "type a = b; type b = a");
+  rejects("type named as a kind", "type int = num");
+  rejects("type defined twice", "type a = int; type a = num");
+  rejects("value named as a type", "type a = int; let a = 1");
+  rejects("type inside a function", "fn f() {{ type a = int }");
   compiles("top level names may stay unused", "let x = 1; var y = 2");
   compiles("parameter may stay unused", "fn f(a) {{ 1 }");
   compiles("loop names may stay unused", "for k, v in [:] {{ }");
@@ -76,7 +81,7 @@ fn main() -> int32 {
   rejects("unknown name", "x");
   rejects("unknown name in function", "fn f() {{ y }");
   rejects("unknown trait", "let o = new Missing {{ a: 1 }");
-  rejects("unknown guard", "fn f(n: nope) {{ n }");
+  rejects("unknown type", "fn f(n: nope) {{ n }");
   rejects("assign to native", "assert = 1");
   rejects("assign to a call", "fn f() {{ 1 }; f() = 2");
   rejects("assign to a constant", "let x = 1; x = 2");
@@ -141,9 +146,9 @@ fn main() -> int32 {
   t_eq("test of the result", count_op(&args, Op.GuardReturn), 1);
 
   var named: Program;
-  build("fn nat(n: int) {{ n >= 0 }; fn f(n: nat) {{ n }", &named);
-  t_ok("guard by name", named.protos.data[1].guards[0] >= GUARD_BY_NAME);
-  t_eq("test of a guard by name", count_op(&named, Op.GuardTest), 1);
+  build("type nat = int where it >= 0; fn f(n: nat) {{ n }", &named);
+  t_ok("named type", named.protos.data[1].guards[0] >= GUARD_TYPE);
+  t_eq("test of a named type", count_op(&named, Op.GuardTest), 1);
 
   var methods: Program;
   build("let o = new nil {{ run: fn () {{ 1 } }", &methods);

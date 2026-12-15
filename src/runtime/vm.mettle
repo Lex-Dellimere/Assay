@@ -5,6 +5,7 @@ import "std/mem";
 import "../compile/bytecode";
 import "../common/diag";
 import "heap";
+import "holds";
 import "maps";
 import "../common/interner";
 import "../common/near";
@@ -113,10 +114,14 @@ fn frame_text(vm: Vm*, frame: Frame*, at: int32) -> string {
   if (proto->top) {
     return "in top level ({place})";
   }
-  if (proto->name >= 0) {
-    return "in {vm->prog->names.text(proto->name)} ({place})";
+  if (proto->name < 0) {
+    return "in fn of line {proto->line} ({place})";
   }
-  return "in fn of line {proto->line} ({place})";
+  var name: string = vm->prog->names.text(proto->name);
+  if (name[0] == '#') {
+    return "in the test of {str_slice(name, 1, (int64)name.length - 1)} ({place})";
+  }
+  return "in {name} ({place})";
 }
 
 // Makes the error value for a fault at `inst` and leaves it pending. Returns false.
@@ -212,10 +217,7 @@ fn brief(vm: Vm*, v: Value) -> string {
   var names: Interner* = &vm->prog->names;
   var proto: Proto* = proto_of(vm, &vm->frames.data[vm->frames.len - 1]);
   var who: string = if (proto->name >= 0) { names->text(proto->name) } else { "this function" };
-  var want: string = guard_text(inst->b);
-  if (inst->op == Op.GuardTest) {
-    want = names->text(inst->b);
-  }
+  var want: string = type_text(vm->prog, inst->b);
   if (inst->a == 0) {
     return fail(vm, inst, "the result of {who} must be {want}, not {brief(vm, v)}");
   }
@@ -1326,9 +1328,12 @@ fn run_loop(vm: Vm*) -> bool {
         var v: Value = if (inst->a == 0) { top[-1] } else { bp[inst->a] };
         var plain: bool = (inst->b == GUARD_NUM && is_num(v))
           || (inst->b == GUARD_INT && is_num(v) && is_whole(as_num(v)));
-        if (!plain && !kind_holds(&vm->heap, v, inst->b)) {
+        if (!plain && !type_holds(vm->prog, &vm->heap, v, inst->b, 0)) {
           return guard_fail(vm, inst, v);
         }
+      }
+      case Op.Fits: {
+        top[-1] = v_bool(type_holds(vm->prog, &vm->heap, top[-1], inst->b, 0));
       }
       case Op.GuardTest: {
         top = top - 1;
@@ -1474,7 +1479,7 @@ fn run_loop(vm: Vm*) -> bool {
             for i in 0..inst->a {
               var want: int32 = proto->guards[i];
               var v: Value = callee[2 + i];
-              var plain: bool = want <= GUARD_ANY || want >= GUARD_BY_NAME
+              var plain: bool = want <= GUARD_ANY || want >= GUARD_TYPE
                 || (want == GUARD_NUM && is_num(v))
                 || (want == GUARD_INT && is_num(v) && is_whole(as_num(v)));
               if (!plain && !kind_holds(&vm->heap, v, want)) {
@@ -1535,7 +1540,7 @@ fn run_loop(vm: Vm*) -> bool {
         if (inst->op == Op.GuardReturn) {
           var plain: bool = is_num(result)
             && (inst->b == GUARD_NUM || (inst->b == GUARD_INT && is_whole(as_num(result))));
-          if (!plain && !kind_holds(&vm->heap, result, inst->b)) {
+          if (!plain && !type_holds(vm->prog, &vm->heap, result, inst->b, 0)) {
             return guard_fail(vm, inst, result);
           }
         }

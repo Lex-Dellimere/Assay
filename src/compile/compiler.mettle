@@ -12,6 +12,7 @@ import "../native/codegen";
 import "../native/kernel";
 import "../frontend/parser";
 import "../runtime/shape";
+import "typing";
 import "../runtime/value";
 import "../common/vec";
 
@@ -59,7 +60,7 @@ struct FuncState {
   loops: Vec<LoopCtx>;
   params: int32*;
   guards: int32*;
-  result: GuardNode;
+  result: int32;
   result_temp: int32;
   next_slot: int32;
   block: int32;
@@ -85,6 +86,7 @@ struct Compiler {
   parent: Compiler*;
   funcs: Vec<FuncState*>;
   tops: Vec<Top>;
+  first_type: int32;
   unit: int32;
   module: int32;
   next_name: int32;
@@ -299,6 +301,8 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
       report_place(c, at, "'{name_text(c, name)}' is already defined on line {seen->line}");
     } else if (is_builtin(c, name)) {
       report_place(c, at, "'{name_text(c, name)}' is the name of a built in function");
+    } else if (find_type(c->prog, c->first_type, name) >= 0) {
+      report_place(c, at, "'{name_text(c, name)}' is the name of a type");
     }
   }
   var l: Local;
@@ -982,29 +986,17 @@ fn compile_jump(c: Compiler*, id: int32, value: int32, is_break: bool) {
   }
 }
 
-// Emits the test of a guard on frame slot `slot`, or on the top of the stack for slot 0.
-fn emit_guard(c: Compiler*, g: GuardNode, slot: int32, at: int32) {
-  if (g.kind == GUARD_NONE || g.kind == GUARD_ANY) {
-    return;
-  }
-  var mask: int32 = if (g.or_nil) { g.kind + GUARD_OR_NIL } else { g.kind };
-  if (g.kind != GUARD_USER) {
-    emit(c, Op.Guard, slot, mask, at);
-    return;
-  }
+// Emits the call of the hidden function `maker` on a value and the test of its answer. nil
+// passes a type that takes it.
+fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, at: int32) {
   var value: int32 = slot;
+  var skip = -1;
   if (slot == 0) {
     value = cur(c)->result_temp;
     emit(c, Op.StoreLocal, value, 0, at);
   }
-  var p: Place = find_place(c, at, g.name);
-  if (p.slot < 0) {
-    var hint: string = nearest(c, g.name, "any bool num int str array map object fn nil");
-    report_place(c, at, "unknown guard '{name_text(c, g.name)}'{hint}");
-    return;
-  }
-  var skip = -1;
-  if (g.or_nil) {
+  var p: Place = find_place(c, at, maker);
+  if (takes_nil(ref)) {
     emit(c, Op.LoadLocal, value, 0, at);
     emit(c, Op.IsNil, 0, 0, at);
     emit(c, Op.Not, 0, 0, at);
@@ -1014,24 +1006,23 @@ fn emit_guard(c: Compiler*, g: GuardNode, slot: int32, at: int32) {
   emit(c, Op.PushNil, 0, 0, at);
   emit(c, Op.LoadLocal, value, 0, at);
   emit(c, Op.CallFn, 1, 0, at);
-  emit(c, Op.GuardTest, slot, g.name, at);
+  emit(c, Op.GuardTest, slot, ref, at);
   if (skip >= 0) {
     patch(c, skip);
   }
 }
 
-// What the checker reads for a guard: see GUARD_BY_NAME.
-fn guard_code(c: Compiler*, g: GuardNode) -> int32 {
-  var nil_bit: int32 = if (g.or_nil) { 1 } else { 0 };
-  var level = 0;
-  if (g.kind != GUARD_USER) {
-    return g.kind + nil_bit * GUARD_OR_NIL;
+// Emits the test of a guard on frame slot `slot`, or on the top of the stack for slot 0.
+fn emit_guard(c: Compiler*, ref: int32, slot: int32, at: int32) {
+  if (!is_type(ref) && (ref & 15) <= GUARD_ANY) {
+    return;
   }
-  var owner: Local* = find_owner(c, g.name, &level);
-  if (owner != 0 && owner->global && owner->constant) {
-    return GUARD_BY_NAME + owner->slot * 2 + nil_bit;
+  var maker: int32 = if (is_type(ref)) { c->prog->types.data[type_at(ref)].maker } else { -1 };
+  if (maker < 0) {
+    emit(c, Op.Guard, slot, ref, at);
+  } else {
+    emit_test(c, ref, maker, slot, at);
   }
-  return GUARD_OPAQUE;
 }
 
 fn compile_ret(c: Compiler*, id: int32, value: int32) {
@@ -1185,7 +1176,8 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
       slot = fs->locals.data[li].slot;
       fs->locals.data[li].ready = early;
       var own: bool = c->module < 0 || c->module >= c->prog->builtin_count;
-      if (own && b.constant && is_function(c, b.init)) {
+      var shown: bool = name_text(c, b.name)[0] != '#';
+      if (own && shown && b.constant && is_function(c, b.init)) {
         c->prog->checked.push({ slot: slot, unit: c->unit, at: at });
       }
     } else if (early) {
@@ -1512,7 +1504,7 @@ fn finish_function(c: Compiler*) -> int32 {
   p.guards = fs->guards;
   p.guarded = false;
   for i in 0..fs->arity {
-    p.guarded = p.guarded || (fs->guards[i] > GUARD_ANY && fs->guards[i] < GUARD_BY_NAME);
+    p.guarded = p.guarded || (fs->guards[i] > GUARD_ANY && fs->guards[i] < GUARD_TYPE);
   }
   p.slots = named + fs->max_temps;
   p.depth = fs->max_depth + 2;
@@ -1537,7 +1529,7 @@ fn push_function(c: Compiler*, line: int32) -> FuncState* {
   fs->line = line;
   fs->name = c->next_name;
   fs->top = c->funcs.len == 0;
-  fs->result.kind = GUARD_NONE;
+  fs->result = GUARD_NONE;
   c->next_name = -1;
   c->funcs.push(fs);
   declare(c, place(line, 1), -1, true);
@@ -1545,7 +1537,7 @@ fn push_function(c: Compiler*, line: int32) -> FuncState* {
 }
 
 // The call tests the kind of each argument it passes. The function tests a parameter itself
-// when a default filled it in or when its guard is a function.
+// when a default filled it in or when its guard is a type of the program.
 fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
   var at: int32 = place_of(c, id);
   var fs: FuncState* = push_function(c, place_line(at));
@@ -1553,20 +1545,20 @@ fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
   var guards: int32[] = new int32[f.params.count + 1];
   fs->arity = f.params.count;
   fs->required = f.params.count;
-  fs->result = f.result;
+  fs->result = c->ast->guard(f.result).ref;
   fs->params = names.data;
   fs->guards = guards.data;
   for i in 0..f.params.count {
     var p: ParamNode = c->ast->params.data[f.params.first + i];
     declare(c, place(p.line, p.col), p.name, true);
     names[i] = p.name;
-    guards[i] = guard_code(c, p.guard);
+    guards[i] = c->ast->guard(p.guard).ref;
     if (p.init >= 0 && fs->required == f.params.count) {
       fs->required = i;
     }
   }
-  guards[f.params.count] = guard_code(c, f.result);
-  if (f.result.kind == GUARD_USER) {
+  guards[f.params.count] = fs->result;
+  if (is_type(fs->result)) {
     fs->result_temp = alloc_temp(fs);
   }
   for i in 0..f.params.count {
@@ -1581,13 +1573,13 @@ fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
   }
   for i in 0..f.params.count {
     var p: ParamNode = c->ast->params.data[f.params.first + i];
-    if (p.guard.kind == GUARD_USER || p.init >= 0) {
-      emit_guard(c, p.guard, i + 1, place(p.line, p.col));
+    if (is_type(guards[i]) || p.init >= 0) {
+      emit_guard(c, guards[i], i + 1, place(p.line, p.col));
     }
   }
   expr(c, f.body);
   if (!proven(c, f.body, RESULT_PROVEN)) {
-    emit_guard(c, f.result, 0, at);
+    emit_guard(c, fs->result, 0, at);
   }
   emit(c, Op.Return, 0, 0, at);
   var proto: int32 = finish_function(c);
@@ -1874,6 +1866,13 @@ fn expr(c: Compiler*, id: int32) {
     case Spawn(call): {
       compile_spawn(c, id, call);
     }
+    case Fits(f): {
+      expr(c, f.value);
+      emit(c, Op.Fits, 0, f.ref, at);
+    }
+    case TypeDecl(t): {
+      emit(c, Op.PushNil, 0, 0, at);
+    }
     default: {
       discard(c, id);
       emit(c, Op.PushNil, 0, 0, at);
@@ -2032,6 +2031,17 @@ fn declare_roots(c: Compiler*, keep: bool) {
   }
 }
 
+// Gives each type from `own` on the global slot of the hidden function that tests it.
+fn bind_tests(c: Compiler*, own: int32) {
+  for i in own..c->prog->types.len {
+    var d: TypeDef* = &c->prog->types.data[i];
+    var li: int32 = if (d->maker >= 0) { find_local(cur(c), d->maker) } else { -1 };
+    if (li >= 0 && d->unit == c->unit) {
+      d->test = cur(c)->locals.data[li].slot;
+    }
+  }
+}
+
 // Parses and compiles a unit to a function that returns the value of its last statement.
 // Returns the function, or -1 when the unit has errors.
 fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -> int32 {
@@ -2050,6 +2060,16 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   c.errors = 0;
   c.nesting = 0;
   var keep: bool = module == KEEP_NAMES;
+  var own: int32 = prog->types.len;
+  if (keep && !prog->session) {
+    prog->session = true;
+    prog->session_types = own;
+  }
+  c.first_type = if (keep) { prog->session_types } else { own };
+  var typing: Typing = resolve_types(&ast, prog, unit, c.first_type);
+  for i in 0..typing.errors.len {
+    report_place(&c, typing.errors.data[i].at, typing.errors.data[i].msg);
+  }
   var found: Kinds = infer(&ast, prog, c.module, keep);
   c.kinds = found.kinds;
   for i in 0..found.errors.len {
@@ -2071,6 +2091,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
     }
   }
   declare_roots(&c, keep);
+  bind_tests(&c, own);
   load_traits(&c);
   for i in 0..ast.roots.count {
     compile_root(&c, ast.links.data[ast.roots.first + i], i == ast.roots.count - 1);
@@ -2095,6 +2116,9 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   }
   c.tops.release();
   c.funcs.release();
+  if (c.errors != 0) {
+    forget_types(prog, unit, own);
+  }
   return if (c.errors == 0) { proto } else { -1 };
 }
 

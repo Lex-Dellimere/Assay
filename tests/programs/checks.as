@@ -1,7 +1,7 @@
 # the check pass tries guarded functions on small values and runs each check before the program
 
-fn nat(n: int) { n >= 0 }
-fn word(s: str) { len(s) > 0 and not s.has(" ") }
+type nat = int where it >= 0
+type word = str where len(it) > 0 and not it.has(" ")
 
 fn fact(n: nat) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
 fn shout(s: word) -> word { s.upper() + "!" }

@@ -6,6 +6,7 @@ import "bytecode";
 import "../common/interner";
 import "../runtime/natives";
 import "../common/numtext";
+import "typing";
 import "../runtime/value";
 import "../common/vec";
 
@@ -40,17 +41,11 @@ const MAX_HOPS: int32 = 4;
 // near 2^63 out of the range the guard takes.
 const SMALL_STEP: float64 = 511.0;
 
-// The kinds each GUARD number lets through, and the word of the machine for each kind bit.
-const GUARD_KINDS: int32[11] = [0, 0, 2, 12, 4, 16, 32, 64, 128, 1, 256];
+// The word of the machine for each kind bit.
 const WORDS: string[9] = [
   "nil", "boolean", "number", "number", "string", "array", "map", "object", "function"
 ];
 const VERBS: string[5] = ["add", "subtract", "multiply", "divide", "take the remainder of"];
-
-export struct KindError {
-  at: int32;
-  msg: string;
-}
 
 // `kinds` holds the kind of each node by id, with CALL_PROVEN and RESULT_PROVEN added.
 export struct Kinds {
@@ -92,11 +87,8 @@ struct Infer {
 }
 
 // The kinds a guard lets through, or `none` when it names no kind.
-@noinline fn guard_kinds(g: GuardNode*, none: int32) -> int32 {
-  if (g->kind < 0 || g->kind >= GUARD_USER || GUARD_KINDS[g->kind] == 0) {
-    return none;
-  }
-  return GUARD_KINDS[g->kind] | (if (g->or_nil) { MAY_NIL } else { 0 });
+@noinline fn guard_kinds(s: Infer*, guard: int32, none: int32) -> int32 {
+  return ref_kinds(s->prog, s->ast->guard(guard).ref, none);
 }
 
 // The word the machine uses for a kind in a message, or "" when the kind spans several.
@@ -468,23 +460,22 @@ struct Infer {
   for i in 0..argc {
     var arg: int32 = s->ast->links.data[call.args.first + i];
     var kind: int32 = walk(s, arg);
-    var want: int32 = if (i < count) { guard_kinds(&params[i].guard, 0) } else { 0 };
+    var want: int32 = if (i < count) { guard_kinds(s, params[i].guard, 0) } else { 0 };
     tested = tested || want != 0;
     if (want != 0 && (kind & ~want) != 0) {
       mark = 0;
     }
     if (want != 0 && (kind & want) == 0 && !bad) {
-      var g: GuardNode* = &params[i].guard;
       var text: string = shown(s, arg, kind);
-      var mask: int32 = g->kind + (if (g->or_nil) { GUARD_OR_NIL } else { 0 });
+      var asked: string = type_text(s->prog, s->ast->guard(params[i].guard).ref);
       bad = true;
       if (text.length > 0) {
         var param: string = s->prog->names.text(params[i].name);
-        fault(s, id, "'?' of ? must be ?, not ?", param, who, guard_text(mask), text);
+        fault(s, id, "'?' of ? must be ?, not ?", param, who, asked, text);
       }
     }
   }
-  return guard_kinds(&f.result, MAY_UNKNOWN) | (if (tested && !bad) { mark } else { 0 });
+  return guard_kinds(s, f.result, MAY_UNKNOWN) | (if (tested && !bad) { mark } else { 0 });
 }
 
 @noinline fn call_kind(s: Infer*, id: int32, call: CallNode) -> int32 {
@@ -608,11 +599,11 @@ struct Infer {
   var params: ParamNode* = s->ast->params.data + f.params.first;
   var mark: int32 = s->names.len;
   var want: int32 = s->want;
-  s->want = guard_kinds(&f.result, 0);
+  s->want = guard_kinds(s, f.result, 0);
   for i in 0..f.params.count {
     var held: int32 = MAY_UNKNOWN;
     if (params[i].init < 0) {
-      held = guard_kinds(&params[i].guard, MAY_UNKNOWN);
+      held = guard_kinds(s, params[i].guard, MAY_UNKNOWN);
     }
     bind(s, params[i].name, held);
   }
@@ -620,7 +611,7 @@ struct Infer {
     walk(s, params[i].init);
   }
   for i in 0..f.params.count {
-    s->names.data[mark + i].kind = guard_kinds(&params[i].guard, MAY_UNKNOWN);
+    s->names.data[mark + i].kind = guard_kinds(s, params[i].guard, MAY_UNKNOWN);
   }
   walk(s, f.body);
   s->want = want;
@@ -711,6 +702,13 @@ struct Infer {
       kind = kind | walk(s, t.handler);
     }
     case Import(m): { }
+    case TypeDecl(t): {
+      kind = MAY_NIL;
+    }
+    case Fits(f): {
+      walk(s, f.value);
+      kind = MAY_BOOL;
+    }
     case Check(v): {
       walk(s, v);
       kind = MAY_NIL;

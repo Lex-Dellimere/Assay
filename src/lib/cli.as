@@ -1,8 +1,10 @@
 # reads command line arguments by a spec of option names and defaults
 
-fn strings(args: array) { args.all(fn (arg) { type(arg) == "string" }) }
+type strings = array where it.all(fn (arg) { type(arg) == "string" })
 
-fn options(spec: map) {
+type options = map where is_options(it)
+
+fn is_options(spec: map) {
     fn named(k) {
         return type(k) == "string" and len(k) > 0 and not k.has("=") and not k.starts("-") and
             k != "rest"

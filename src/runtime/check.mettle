@@ -14,7 +14,7 @@ import "vm";
 const CASES: int32 = 240;
 const CALL_FUEL: int64 = 200000;
 const CHECK_DEPTH: int32 = 1000;
-const GUARD_CHAIN: int32 = 4;
+const GUARD_CHAIN: int32 = 8;
 
 // What trying a function came to: it has a parameter with no small values, it ran, or it
 // stopped at a limit or at a need for the world outside.
@@ -97,38 +97,43 @@ fn probe(ck: Checker*, f: Value, args: Value*, argc: int32) -> bool {
   return vm_call(ck->vm, f, args, argc);
 }
 
-// Fills the array `out` with the small values a guard lets through. A guard by name starts
-// from the values of the guard on its own parameter and keeps the ones it gives true for.
-fn candidates(ck: Checker*, code: int32, out: int32, depth: int32) -> bool {
+// True when the hidden function in global `slot` gives true for a value.
+fn passes(ck: Checker*, slot: int32, v: Value) -> bool {
+  var test: Value = ck->vm->globals[slot];
+  var arg: Value = v;
+  return is_fun(test) && probe(ck, test, &arg, 1) && is_true(ck->vm->result);
+}
+
+// Adds to `out` the small values of the type under a name that pass its test.
+fn narrowed(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
   var h = &ck->vm->heap;
-  if (code <= 0 || depth > GUARD_CHAIN) {
-    return false;
-  }
-  if (code < GUARD_BY_NAME) {
-    if (code >= GUARD_OR_NIL) {
-      array_push(h, out, v_nil());
-    }
-    return small_values(h, code & 15, out);
-  }
-  var test: Value = ck->vm->globals[(code - GUARD_BY_NAME) / 2];
-  if (!is_fun(test) || proto_of_fun(ck->vm, test)->arity != 1) {
-    return false;
-  }
   var base: int32 = new_array(h, 0);
   array_push(h, ck->pool, v_obj(base));
-  if (!candidates(ck, proto_of_fun(ck->vm, test)->guards[0], base, depth + 1)) {
+  if (!candidates(ck, t.a, base, depth + 1)) {
     return false;
-  }
-  if ((code - GUARD_BY_NAME) % 2 == 1) {
-    array_push(h, out, v_nil());
   }
   for i in 0..h->objs.data[base].item_len {
     var v: Value = h->objs.data[base].items[i];
-    if (probe(ck, test, &v, 1) && is_true(ck->vm->result)) {
+    if (t.test < 0 || passes(ck, t.test, v)) {
       array_push(h, out, v);
     }
   }
   return true;
+}
+
+// Fills the array `out` with the small values a guard lets through.
+fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
+  var h = &ck->vm->heap;
+  if (ref <= 0 || depth > GUARD_CHAIN) {
+    return false;
+  }
+  if (takes_nil(ref)) {
+    array_push(h, out, v_nil());
+  }
+  if (!is_type(ref)) {
+    return small_values(h, ref & 15, out);
+  }
+  return narrowed(ck, ck->vm->prog->types.data[type_at(ref)], out, depth);
 }
 
 // A copy of an array or map, so that a call cannot change the value the next call gets.
@@ -245,7 +250,7 @@ fn run_claim(ck: Checker*, thunk: Value) {
     return;
   }
   if (try_function(ck, claim, proto->unit, at, true) == TRY_NO_VALUES) {
-    complain(ck, proto->unit, at, "this check needs a guard on each parameter of its function");
+    complain(ck, proto->unit, at, "this check needs a type with small values for each name");
   }
 }
 

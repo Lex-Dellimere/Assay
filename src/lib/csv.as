@@ -2,9 +2,11 @@
 
 let string = import "string"
 
-fn separator(s: str) { len(s) == 1 and s != "\"" and s != "\n" and s != "\r" }
+type separator = str where len(it) == 1 and it != "\"" and it != "\n" and it != "\r"
 
-fn table(rows: array) {
+type table = array where is_table(it)
+
+fn is_table(rows: array) {
     rows.all(fn (row) {
         return type(row) == "array" and row.all(fn (field) { type(field) == "string" })
     })

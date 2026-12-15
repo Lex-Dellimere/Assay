@@ -289,7 +289,7 @@ fn statement(p: Parser*) -> int32 {
   }
   p->word.len = 0;
   p->depth = p->depth + 1;
-  var made: int32 = parse_statement(p);
+  var made: int32 = if (at_type(p)) { parse_type(p, p->depth == 1) } else { parse_statement(p) };
   p->depth = p->depth - 1;
   return made;
 }
@@ -766,23 +766,28 @@ fn guard_kind(text: string) -> int32 {
   return GUARD_USER;
 }
 
-// A kind such as `num` or the name of a function, and a `?` after it to let nil through.
-fn parse_guard(p: Parser*, out: GuardNode*) -> bool {
+// A kind such as `num` or the name of a type, and a `?` after it to let nil through. Returns
+// its place in the guards of the tree, or -1 after an error.
+fn parse_guard(p: Parser*) -> int32 {
   var t: Token = p->cur;
-  out->name = -1;
+  var g: GuardNode;
+  g.name = -1;
+  g.ref = GUARD_NONE;
+  g.line = t.line;
+  g.col = t.col;
   if (accept(p, Tk.TKwNil)) {
-    out->kind = GUARD_NIL;
+    g.kind = GUARD_NIL;
   } else if (accept(p, Tk.TKwFn)) {
-    out->kind = GUARD_FUN;
+    g.kind = GUARD_FUN;
   } else if (accept(p, Tk.TIdent)) {
-    out->kind = guard_kind(lexeme(p->src, t));
-    out->name = name_id(p, t);
+    g.kind = guard_kind(lexeme(p->src, t));
+    g.name = name_id(p, t);
   } else {
-    report_here(p, "expected a guard: a kind such as num, or the name of a function");
-    return false;
+    report_here(p, "expected a type: a kind such as num, or the name of a type");
+    return -1;
   }
-  out->or_nil = accept(p, Tk.TQuestion);
-  return true;
+  g.or_nil = accept(p, Tk.TQuestion);
+  return p->ast->guards.push(g);
 }
 
 fn parse_param(p: Parser*, out: Vec<ParamNode>*) -> bool {
@@ -796,8 +801,12 @@ fn parse_param(p: Parser*, out: Vec<ParamNode>*) -> bool {
   param.line = t.line;
   param.col = t.col;
   param.init = -1;
-  param.guard.kind = GUARD_NONE;
-  if (accept(p, Tk.TColon) && !parse_guard(p, &param.guard)) {
+  param.guard = -1;
+  var typed: bool = accept(p, Tk.TColon);
+  if (typed) {
+    param.guard = parse_guard(p);
+  }
+  if (typed && param.guard < 0) {
     return false;
   }
   if (accept(p, Tk.TAssign)) {
@@ -824,10 +833,11 @@ fn parse_params(p: Parser*, close: Tk, out: Span*) -> bool {
   return ok;
 }
 
-// `(name: guard = default, ...) -> guard { body }` after `fn` and the name.
+// `(name: type = default, ...) -> type { body }` after `fn` and the name.
 fn parse_function(p: Parser*, open: Token) -> int32 {
   var node: FunNode;
-  node.result.kind = GUARD_NONE;
+  node.result = -1;
+  node.tests = 0;
   if (!accept(p, Tk.TLParen)) {
     report_here(p, "expected '(' to start the parameters");
     return -1;
@@ -840,7 +850,8 @@ fn parse_function(p: Parser*, open: Token) -> int32 {
     ok = false;
   }
   if (ok && accept(p, Tk.TArrow)) {
-    ok = parse_guard(p, &node.result);
+    node.result = parse_guard(p);
+    ok = node.result >= 0;
   }
   if (!ok) {
     return -1;
@@ -1382,12 +1393,13 @@ fn at_all(p: Parser*) -> bool {
   return at(p, Tk.TIdent) && lexeme(p->src, p->cur) == "all" && peek_kind(p) == Tk.TIdent;
 }
 
-// `all a: guard, b: guard -> test` is a function that the checker tries on small values.
+// `all a: type, b: type -> test` is a function that the checker tries on small values.
 fn parse_all(p: Parser*) -> int32 {
   var open: Token = p->cur;
   bump(p);
   var node: FunNode;
-  node.result.kind = GUARD_NONE;
+  node.result = -1;
+  node.tests = 0;
   if (!parse_params(p, Tk.TArrow, &node.params)) {
     return -1;
   }
@@ -1540,6 +1552,56 @@ fn parse_spawn(p: Parser*) -> int32 {
     return -1;
   }
   return add(p, Node.Spawn(call), open.line, open.col);
+}
+
+// True at `type name =`, which starts the statement that names a type. `type` is also the
+// name of a built in function, so it is no keyword.
+fn at_type(p: Parser*) -> bool {
+  if (!at(p, Tk.TIdent) || lexeme(p->src, p->cur) != "type") {
+    return false;
+  }
+  var ahead: Lexer = p->lx;
+  var name: Token = lex_next(&ahead);
+  return name.kind == Tk.TIdent && lex_next(&ahead).kind == Tk.TAssign;
+}
+
+fn at_word(p: Parser*, word: string) -> bool {
+  return at(p, Tk.TIdent) && lexeme(p->src, p->cur) == word;
+}
+
+// The type after `type name =` and the test after `where`.
+fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
+  node->test = -1;
+  node->guard = parse_guard(p);
+  if (node->guard < 0) {
+    return false;
+  }
+  if (at_word(p, "where")) {
+    bump(p);
+    node->test = parse_binary(p, OR_LEVEL);
+    return node->test >= 0;
+  }
+  return true;
+}
+
+// `type name = type where test` names a type. `top` is set for a statement of the top level.
+fn parse_type(p: Parser*, top: bool) -> int32 {
+  var open: Token = p->cur;
+  var node: TypeNode;
+  bump(p);
+  node.name = name_id(p, p->cur);
+  node.line = p->cur.line;
+  node.col = p->cur.col;
+  bump(p);
+  bump(p);
+  if (!top) {
+    report(p, open.line, open.col, "a type must stand at the top level of a file");
+    return -1;
+  }
+  if (!parse_type_body(p, &node) || !end_statement(p, "this type")) {
+    return -1;
+  }
+  return add(p, Node.TypeDecl(p->ast->types.push(node)), open.line, open.col);
 }
 
 fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {

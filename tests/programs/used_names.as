@@ -37,13 +37,6 @@ fn make_child() {
 }
 assert(make_child().kind == "base", "Expected a trait name to count as a use")
 
-fn clamp(value) {
-    fn small(n: int) { n < 10 }
-    fn pass(n: small) { n }
-    return pass(value)
-}
-assert(clamp(3) == 3, "Expected a guard name to count as a use")
-
 fn ignore(left, right) { 1 }
 let safe = try error("stop") catch problem { 0 }
 for index, entry in [1] { }

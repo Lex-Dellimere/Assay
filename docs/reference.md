@@ -49,7 +49,7 @@ that is a fault for those kinds is a load error: `"a" + 1`, a call with the wron
 arguments, or a string passed to a parameter guarded `int`. A guard that loading has shown
 to hold is not tested again when the program runs.
 
-The error for an unknown name or guard ends with the closest visible name, as in
+The error for an unknown name or type ends with the closest visible name, as in
 `unknown name 'totl', did you mean 'total'?`. The fault for a missing property, method or
 member of a module ends the same way. A name is close when one letter is wrong, missing, added
 or swapped with its neighbour. A name of six letters or more may differ in two such places.
@@ -201,7 +201,7 @@ A guard says what a parameter or a result must be. It follows the name of a para
 `:`, and the closing parenthesis after `->` for the result.
 
 ```assay
-fn nat(n: int) { n >= 0 }
+type nat = int where it >= 0
 
 fn half(n: num) -> num { n / 2 }
 fn repeat(text: str, times: nat = 2) -> str { text.repeat(times) }
@@ -210,13 +210,14 @@ fn size(text: str?) -> int { when { text == nil -> 0, else -> len(text) } }
 print(half(5), repeat("ab"), size(nil))
 ```
 
-A guard is one of these kinds, or the name of a function:
+A guard is one of these kinds, or the name of a type:
 
 - `num` is a number and `int` a number without a fraction.
 - `str`, `bool`, `array`, `map`, `object`, `fn` and `nil` name the other kinds of value.
 - `any` lets every value through.
-- A function of one argument is a guard when its name stands in a guard's place. The value
-  passes when the function gives `true`. `nat` above is one.
+- `type name = guard where test` at the top level of a file names a type. A value passes
+  when it passes the guard and the test gives `true` for it. The test names the value `it`,
+  and `where test` may be left out. `nat` above is one.
 - `?` after a guard also lets `nil` through, as in `str?`.
 
 A call with an argument that fails its guard is a fault at the call. A result that fails its
@@ -243,8 +244,8 @@ flowchart TB
 - The small values of `bool` are `false` and `true`. Of `int`: 0, 1, -1, 2, 3 and 10. Of
   `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
   `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
-  `["a": 1, "b": "x"]`. A guard by name takes the small values of the guard on its own
-  parameter and keeps those it gives `true` for.
+  `["a": 1, "b": "x"]`. A named type takes the small values of its guard and keeps those its
+  test gives `true` for.
 - A function runs on every combination of its small values, up to 240 calls spread evenly
   over the combinations.
 - A call that ends in a fault fails the check. A call that raises a failure with `error`
@@ -258,7 +259,7 @@ flowchart TB
 program runs.
 
 ```assay
-fn nat(n: int) { n >= 0 }
+type nat = int where it >= 0
 fn fact(n: nat) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
 
 check fact(5) == 120

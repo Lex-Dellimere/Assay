@@ -63,27 +63,51 @@ export struct FieldNode {
   col: int32;
 }
 
-// What a value must be. `kind` is a GUARD number, `name` the function that tests the value
-// for GUARD_USER, and `or_nil` lets nil through as well.
+// What a value must be. `kind` is a GUARD number and `name` the type for GUARD_USER.
+// `or_nil` lets nil through as well. `ref` is the type as the machine reads it.
 export struct GuardNode {
   kind: int32;
   name: int32;
+  ref: int32;
+  line: int32;
+  col: int32;
   or_nil: bool;
 }
 
-// `init` is the default value of the parameter, or -1.
+// `guard` is the guard of the parameter in `Ast.guards` or -1, and `init` its default value
+// or -1.
 export struct ParamNode {
   name: int32;
-  guard: GuardNode;
+  guard: int32;
   init: int32;
   line: int32;
   col: int32;
 }
 
+// `result` is the guard of the result in `Ast.guards`, or -1. `tests` is 0, or 1 plus the
+// type whose test this function runs.
 export struct FunNode {
   params: Span;
   body: int32;
-  result: GuardNode;
+  result: int32;
+  tests: int32;
+}
+
+// A `type` statement: a guard in `Ast.guards` and the test on `it` after `where`, or -1.
+// `index` is its entry in the types of the program, or -1 before it has one.
+export struct TypeNode {
+  name: int32;
+  guard: int32;
+  test: int32;
+  index: int32;
+  line: int32;
+  col: int32;
+}
+
+// True or false: whether the value of a node is of the type `ref`, tests of `where` aside.
+export struct FitsNode {
+  value: int32;
+  ref: int32;
 }
 
 export struct CondNode {
@@ -171,7 +195,9 @@ export enum Node {
   Pattern(PatternNode),
   Block(Span),
   ExprStmt(int32),
-  Spawn(int32)
+  Spawn(int32),
+  TypeDecl(int32),
+  Fits(FitsNode)
 }
 
 export struct Ast {
@@ -183,6 +209,8 @@ export struct Ast {
   params: Vec<ParamNode>;
   arms: Vec<ArmNode>;
   bindings: Vec<BindingNode>;
+  guards: Vec<GuardNode>;
+  types: Vec<TypeNode>;
   names: Interner*;
   strings: Interner*;
   roots: Span;
@@ -191,6 +219,16 @@ export struct Ast {
     this.lines.push(line);
     this.cols.push(col);
     return this.nodes.push(n);
+  }
+
+  // The guard at `i`, or one that lets everything through for -1.
+  method guard(i: int32) -> GuardNode {
+    var none: GuardNode;
+    none.kind = GUARD_NONE;
+    none.name = -1;
+    none.ref = GUARD_NONE;
+    none.or_nil = false;
+    return if (i >= 0) { this.guards.data[i] } else { none };
   }
 
   // Moves a temporary list of node ids into the arena and returns where it landed.

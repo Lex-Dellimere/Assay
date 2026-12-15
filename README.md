@@ -23,7 +23,7 @@ benchmarks.
 `largest` takes an array of numbers and gives the largest one.
 
 ```text
-fn numbers(xs: array) { xs.all(fn (x) { type(x) == "number" }) }
+type numbers = array where it.all(fn (x) { type(x) == "number" })
 
 fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
 
@@ -45,7 +45,7 @@ largest.as:3:43: error: index -1 is out of range (it is empty)
 A guard that keeps the empty array out makes the claim true, and the program prints 9.
 
 ```assay
-fn numbers(xs: array) { len(xs) > 0 and xs.all(fn (x) { type(x) == "number" }) }
+type numbers = array where len(it) > 0 and it.all(fn (x) { type(x) == "number" })
 
 fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
 

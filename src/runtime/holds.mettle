@@ -1,0 +1,22 @@
+// Tests a value against a type of the program, the tests after `where` aside.
+import "../compile/bytecode";
+import "heap";
+import "value";
+
+const MAX_DEPTH: int32 = 100;
+
+// True when the value is of the type a guard names. A value nested deeper than 100 levels
+// is of no type.
+@noinline export fn type_holds(p: Program*, h: Heap*, v: Value, ref: int32, depth: int32) -> bool {
+  if (!is_type(ref)) {
+    return kind_holds(h, v, ref);
+  }
+  if (is_nil(v) && takes_nil(ref)) {
+    return true;
+  }
+  var t: TypeDef = p->types.data[type_at(ref)];
+  if (depth > MAX_DEPTH) {
+    return false;
+  }
+  return type_holds(p, h, v, t.a, depth + 1);
+}

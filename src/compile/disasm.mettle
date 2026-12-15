@@ -54,10 +54,13 @@ fn operand_text(p: Program*, inst: Inst) -> string {
       return "slot {inst.b} or to {inst.a}";
     }
     case Op.Guard: {
-      return "slot {inst.a} is {guard_text(inst.b)}";
+      return "slot {inst.a} is {type_text(p, inst.b)}";
     }
     case Op.GuardTest: {
-      return "slot {inst.a} by {p->names.text(inst.b)}";
+      return "slot {inst.a} by {type_text(p, inst.b)}";
+    }
+    case Op.Fits: {
+      return "is {type_text(p, inst.b)}";
     }
     case Op.LoadUp:
     case Op.StoreUp:
@@ -116,7 +119,7 @@ fn operand_text(p: Program*, inst: Inst) -> string {
       return "slot {inst.c} < {inst.b} or to {inst.a}";
     }
     case Op.GuardReturn: {
-      return "is {guard_text(inst.b)}";
+      return "is {type_text(p, inst.b)}";
     }
     case Op.LoadLocal2: {
       return "slots {inst.a} and {inst.b}";

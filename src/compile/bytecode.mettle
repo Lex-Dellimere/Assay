@@ -20,7 +20,7 @@ export enum Op {
   ForEach, ForPairs, ForRange, NextEach, NextPairs, NextRange, TryEnter, TryLeave,
   DryEnter, DryLeave, PhaseJump, AddCheck, CheckEq, Skip,
   CallFn, Return, Import, SetModule,
-  Guard, GuardTest,
+  Guard, GuardTest, Fits,
   SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
   GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
   ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn
@@ -50,10 +50,30 @@ export struct UpvalDesc {
   index: int32;
 }
 
-// A guard on a parameter or result, as the checker reads it: a kind mask, GUARD_BY_NAME plus
-// twice the global slot of the testing function plus 1 when nil passes, or GUARD_OPAQUE.
-export const GUARD_BY_NAME: int32 = 65536;
-export const GUARD_OPAQUE: int32 = -1;
+// A guard as the machine reads it: a kind mask, or GUARD_TYPE plus twice the entry of a type
+// in the table of the program, plus 1 when nil passes.
+export const GUARD_TYPE: int32 = 65536;
+
+// A type of the table: the type `a` with a name and, when `tested`, a test of its own.
+// `name` is its text for messages. `maker` is the name of the hidden function that runs its
+// tests and `test` the global slot of that function, each -1 for a type the machine tests by
+// itself. `kinds` is what a value of the type can be, in the bits of the kind pass. A value
+// of a `steady` type stays of that type for good. `at` is where its unit `unit` wrote it.
+export const TYPE_NAMED: int32 = 0;
+
+export struct TypeDef {
+  form: int32;
+  name: int32;
+  a: int32;
+  b: int32;
+  maker: int32;
+  test: int32;
+  kinds: int32;
+  at: int32;
+  unit: int32;
+  tested: bool;
+  steady: bool;
+}
 
 // `guards` holds a guard for each parameter, then the guard of the result. `guarded` is set
 // when a call has to test the kind of an argument. `kernel` is 0, or 1 plus the index of the
@@ -215,12 +235,15 @@ export struct Program {
   global_names: Vec<int32>;
   global_vars: Vec<bool>;
   checked: Vec<CheckedFn>;
+  types: Vec<TypeDef>;
+  session_types: int32;
+  session: bool;
   kernels: KernelSet;
   global_count: int32;
   builtin_count: int32;
 }
 
-const OP_NAMES: string[102] = [
+const OP_NAMES: string[103] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
@@ -235,7 +258,7 @@ const OP_NAMES: string[102] = [
   "ForEach", "ForPairs", "ForRange", "NextEach", "NextPairs", "NextRange", "TryEnter", "TryLeave",
   "DryEnter", "DryLeave", "PhaseJump", "AddCheck", "CheckEq", "Skip",
   "CallFn", "Return", "Import", "SetModule",
-  "Guard", "GuardTest",
+  "Guard", "GuardTest", "Fits",
   "SetLocal", "SetUp", "SetGlobal", "AddInt", "SubInt", "LtInt", "LeInt", "GtInt", "GeInt",
   "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
   "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
@@ -330,6 +353,29 @@ export fn member_find(p: Program*, module: int32, name: string) -> int32 {
     }
   }
   return -1;
+}
+
+export fn is_type(ref: int32) -> bool = ref >= GUARD_TYPE;
+
+// The entry of a type that a guard names. Call it only when `is_type` holds.
+export fn type_at(ref: int32) -> int32 = (ref - GUARD_TYPE) / 2;
+
+export fn type_ref(index: int32, or_nil: bool) -> int32 {
+  return GUARD_TYPE + index * 2 + (if (or_nil) { 1 } else { 0 });
+}
+
+// True when nil passes the guard.
+export fn takes_nil(ref: int32) -> bool {
+  return if (is_type(ref)) { ref % 2 == 1 } else { ref >= GUARD_OR_NIL };
+}
+
+// The words for a guard in messages: "num", "nat" or "nil or nat".
+export fn type_text(p: Program*, ref: int32) -> string {
+  if (!is_type(ref)) {
+    return guard_text(ref);
+  }
+  var name: string = p->names.text(p->types.data[type_at(ref)].name);
+  return if (takes_nil(ref)) { "nil or {name}" } else { name };
 }
 
 // Name of a native for messages: `push` of the module `array` is `array.push`.

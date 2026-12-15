@@ -4,8 +4,8 @@ let locked = 0, unlocked = 1
 let coin = 0, push = 1
 let state_names = ["locked", "unlocked"], event_names = ["coin", "push"]
 
-fn is_state(s: int) { s == locked or s == unlocked }
-fn is_event(e: int) { e == coin or e == push }
+type is_state = int where it == locked or it == unlocked
+type is_event = int where it == coin or it == push
 
 fn step(s: is_state, e: is_event) -> is_state {
     when {

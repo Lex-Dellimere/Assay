@@ -1,6 +1,6 @@
 # prints the first ten Fibonacci numbers
 
-fn nat(n: int) { n >= 0 }
+type nat = int where it >= 0
 
 fn fib(n: nat) -> nat {
     when {

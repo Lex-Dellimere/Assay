@@ -1,6 +1,6 @@
 # a guard keeps the empty list out, so the division is always by a count above zero
 
-fn numbers(xs: array) { len(xs) > 0 and xs.all(fn (x) { type(x) == "number" }) }
+type numbers = array where len(it) > 0 and it.all(fn (x) { type(x) == "number" })
 
 fn average(xs: numbers) -> num { xs.fold(fn (sum, x) { sum + x }, 0) / len(xs) }
 

@@ -157,7 +157,9 @@ fn whole_port(v) { v == nil or type(v) == "number" and v == (v | 0) and v >= 0 a
 
 fn strings(items: array) -> bool { items.all(fn (v) { type(v) == "string" }) }
 
-fn valid(parts: map) -> bool {
+type valid = map where is_valid(it)
+
+fn is_valid(parts: map) -> bool {
     let query = parts["query"]
     let pairs = maybe(query, "map") and (query == nil or strings(query.keys()) and strings(
         query.values()

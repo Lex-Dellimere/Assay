@@ -584,17 +584,19 @@ fn value(s: Scan*, id: int32, d: int32) -> int32 {
 // True for a function whose guards allow a kernel: up to 8 parameters that are `num` or
 // `int` with no default, and a result that is free, `num` or `int`.
 fn has_kernel_guards(s: Scan*, f: FunNode) -> bool {
-  var free: bool = f.result.kind == GUARD_NONE || f.result.kind == GUARD_ANY;
-  if (f.params.count > MAX_PARAMS || f.result.or_nil) {
+  var result: GuardNode = s->ast->guard(f.result);
+  var free: bool = result.kind == GUARD_NONE || result.kind == GUARD_ANY;
+  if (f.params.count > MAX_PARAMS || result.or_nil) {
     return false;
   }
-  if (!free && f.result.kind != GUARD_NUM && f.result.kind != GUARD_INT) {
+  if (!free && result.kind != GUARD_NUM && result.kind != GUARD_INT) {
     return false;
   }
   for i in 0..f.params.count {
     var p: ParamNode = s->ast->params.data[f.params.first + i];
-    var numeric: bool = p.guard.kind == GUARD_NUM || p.guard.kind == GUARD_INT;
-    if (!numeric || p.guard.or_nil || p.init >= 0) {
+    var g: GuardNode = s->ast->guard(p.guard);
+    var numeric: bool = g.kind == GUARD_NUM || g.kind == GUARD_INT;
+    if (!numeric || g.or_nil || p.init >= 0) {
       return false;
     }
   }
@@ -634,7 +636,8 @@ fn walk_fun(s: Scan*, fi: int32) -> bool {
   s->now = fi;
   for i in 0..f.params.count {
     var p: ParamNode = s->ast->params.data[f.params.first + i];
-    declare(s, p.name, if (p.guard.kind == GUARD_INT) { K_WHOLE } else { K_NUM }, true);
+    var whole: bool = s->ast->guard(p.guard).kind == GUARD_INT;
+    declare(s, p.name, if (whole) { K_WHOLE } else { K_NUM }, true);
   }
   var k: int32 = value(s, f.body, 0);
   s->funs.data[fi].slots = s->slots;
@@ -656,7 +659,7 @@ fn add_candidates(s: Scan*) {
           fun.top = i;
           fun.params = f.params;
           fun.body = f.body;
-          fun.result = f.result.kind;
+          fun.result = s->ast->guard(f.result).kind;
           fun.ok = true;
           s->fun_of.data[i] = s->funs.push(fun);
         }
