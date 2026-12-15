@@ -1,6 +1,6 @@
 # a trait is looked up when a property is read, so objects share its methods
 
-let Seq = new nil {
+let seq = new nil {
     next: fn () {
         let x = self.curr
 
@@ -10,14 +10,14 @@ let Seq = new nil {
     }
 }
 
-fn makeSeq(initial, step) {
-    new Seq {
+fn make_seq(initial, step) {
+    new seq {
         curr: initial,
         s: step
     }
 }
 
-let iota = makeSeq(0, 1)
+let iota = make_seq(0, 1)
 
 assert(iota.next() == 0, "Expected 0")
 assert(iota.next() == 1, "Expected 1")

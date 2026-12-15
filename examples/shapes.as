@@ -1,11 +1,11 @@
 # objects look up missing properties through their trait
 
-let Shape = new nil {
+let shape = new nil {
     sides: 0,
     describe: fn () { self.sides }
 }
-let Square = new Shape { sides: 4 }
-let Triangle = new Shape { sides: 3 }
+let square = new shape { sides: 4 }
+let triangle = new shape { sides: 3 }
 
-print("square has {Square.describe()} sides")
-print("triangle has {Triangle.describe()} sides")
+print("square has {square.describe()} sides")
+print("triangle has {triangle.describe()} sides")

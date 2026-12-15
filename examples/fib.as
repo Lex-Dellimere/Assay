@@ -1,4 +1,4 @@
-# prints the first ten Fibonacci numbers
+# prints the first ten fibonacci numbers
 
 type nat = int where it >= 0
 

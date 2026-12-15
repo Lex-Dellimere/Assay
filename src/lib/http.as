@@ -1,4 +1,4 @@
-# makes and answers HTTP/1.1 requests over net
+# makes and answers http/1.1 requests over net
 
 let net = import "net", url = import "url"
 

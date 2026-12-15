@@ -21,8 +21,8 @@ assert(px == 5 and py == 6, "Expected the keys of a map under other names")
 let { gone } = ["gone": nil]
 assert(gone == nil, "Expected a key that holds nil to count as there")
 
-let Shape = new nil { sides: 0, name: "shape" }
-let { sides, name: kind } = new Shape { sides: 4 }
+let shape = new nil { sides: 0, name: "shape" }
+let { sides, name: kind } = new shape { sides: 4 }
 assert(sides == 4 and kind == "shape", "Expected a property of a trait")
 
 let row = [7, new nil { name: "ann", tags: ["a", "b"] }, ["at": [8, 9]]]

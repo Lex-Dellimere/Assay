@@ -32,8 +32,8 @@ fn last_of(items) {
 assert(last_of([4, 5]) == 5, "Expected an assigned var that is read to load")
 
 fn make_child() {
-    let Base = new nil { kind: "base" }
-    return new Base { }
+    let base = new nil { kind: "base" }
+    return new base { }
 }
 assert(make_child().kind == "base", "Expected a trait name to count as a use")
 

@@ -1,4 +1,4 @@
-# draws the Mandelbrot set as text. escape only computes with numbers, so it runs as machine code
+# draws the mandelbrot set as text. escape only computes with numbers, so it runs as machine code
 
 fn escape(x: num, y: num, limit: int) -> int {
     var a = 0, b = 0, steps = 0

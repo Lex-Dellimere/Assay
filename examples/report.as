@@ -1,4 +1,4 @@
-# reads sales as CSV text, keeps the rows whose code fits a pattern and prints a total a region
+# reads sales as csv text, keeps the rows whose code fits a pattern and prints a total a region
 
 let csv = import "csv", regex = import "regex"
 

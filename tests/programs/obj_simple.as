@@ -5,7 +5,7 @@ let bar = new nil {
     b: 3
 }
 
-let A = bar.a
-let B = bar.b
+let a = bar.a
+let b = bar.b
 
-assert(A != B, "Expected A neq B")
+assert(a != b, "Expected A neq B")
