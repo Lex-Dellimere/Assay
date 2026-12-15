@@ -429,11 +429,11 @@ An object has named properties, fixed when it is made, and a trait.
   cannot be set through `o`.
 
 ```assay
-let Shape = new nil {
+let shape = new nil {
     sides: 0,
     describe: fn () { "{self.name} with {self.sides} sides" }
 }
-let square = new Shape { name: "square", sides: 4 }
+let square = new shape { name: "square", sides: 4 }
 square.sides += 0
 print(square.describe())
 ```
