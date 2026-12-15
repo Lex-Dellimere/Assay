@@ -13,7 +13,7 @@ collector and provides the same luxuries as [mettle](https://github.com/The-Mett
 a programmable AST, reflection and so on. The language there for does not depend on libc or any other component other than mettle, and mettle has no dependencies. What I write with assay are system scripts, rule sets (firewalls, config...), program verifications, and general netcode. Once the basic implementation is complete I will be orienting this language towards the general embedded space as an addition to mettle and using it as a protocol to be executed by mettle. This means the how i use Assay will be with it embedded within mettle code much like Lua to C.
 
 # Coming Soon
-A few things are left implement. Types `[T]`, `choices`, `when` over subjects with every case required, `where` and `gives` on functions, required types, and a more intelligent check pass. Records inside records and sizes taken from an earlier field. `Namespaces`, `lazy`, `static`, and the collector module, macros, and replacing `objects` with `records`. Then a fixed tier that allocates nothing, description and implementation files, pointers into simulated memory, and `assay build`
+A few things are left implement. Types `[T]`, choices without numbers (`type state = locked | unlocked`), `when` over subjects with every case required, `where` and `gives` on functions, required types, and a more intelligent check pass. `Namespaces`, `lazy`, `static`, and the collector module, macros, and replacing `objects` with `records`. Then a fixed tier that allocates nothing, with types defined from bits, regions and `once` for cleanup, description and implementation files, pointers into simulated memory, and `assay build`
 
 ## Build
 
@@ -81,7 +81,9 @@ print(header.size, header.decode(wire).seq)
 
 Before the program runs the loader proves that decoding an encoded header gives it back, and
 that empty, short, long and corrupt bytes give a failure and never a fault.
-[examples/packet.as](examples/packet.as) builds a game packet from a header.
+[examples/packet.as](examples/packet.as) builds a game packet from a header, and
+[examples/frame.as](examples/frame.as) reads frames whose body length comes from the header and
+whose crc is checked by a `where` on the frame.
 
 ## Benchmarks
 
