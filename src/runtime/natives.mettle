@@ -43,7 +43,7 @@ fn whole_add(out: Vec<uint8>*, x: float64) {
   bytes_add(out, &digits[at], (int64)(24 - at));
 }
 
-fn show_quoted(text: string, out: Vec<uint8>*) {
+export fn show_quoted(text: string, out: Vec<uint8>*) {
   out->push('"');
   for i in 0..text.length {
     if (text[i] == '"' || text[i] == '\\') {

@@ -127,7 +127,7 @@ fn main() -> int32 {
   t_eq("functions the checker reads", (int64)prog.checked.len, 2);
 
   var args: Program;
-  build("def f = fun (a: int, b: ?str = nil, c = 3): bool -> true;", &args);
+  build("def f = fun (a: int, b: ?str = nil, c = 3): bool -> c;", &args);
   var f = &args.protos.data[0];
   t_eq("arity", (int64)f->arity, 3);
   t_eq("required", (int64)f->required, 1);

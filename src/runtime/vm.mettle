@@ -1470,7 +1470,7 @@ fn run_loop(vm: Vm*) -> bool {
           if (inst->a > proto->arity || inst->a < proto->required) {
             return arity_fail(vm, inst, proto);
           }
-          if (proto->guarded) {
+          if (proto->guarded && inst->b == 0) {
             for i in 0..inst->a {
               var want: int32 = proto->guards[i];
               var v: Value = callee[2 + i];

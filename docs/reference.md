@@ -44,6 +44,11 @@ Loading reads the file and every module it imports. An unknown name, a name defi
 name that is never used, an assignment to a constant and an import that leads back to its own
 file are errors here, before any line runs.
 
+Loading also works out the kind of each value it can, from literals and guards. An operation
+that is a fault for those kinds is a load error: `"a" + 1`, a call with the wrong number of
+arguments, or a string passed to a parameter guarded `int`. A guard that loading has shown
+to hold is not tested again when the program runs.
+
 The error for an unknown name or guard ends with the closest visible name, as in
 `unknown name 'totl', did you mean 'total'?`. The fault for a missing property, method or
 member of a module ends the same way. A name is close when one letter is wrong, missing, added
