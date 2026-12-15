@@ -106,6 +106,17 @@ fn main() -> int32 {
   t_ok("escaped string", nth("\"a\\tb\"", 0).escaped);
   t_ok("plain string", !nth("\"abc\"", 0).escaped);
   kind_is("unterminated string", "\"abc", Tk.TError);
+  kind_is("string with a value", "\"a\\(1)b\"", Tk.TInterp);
+  t_eq("string with a value is one token", (int64)nth("\"a\\(1)b\" 7", 0).len, 6);
+  t_ok("token after a string with a value", nth("\"a\\(1)b\" 7", 1).kind == Tk.TInt);
+  kind_is("string inside a value", "\"a\\(\")\")b\"", Tk.TInterp);
+  kind_is("parentheses inside a value", "\"\\((1) + (2))\"", Tk.TInterp);
+  kind_is("backslash before a parenthesis", "\"a\\\\(1)\"", Tk.TStr);
+  var open: Token = nth("x \"ab\\(1 + 2\"", 1);
+  t_ok("value that never closes", open.kind == Tk.TError && open.value == 3);
+  t_eq("column of the value that never closes", (int64)open.col, 6);
+  var stray: Token = nth("\"a\\(@)\"", 0);
+  t_ok("bad byte inside a value", stray.kind == Tk.TError && stray.value == 0);
 
   t_ok("comment skipped", nth("`note` 7", 0).kind == Tk.TInt);
   t_ok("two comments", nth("`a` `b` x", 0).kind == Tk.TIdent);

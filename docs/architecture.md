@@ -51,6 +51,10 @@ operands and the source line and column.
 - A name found in an enclosing function becomes an upvalue. When a block ends, an instruction
   closes the upvalues of the names a closure captured there, so each pass of a loop has its
   own.
+- A string with `\(expr)` parts compiles to its parts in order and one instruction that joins
+  their texts in one block.
+- A pattern compiles to one instruction that puts the items of an array on the stack, or one
+  instruction for each name it reads from an object or a map, and a store for each name.
 - A `for` loop has one instruction at its head that takes the first item or leaves, and one at
   its end that takes the next item and jumps back.
 - Three passes merge pairs of instructions that no jump lands between. A local and a constant

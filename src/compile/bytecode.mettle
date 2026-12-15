@@ -11,6 +11,7 @@ export enum Op {
   LoadLocal, StoreLocal, ClearLocal, LoadUp, StoreUp,
   LoadGlobal, StoreGlobal, Close,
   Closure, MakeArray, MakeMap, MakeObject,
+  Join, Unpack, Field,
   GetProp, SetProp, GetItem, SetItem,
   Add, Sub, Mul, Div, Mod, BitAnd, BitXor, BitOr, Shl, Shr,
   Lt, Le, Gt, Ge, Eq, Ne,
@@ -176,12 +177,13 @@ export struct Program {
   builtin_count: int32;
 }
 
-const OP_NAMES: string[99] = [
+const OP_NAMES: string[102] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
   "LoadGlobal", "StoreGlobal", "Close",
   "Closure", "MakeArray", "MakeMap", "MakeObject",
+  "Join", "Unpack", "Field",
   "GetProp", "SetProp", "GetItem", "SetItem",
   "Add", "Sub", "Mul", "Div", "Mod", "BitAnd", "BitXor", "BitOr", "Shl", "Shr",
   "Lt", "Le", "Gt", "Ge", "Eq", "Ne",

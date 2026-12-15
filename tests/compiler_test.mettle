@@ -53,6 +53,11 @@ fn main() -> int32 {
   compiles("compound assign to a property", "def o = new nil {{ n: 1 }; o.n += 1;");
   compiles("compound assign to an item", "def a = [1]; a[0] *= 2;");
   compiles("two blocks define one name", "{{ def x = 1; x; } {{ def x = 2; x; }");
+  compiles("definition as a cond arm of the top level", "cond {{ true: def x = 1; } x;");
+  compiles("array pattern", "def [a, b] = [1, 2]; var [c, ...d] = [a, b]; c = #d;");
+  compiles("object pattern", "def {{x, y: z} = [\"x\": 1, \"y\": 2]; x + z;");
+  compiles("nested pattern", "def f = fun (v) -> {{ def [a, {{b: [c]}] = v; ret a + c; };");
+  compiles("pattern names in a later function", "def f = fun () -> a + b; def [a, b] = [1, 2];");
   compiles("two loops define one name", "for (x in [1]) {{ } for (x in [2]) {{ }");
   compiles("caught error name", "def r = try 1 catch (e) e.message;");
   compiles("built in module", "def m = import \"array\";");
@@ -83,6 +88,18 @@ fn main() -> int32 {
   rejects("name hides a built in", "def printf = 3;");
   rejects("name defined twice", "def x = 1; def x = 2;");
   rejects("name used after its block", "{{ def x = 1; x; } x;");
+  rejects("name defined twice through a cond arm", "def x = 1; cond {{ true: def x = 2; }");
+  rejects("name defined again after a cond arm", "cond {{ true: def x = 1; } def x = 2;");
+  rejects("pattern defines a name twice", "def [a, a] = [1, 2];");
+  rejects("pattern hides a name", "def a = 1; def f = fun (v) -> {{ def {{a} = v; };");
+  rejects("pattern hides a built in", "def [str] = [1];");
+  rejects("assign to a constant of a pattern", "def [a, b] = [1, 2]; a = 3;");
+  rejects("pattern name inside its own value", "def f = fun () -> {{ def [a, b] = [1, a]; };");
+  rejects("rest before the end of a pattern", "def [...a, b] = [1, 2];");
+  rejects("two dots in a pattern", "def [a, ..b] = [1, 2];");
+  rejects("rest in an object pattern", "def {{a, ...b} = [:];");
+  rejects("literal in a pattern", "def [a, 1] = [1, 1];");
+  rejects("pattern without a value", "def [a, b];");
   rejects("loop name used after the loop", "for (x in [1]) {{ } x;");
   rejects("name used before its definition", "def y = x; def x = 1;");
   rejects("value that reads its own name", "def f = fun () -> {{ def x = x; };");
@@ -92,6 +109,9 @@ fn main() -> int32 {
   rejects("var that never changes", "{{ var x = 1; x; }");
   rejects("function that only calls itself", "{{ def f = fun () -> f(); }");
   rejects("syntax error", "def = ;");
+  rejects("value in a string that never closes", "def s = \"a \\(1\";");
+  rejects("two values in one place of a string", "def s = \"a \\(1 2)\";");
+  rejects("value in a module name", "def m = import \"ma\\(1)th\";");
   rejects("break outside a loop", "break;");
   rejects("check inside a function", "def f = fun () -> {{ check true; };");
   rejects("missing module", "def m = import \"no/such/module\";");
@@ -198,6 +218,17 @@ fn main() -> int32 {
   build("check 1 == 1; check true;", &claims);
   t_eq("a check is a function", (int64)claims.protos.len, 3);
   t_eq("an equality check shows both sides", count_op(&claims, Op.CheckEq), 1);
+
+  var joined: Program;
+  build("def n = 1; def s = \"a \\(n) b \\(n + 1)\";", &joined);
+  t_eq("a string with values joins its parts once", count_op(&joined, Op.Join), 1);
+  t_eq("the parts are not added", count_op(&joined, Op.Add), 0);
+
+  var taken: Program;
+  build("def [a, [b, ...c], {{d, e: f}] = [1, [2], [\"d\": 3, \"e\": 4]];", &taken);
+  t_eq("one instruction for each array pattern", count_op(&taken, Op.Unpack), 2);
+  t_eq("one instruction for each name of an object pattern", count_op(&taken, Op.Field), 2);
+  t_eq("a pattern at the top level defines globals", (int64)taken.global_count, 5);
 
   var arms: Program;
   build("def r = cond {{ true: 1 }; def s = cond {{ true: 1, else: 2 };", &arms);

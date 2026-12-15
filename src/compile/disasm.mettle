@@ -67,6 +67,8 @@ fn operand_text(p: Program*, inst: Inst) -> string {
     case Op.Closure: {
       return "proto {inst.a}";
     }
+    case Op.Join:
+    case Op.Unpack:
     case Op.MakeArray: {
       return "{inst.a} items";
     }
@@ -82,6 +84,7 @@ fn operand_text(p: Program*, inst: Inst) -> string {
     }
     case Op.GetProp:
     case Op.GetMethod:
+    case Op.Field:
     case Op.SetProp: {
       return "{p->names.text(inst.a)} cache {inst.b}";
     }

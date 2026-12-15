@@ -150,6 +150,7 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     case Op.LoadGlobal:
     case Op.Closure:
     case Op.GetMethod:
+    case Op.Field:
     case Op.NoArm: {
       return 1;
     }
@@ -157,11 +158,15 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     case Op.Import: {
       return 2;
     }
+    case Op.Join:
     case Op.MakeArray: {
       return 1 - a;
     }
     case Op.MakeMap: {
       return 1 - 2 * a;
+    }
+    case Op.Unpack: {
+      return a - 1;
     }
     case Op.MakeObject: {
       return -c->prog->shapes.count(a);
@@ -1030,6 +1035,66 @@ fn declare_watched(c: Compiler*, at: int32, name: int32, constant: bool) -> int3
   return slot;
 }
 
+// The entry of a name the top level defines. A definition that is the whole arm of a cond
+// was not seen when the names of the top level were collected, so it is added here. A name
+// that has its value already is defined twice, unless a piece of a session before this one
+// defined it.
+@noinline fn root_entry(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
+  var fs: FuncState* = cur(c);
+  var li: int32 = find_local(fs, name);
+  if (li < 0 || (fs->locals.data[li].ready && fs->locals.data[li].line > 0)) {
+    declare(c, at, name, constant);
+    li = fs->locals.len - 1;
+  }
+  fs->locals.data[li].line = place_line(at);
+  return li;
+}
+
+// Takes the value on top of the stack apart and defines the names of a pattern. A value that
+// does not fit is a fault. Unpack leaves the items of an array with the first on top, and
+// Field leaves a property or key above its object or map.
+@noinline fn compile_pattern(c: Compiler*, id: int32, constant: bool) {
+  var at: int32 = place_of(c, id);
+  var fs: FuncState* = cur(c);
+  var node: Node = c->ast->nodes.data[id];
+  match (node) {
+    case Name(name): {
+      if (fs->top && fs->block == 0) {
+        var li: int32 = root_entry(c, at, name, constant);
+        fs->locals.data[li].ready = true;
+        emit(c, Op.StoreGlobal, fs->locals.data[li].slot, 0, at);
+      } else {
+        var slot: int32 = declare(c, at, name, constant);
+        emit(c, Op.StoreLocal, slot, 0, at);
+      }
+      emit(c, Op.Pop, 0, 0, at);
+    }
+    case Pattern(pat): {
+      var strings: Interner* = &c->prog->strings;
+      var rest: int32 = if (pat.rest >= 0) { 1 } else { 0 };
+      if (!pat.keyed) {
+        emit(c, Op.Unpack, pat.fields.count + rest, rest, at);
+      }
+      for i in 0..pat.fields.count {
+        var f: FieldNode = c->ast->fields.data[pat.fields.first + i];
+        if (pat.keyed) {
+          var key: int32 = strings->intern(name_text(c, f.name));
+          var take: int32 = emit(c, Op.Field, f.name, new_cache(c), place(f.line, f.col));
+          fs->code.data[take].c = key;
+        }
+        compile_pattern(c, f.value, constant);
+      }
+      if (pat.rest >= 0) {
+        compile_pattern(c, pat.rest, constant);
+      }
+      if (pat.keyed) {
+        emit(c, Op.Pop, 0, 0, at);
+      }
+    }
+    default: { }
+  }
+}
+
 // A name is visible inside its own value only when that value is inert, so a function can
 // call itself. A name of the top level was defined before the unit was compiled.
 fn compile_def(c: Compiler*, id: int32, bindings: Span) {
@@ -1038,10 +1103,15 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
   for i in 0..bindings.count {
     var b: BindingNode = c->ast->bindings.data[bindings.first + i];
     var at: int32 = place(b.line, b.col);
+    if (b.name < 0) {
+      expr(c, b.init);
+      compile_pattern(c, b.pattern, b.constant);
+      continue;
+    }
     var early: bool = is_inert(c, b.init);
     var slot = -1;
     if (outer) {
-      var li: int32 = find_local(fs, b.name);
+      var li: int32 = root_entry(c, at, b.name, b.constant);
       slot = fs->locals.data[li].slot;
       fs->locals.data[li].ready = early;
       var own: bool = c->module < 0 || c->module >= c->prog->builtin_count;
@@ -1590,6 +1660,12 @@ fn expr(c: Compiler*, id: int32) {
     case StrLit(s): {
       emit(c, Op.PushConst, c->prog->consts.push(v_str(s)), 0, at);
     }
+    case Interp(parts): {
+      for i in 0..parts.count {
+        expr(c, c->ast->links.data[parts.first + i]);
+      }
+      emit(c, Op.Join, parts.count, 0, at);
+    }
     case Name(name): {
       compile_name(c, id, name);
     }
@@ -1768,24 +1844,43 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
   patch(c, done);
 }
 
+// Defines the names of a pattern of the top level before its statement is compiled.
+@noinline fn declare_root(c: Compiler*, id: int32, constant: bool, keep: bool) {
+  var top: FuncState* = cur(c);
+  var node: Node = c->ast->nodes.data[id];
+  match (node) {
+    case Name(name): {
+      var li: int32 = find_local(top, name);
+      if (li < 0 || !keep) {
+        declare(c, place_of(c, id), name, constant);
+        li = top->locals.len - 1;
+      }
+      top->locals.data[li].ready = false;
+      top->locals.data[li].constant = constant;
+      top->locals.data[li].line = c->ast->lines.data[id];
+    }
+    case Pattern(pat): {
+      for i in 0..pat.fields.count {
+        declare_root(c, c->ast->fields.data[pat.fields.first + i].value, constant, keep);
+      }
+      if (pat.rest >= 0) {
+        declare_root(c, pat.rest, constant, keep);
+      }
+    }
+    default: { }
+  }
+}
+
 // Defines the names of the top level before any code is compiled, so that a function can
 // use a name that a later statement defines.
 fn declare_roots(c: Compiler*, keep: bool) {
-  var top: FuncState* = cur(c);
   for i in 0..c->ast->roots.count {
     var node: Node = c->ast->nodes.data[c->ast->links.data[c->ast->roots.first + i]];
     match (node) {
       case Def(bindings): {
         for k in 0..bindings.count {
           var b: BindingNode = c->ast->bindings.data[bindings.first + k];
-          var li: int32 = find_local(top, b.name);
-          if (li < 0 || !keep) {
-            declare(c, place(b.line, b.col), b.name, b.constant);
-            li = top->locals.len - 1;
-          }
-          top->locals.data[li].ready = false;
-          top->locals.data[li].constant = b.constant;
-          top->locals.data[li].line = b.line;
+          declare_root(c, b.pattern, b.constant, keep);
         }
       }
       default: { }

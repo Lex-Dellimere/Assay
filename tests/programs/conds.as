@@ -25,3 +25,12 @@ cond {
 }
 
 assert(test2 == 1, "Expected 1");
+
+cond { a > 0: def from_arm = a + 1; }
+cond { a < 0: def never = 0; }
+assert(from_arm == 2, "Expected a definition that is the whole arm of a cond");
+def in_fun = fun (n) -> {
+    cond { n > 0: def seen = n; }
+    ret seen;
+};
+assert(in_fun(3) == 3 && ?in_fun(0), "Expected the same in a function");

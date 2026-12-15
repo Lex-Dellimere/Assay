@@ -36,6 +36,10 @@ struct Parser {
     report(p, p->cur.line, p->cur.col - 1, "this string has no closing quote or a bad escape");
   } else if (p->cur.kind == Tk.TError && p->cur.value == 2) {
     report(p, p->cur.line, p->cur.col - 1, "this character is not one byte in quotes");
+  } else if (p->cur.kind == Tk.TError && p->cur.value == 3) {
+    report(p, p->cur.line, p->cur.col, "this \\( has no closing ')'");
+  } else if (p->cur.kind == Tk.TError && p->cur.value == 4) {
+    report(p, p->cur.line, p->cur.col, "this code is nested too deeply");
   } else if (p->cur.kind == Tk.TError) {
     report(p, p->cur.line, p->cur.col, "this text is not part of the language");
   } else {
@@ -75,19 +79,26 @@ fn at(p: Parser*, kind: Tk) -> bool {
 }
 
 fn decode_string(p: Parser*, t: Token) -> int32 {
-  var raw: string = lexeme(p->src, t);
+  var used = 0;
+  return decode_text(p, lexeme(p->src, t), &used);
+}
+
+// Interns the text of a string up to its end or its first `\(`, with the escapes replaced.
+// `used` gets the count of bytes read.
+fn decode_text(p: Parser*, raw: string, used: int32*) -> int32 {
   var bytes: Vec<uint8>;
   var i = 0;
-  while ((uint64)i < raw.length) {
+  while ((uint64)i < raw.length && (raw[i] != '\\' || raw[i + 1] != '(')) {
     if (raw[i] == '\\') {
-      var used = 0;
-      bytes.push((uint8)read_escape(raw, i, &used));
-      i = i + used;
+      var step = 0;
+      bytes.push((uint8)read_escape(raw, i, &step));
+      i = i + step;
     } else {
       bytes.push(raw[i]);
       i = i + 1;
     }
   }
+  *used = i;
   var text: string = str_from_bytes((cstring)bytes.data, (int64)bytes.len);
   var id: int32 = p->ast->strings->intern(text);
   bytes.release();
@@ -192,6 +203,59 @@ fn is_literal_token(kind: Tk) -> bool = switch (kind) {
   default: false,
 };
 
+// A string with `\(expr)` parts: the pieces of text and the expressions in order. The lexer
+// is placed on the text of each expression, and after the closing quote at the end.
+fn parse_interp(p: Parser*) -> int32 {
+  var line: int32 = p->cur.line;
+  var col: int32 = p->cur.col;
+  var from: int32 = p->cur.start;
+  var end: int32 = from + p->cur.len;
+  var after_line: int32 = p->lx.line;
+  var after_col: int32 = p->lx.col;
+  var at_line: int32 = line;
+  var at_col: int32 = col;
+  var parts: Vec<int32>;
+  var ok = true;
+  while (ok) {
+    var used = 0;
+    var text: int32 = decode_text(p, str_slice(p->src, (int64)from, (int64)(end - from)), &used);
+    if (used > 0) {
+      parts.push(add(p, Node.StrLit(text), at_line, at_col));
+    }
+    if (from + used >= end) {
+      break;
+    }
+    p->lx.pos = from + used + 2;
+    p->lx.line = at_line;
+    p->lx.col = at_col + used + 2;
+    bump(p);
+    var value: int32 = parse_next(p, true);
+    ok = value >= 0;
+    if (ok && !at(p, Tk.TRParen)) {
+      report_here(p, "expected ')' to close this \\(");
+      ok = false;
+    }
+    parts.push(value);
+    from = p->cur.start + 1;
+    at_line = p->cur.line;
+    at_col = p->cur.col + 1;
+  }
+  p->lx.pos = end + 1;
+  p->lx.line = after_line;
+  p->lx.col = after_col;
+  p->cur.kind = Tk.TStr;
+  p->cur.line = after_line;
+  p->cur.col = after_col - 1;
+  p->cur.len = 0;
+  bump(p);
+  var span: Span = p->ast->link(&parts);
+  parts.release();
+  if (!ok) {
+    return -1;
+  }
+  return add(p, Node.Interp(span), line, col);
+}
+
 fn parse_literal(p: Parser*) -> int32 {
   var t: Token = p->cur;
   if (is_literal_token(t.kind)) {
@@ -199,6 +263,9 @@ fn parse_literal(p: Parser*) -> int32 {
     return literal_node(p, t);
   }
   switch (t.kind) {
+    case Tk.TInterp: {
+      return parse_interp(p);
+    }
     case Tk.TKwCond: {
       return parse_cond(p, true);
     }
@@ -955,18 +1022,107 @@ fn parse_import(p: Parser*) -> int32 {
   return add(p, Node.Import(decode_string(p, path)), open.line, open.col);
 }
 
+// A pattern takes a value apart: a name, `[p, p, ...rest]` or `{name, name: p}`. Returns a
+// Name node or a Pattern node. The lexer gives `...` as `..` and `.` side by side.
+@noinline fn parse_pattern(p: Parser*) -> int32 {
+  var line: int32 = p->cur.line;
+  var col: int32 = p->cur.col;
+  var node: PatternNode;
+  node.keyed = at(p, Tk.TLBrace);
+  node.rest = -1;
+  if (accept(p, Tk.TIdent)) {
+    return add(p, Node.Name(name_id(p, p->prev)), line, col);
+  }
+  if (p->depth >= MAX_DEPTH) {
+    report_here(p, "this code is nested too deeply");
+    return -1;
+  }
+  if (!node.keyed && !at(p, Tk.TLBrack)) {
+    report_here(p, "expected a name, or a pattern in [ ] or {{ }");
+    return -1;
+  }
+  bump(p);
+  p->depth = p->depth + 1;
+  var close: Tk = if (node.keyed) { Tk.TRBrace } else { Tk.TRBrack };
+  var items: Vec<FieldNode>;
+  var ok = true;
+  var more: bool = !at(p, close);
+  while (ok && more) {
+    var f: FieldNode;
+    f.name = -1;
+    f.value = -1;
+    f.line = p->cur.line;
+    f.col = p->cur.col;
+    if (!node.keyed && accept(p, Tk.TDotDot)) {
+      ok = at(p, Tk.TDot) && p->cur.start == p->prev.start + 2;
+      if (ok) {
+        bump(p);
+      }
+      if (ok && at(p, Tk.TIdent)) {
+        node.rest = parse_pattern(p);
+      } else {
+        report_here(p, "expected '...' and the name that takes the other items");
+        ok = false;
+      }
+      break;
+    }
+    if (!node.keyed) {
+      f.value = parse_pattern(p);
+    } else if (!accept(p, Tk.TIdent)) {
+      report_here(p, "expected a property name");
+    } else {
+      f.name = name_id(p, p->prev);
+      if (accept(p, Tk.TColon)) {
+        f.value = parse_pattern(p);
+      } else {
+        f.value = add(p, Node.Name(f.name), f.line, f.col);
+      }
+    }
+    ok = f.value >= 0;
+    items.push(f);
+    more = accept(p, Tk.TComma);
+  }
+  p->depth = p->depth - 1;
+  if (ok && !accept(p, close)) {
+    if (node.rest >= 0) {
+      report_here(p, "expected ']': the name after '...' is the last part of a pattern");
+    } else if (node.keyed) {
+      report_here(p, "expected ',' or '}' in this pattern");
+    } else {
+      report_here(p, "expected ',' or ']' in this pattern");
+    }
+    ok = false;
+  }
+  node.fields.first = p->ast->fields.len;
+  node.fields.count = items.len;
+  for i in 0..items.len {
+    p->ast->fields.push(items.data[i]);
+  }
+  items.release();
+  if (!ok) {
+    return -1;
+  }
+  return add(p, Node.Pattern(node), line, col);
+}
+
 fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {
   var key: Token = p->cur;
-  if (!accept(p, Tk.TIdent)) {
+  var b: BindingNode;
+  b.name = -1;
+  if (at(p, Tk.TIdent)) {
+    b.name = name_id(p, key);
+  } else if (!at(p, Tk.TLBrack) && !at(p, Tk.TLBrace)) {
     report_here(p, "expected a name to define");
+    return false;
+  }
+  b.pattern = parse_pattern(p);
+  if (b.pattern < 0) {
     return false;
   }
   if (!accept(p, Tk.TAssign)) {
     report_here(p, "expected '=' after the name in this definition");
     return false;
   }
-  var b: BindingNode;
-  b.name = name_id(p, key);
   b.line = key.line;
   b.col = key.col;
   b.constant = constant;

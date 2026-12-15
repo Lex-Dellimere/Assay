@@ -344,6 +344,31 @@ fn make_array(vm: Vm*, count: int32) {
   vm->sp = vm->sp + 1;
 }
 
+// Replaces the top `count` values by one string of their texts. The block is sized for the
+// strings and 24 bytes for each other value, so it grows only for a long array or map.
+@noinline fn join_texts(vm: Vm*, count: int32) {
+  var h = &vm->heap;
+  var out: Vec<uint8>;
+  var size: int64 = 0;
+  maybe_collect(vm);
+  var parts: Value* = vm->stack + vm->sp - count;
+  if (count == 1 && is_str(parts[0])) {
+    return;
+  }
+  for i in 0..count {
+    size = size + (if (is_str(parts[i])) { (int64)str_len(h, parts[i]) } else { 24 });
+  }
+  if (size > 0) {
+    out.data = malloc(size);
+    out.cap = (int32)size;
+  }
+  for i in 0..count {
+    show_into(h, parts[i], &out, 0);
+  }
+  vm->sp = vm->sp - count;
+  push(vm, text_done(h, &out));
+}
+
 fn key_fail(vm: Vm*, inst: Inst*, key: Value) -> bool {
   return fail(vm, inst, "a map key cannot be {if (is_nil(key)) { "nil" } else { "nan" }}");
 }
@@ -497,6 +522,57 @@ fn set_prop(vm: Vm*, inst: Inst*) -> bool {
   vm->heap.objs.data[holder].props[slot] = v;
   vm->stack[vm->sp - 2] = v;
   vm->sp = vm->sp - 1;
+  return true;
+}
+
+@noinline fn count_fail(vm: Vm*, inst: Inst*, v: Value, have: int32) -> bool {
+  var want: int32 = inst->a - inst->b;
+  var tail: string = if (want == 1) { "" } else { "s" };
+  var got: string = if (have < 0) { type_of(&vm->heap, v) } else { "{have}" };
+  if (inst->b != 0) {
+    tail = if (want == 1) { " or more" } else { "s or more" };
+  }
+  return fail(vm, inst, "expected {want} item{tail}, got {got}");
+}
+
+// Takes the top of the stack apart for a pattern. Field pushes what an object holds under a
+// name, or a map under that key. Unpack replaces an array of `a - b` items by its items with
+// the first on top, and when `b` is 1 takes more items and leaves an array of them below.
+@noinline fn take_apart(vm: Vm*, inst: Inst*) -> bool {
+  var h = &vm->heap;
+  var v: Value = vm->stack[vm->sp - 1];
+  var want: int32 = inst->a - inst->b;
+  if (inst->op == Op.Field) {
+    push(vm, v);
+    if (!is_map(v)) {
+      return get_prop(vm, inst);
+    }
+    var e: int32 = map_find(h, v, v_str(inst->c));
+    if (e < 0) {
+      return fail(vm, inst, "map has no key \"{vm->prog->names.text(inst->a)}\"");
+    }
+    vm->stack[vm->sp - 1] = map_value_at(h, v, e);
+    return true;
+  }
+  var have: int32 = if (is_array(h, v)) { h->objs.data[id_of(v)].item_len } else { -1 };
+  if (have < want || (have > want && inst->b == 0)) {
+    return count_fail(vm, inst, v, have);
+  }
+  var top: Value* = vm->stack + vm->sp - 1;
+  if (inst->b != 0) {
+    maybe_collect(vm);
+    var rest: int32 = new_array(h, have - want);
+    for i in want..have {
+      array_push(h, rest, h->objs.data[id_of(v)].items[i]);
+    }
+    top[0] = v_obj(rest);
+    top = top + 1;
+  }
+  var items: Value* = h->objs.data[id_of(v)].items;
+  for i in 0..want {
+    top[want - 1 - i] = items[i];
+  }
+  vm->sp = vm->sp - 1 + inst->a;
   return true;
 }
 
@@ -919,6 +995,19 @@ fn run_loop(vm: Vm*) -> bool {
       case Op.MakeArray: {
         vm->sp = (int32)(top - vm->stack);
         make_array(vm, inst->a);
+        top = vm->stack + vm->sp;
+      }
+      case Op.Join: {
+        vm->sp = (int32)(top - vm->stack);
+        join_texts(vm, inst->a);
+        top = vm->stack + vm->sp;
+      }
+      case Op.Unpack:
+      case Op.Field: {
+        vm->sp = (int32)(top - vm->stack);
+        if (!take_apart(vm, inst)) {
+          return false;
+        }
         top = vm->stack + vm->sp;
       }
       case Op.MakeMap: {

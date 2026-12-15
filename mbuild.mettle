@@ -112,6 +112,7 @@ fn project() {
   program("gc_strings");
   program("globals");
   program("guards");
+  program("interp");
   program("json");
   program("library");
   program("lists");
@@ -125,6 +126,7 @@ fn project() {
   program("obj_proto");
   program("obj_simple");
   program("objects");
+  program("patterns");
   program("precedence");
   program("strings");
   program("syntax");
@@ -143,6 +145,7 @@ fn project() {
 
   failure("add_nil", "add_nil.as:4:7: error: cannot add nil and number");
   failure("arity", "add takes 2 arguments but got 1");
+  failure("arm_shadow", "arm_shadow.as:4:23: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
   failure("check_claim", "the left side is 4, the right side is 5");
@@ -155,6 +158,10 @@ fn project() {
   failure("guard_by_name", "'n' of root must be nat, not -4");
   failure("guard_result", "the result of describe must be str, not 1");
   failure("no_arm", "no arm of this cond is true");
+  failure("pattern_count", "pattern_count.as:4:5: error: expected 2 items, got 3");
+  failure("pattern_key", "pattern_key.as:4:13: error: map has no key \"y\"");
+  failure("pattern_rest", "pattern_rest.as:3:22: error: expected ']': the name after '...'");
+  failure("pattern_shadow", "pattern_shadow.as:5:17: error: 'total' is already defined");
   failure("shadow", "'total' is already defined on line 3");
   failure("whole_index", "an index must be a whole number, not 0.5");
   failure("add_string_number", "cannot add string and number");
@@ -167,6 +174,8 @@ fn project() {
     "cycle_a.as -> tests/modules/cycle_b.as -> tests/modules/cycle_a.as"
   );
   failure("import_missing", "cannot read the module '../modules/not_there'");
+  failure("interp_extra", "interp_extra.as:3:21: error: expected ')' to close this \\(");
+  failure("interp_open", "interp_open.as:4:19: error: this \\( has no closing ')'");
   failure("index_range", "index 5 is out of range (0 to 1)");
   failure("loop_over_nil", "cannot loop over nil");
   failure("missing_property", "object has no property 'y'");

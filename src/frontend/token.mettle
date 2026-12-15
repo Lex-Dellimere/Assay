@@ -1,6 +1,6 @@
 // Token kinds and the token record the lexer produces.
 export enum Tk {
-  TEof, TError, TIdent, TInt, TNum, TStr, TChar,
+  TEof, TError, TIdent, TInt, TNum, TStr, TChar, TInterp,
   TKwDef, TKwFun, TKwCond, TKwElse, TKwLoop, TKwBreak, TKwContinue, TKwRet,
   TKwNil, TKwTrue, TKwFalse, TKwNew, TKwSelf, TKwVar,
   TKwFor, TKwIn, TKwTry, TKwCatch, TKwImport, TKwCheck,

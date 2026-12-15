@@ -113,6 +113,9 @@ fn spaced(f: Format*, kind: int32, mark: uint8) -> bool {
   if (kind == MARK && mark != '(' && mark != '[' && mark != '{' && mark != '}') {
     return false;
   }
+  if (kind == DOT && f->prev == MARK && f->prev_mark == ',') {
+    return true;
+  }
   if (kind == DOT || f->prev == DOT) {
     return false;
   }

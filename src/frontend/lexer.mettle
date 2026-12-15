@@ -7,7 +7,10 @@ export struct Lexer {
   pos: int32;
   line: int32;
   col: int32;
+  nest: int32;
 }
+
+const MAX_NEST: int32 = 100;
 
 export fn lexer_new(src: string) -> Lexer {
   var lx: Lexer;
@@ -15,6 +18,7 @@ export fn lexer_new(src: string) -> Lexer {
   lx.pos = 0;
   lx.line = 1;
   lx.col = 1;
+  lx.nest = 0;
   return lx;
 }
 
@@ -272,6 +276,45 @@ export fn read_escape(src: string, at: int32, used: int32*) -> int32 {
   return c;
 }
 
+// Skips the `\(expr)` part of a string that starts here. Returns false with the error in `t`:
+// value 3 at the `\(` when nothing closes it, value 4 when strings nest too deep, or the
+// error inside the expression.
+@noinline fn skip_value(lx: Lexer*, t: Token*) -> bool {
+  var start: int32 = lx->pos;
+  var line: int32 = lx->line;
+  var col: int32 = lx->col;
+  var depth = 1;
+  var why = 4;
+  advance(lx);
+  advance(lx);
+  if (lx->nest < MAX_NEST) {
+    lx->nest = lx->nest + 1;
+    while (depth > 0) {
+      *t = lex_next(lx);
+      if (t->kind == Tk.TEof || t->kind == Tk.TError) {
+        break;
+      }
+      if (t->kind == Tk.TLParen) {
+        depth = depth + 1;
+      } else if (t->kind == Tk.TRParen) {
+        depth = depth - 1;
+      }
+    }
+    lx->nest = lx->nest - 1;
+    if (depth == 0) {
+      return true;
+    }
+    var cut: bool = t->value == 1 && (at_end(lx) || peek(lx, 0) == '\n');
+    if (t->kind != Tk.TEof && !cut) {
+      return false;
+    }
+    why = 3;
+  }
+  *t = make(lx, Tk.TError, start, line, col);
+  t->value = why;
+  return false;
+}
+
 fn lex_string(lx: Lexer*) -> Token {
   advance(lx);
   var start: int32 = lx->pos;
@@ -280,6 +323,8 @@ fn lex_string(lx: Lexer*) -> Token {
   var closed = false;
   var escaped = false;
   var valid = true;
+  var values = false;
+  var t: Token;
   while (!at_end(lx)) {
     var c: int32 = peek(lx, 0);
     if (c == '\n') {
@@ -290,7 +335,12 @@ fn lex_string(lx: Lexer*) -> Token {
       closed = true;
       break;
     }
-    if (c == '\\') {
+    if (c == '\\' && peek(lx, 1) == '(') {
+      if (!skip_value(lx, &t)) {
+        return t;
+      }
+      values = true;
+    } else if (c == '\\') {
       escaped = true;
       if (!scan_escape(lx)) {
         valid = false;
@@ -300,7 +350,7 @@ fn lex_string(lx: Lexer*) -> Token {
       advance(lx);
     }
   }
-  var t: Token = make(lx, Tk.TStr, start, line, col);
+  t = make(lx, Tk.TStr, start, line, col);
   if (!closed || !valid) {
     t.kind = Tk.TError;
     t.value = 1;
@@ -308,6 +358,9 @@ fn lex_string(lx: Lexer*) -> Token {
   }
   t.len = t.len - 1;
   t.escaped = escaped;
+  if (values) {
+    t.kind = Tk.TInterp;
+  }
   return t;
 }
 

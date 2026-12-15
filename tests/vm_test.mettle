@@ -35,6 +35,11 @@ fn main() -> int32 {
   t_eq("caught failure", status_of("def r = try error(\"x\") catch (e) 7; assert(r == 7);"), 0);
   t_eq("default argument", status_of("def f = fun (a, b = 2) -> a + b; assert(f(1) == 3);"), 0);
   t_eq("guard that holds", status_of("def f = fun (a: int): int -> a; f(1);"), 0);
+  t_eq("value in a string", status_of("assert(\"a\\(1 + 1)\" == \"a2\");"), 0);
+  t_eq("pattern that fits", status_of("def [a, ...b] = [1, 2]; assert(a + #b == 2);"), 0);
+  t_eq("pattern with a wrong count", status_of("def [a, b] = [1];"), 1);
+  t_eq("pattern with a missing key", status_of("def {{a} = [\"b\": 1];"), 1);
+  t_eq("pattern on a number", status_of("def {{a} = 1;"), 1);
   t_eq("false assert", status_of("assert(false, \"no\");"), 1);
   t_eq("index out of range", status_of("def a = [1]; a[3];"), 1);
   t_eq("negative index", status_of("def a = [1]; a[-1];"), 1);
@@ -61,6 +66,7 @@ fn main() -> int32 {
   t_ok("function that reads a var", sound("var t = nil; def f = fun (n: int) -> t[n];"));
   println("the next lines show the faults the check pass must find");
   t_ok("function that faults on an empty array", !sound("def f = fun (a: array) -> a[0];"));
+  t_ok("pattern an empty array fails", !sound("def f = fun (v: array) -> {{ def [a] = v; };"));
   t_ok("result that breaks its guard", !sound("def f = fun (n: int): str -> n;"));
   t_ok("recursion with no end", !sound("def f = fun (n: int) -> f(n - 1);"));
   t_ok("check that is false", !sound("check 2 + 2 == 5;"));

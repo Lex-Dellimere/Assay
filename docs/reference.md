@@ -55,7 +55,8 @@ or swapped with its neighbour. A name of six letters or more may differ in two s
   9007199254740992. `0x2A` and `0b101010` are 32 bit signed literals. `'a'` is the number of
   that byte.
 - Strings are bytes that never change: `"text"`. The escapes are
-  `\n \t \r \v \\ \" \xHH`. See [string](lib/string.md).
+  `\n \t \r \v \\ \" \xHH`, and `\(expression)` puts a value in the text. See
+  [string](lib/string.md).
 - An array is written `[1, 2]` and the empty one `[]`. See [array](lib/array.md).
 - A map is written `["a": 1]` and the empty one `[:]`. See [map](lib/map.md).
 - An object is written `new Trait { a: 1 }`.
@@ -65,6 +66,20 @@ Two numbers are equal when their values are equal. Two strings are equal when th
 equal. Any other two values are equal only when they are the same value.
 
 A backtick starts a comment and the next backtick ends it.
+
+## Values inside strings
+
+`\(expression)` in a string stands for the text of the value, the text `str` gives. Any
+expression fits between the parentheses, and a string in it can hold a `\(` of its own. The
+parts are evaluated from left to right, once each. A `\(` that no `)` closes is a syntax error.
+
+```assay
+def items = ["pen", "ink"];
+def price = 2.5;
+def line = "\(#items) items cost \(#items * price): \(items)";
+printf("?\n", line);
+printf("?\n", "the first is \(items[0].upper()), \(cond { price > 2: "dear", else: "cheap" })");
+```
 
 ## Names
 
@@ -95,6 +110,29 @@ printf("? of ?\n", count, limit);
   `'count' never changes, use def` is the load error. `+= -= *= /= %=` read and assign.
 - A name of the top level of a file, a parameter, a name of a `for` loop and the name of a
   `catch` may stay unused.
+
+## Patterns
+
+A `def` or `var` can take an array, a map or an object apart and define a name for each part.
+
+```assay
+def [width, height] = [4, 3];
+def [first, ...others] = ["a", "b", "c"];
+def { name, port: at } = ["name": "db", "port": 5432];
+var [low, {size}] = [0, new nil { size: 9 }];
+low += size;
+printf("? ? ? ? ? ?\n", width * height, first, others, name, at, low);
+```
+
+- `[a, b]` needs an array of exactly two items. Any other count is a fault such as
+  `expected 2 items, got 3`.
+- `[head, ...rest]` needs at least one item, and `rest` is an array of the others. `...name`
+  stands only at the end.
+- `{ x, y }` reads the properties `x` and `y` of an object, or the keys `"x"` and `"y"` of a map.
+  A missing one is a fault. `{ x: px }` reads `x` and defines `px`.
+- A part of a pattern can be a pattern, as in `def [id, {name}] = row;`.
+- The value is evaluated once, before the names are defined. Each name obeys the rules of
+  [names](#names).
 
 ## Functions
 
@@ -278,7 +316,8 @@ Each of these gives a value and can stand where a value is expected.
 
 ## Statements
 
-- `def a = 1, b = 2;` and `var a = 1;` define names.
+- `def a = 1, b = 2;` and `var a = 1;` define names. A [pattern](#patterns) can stand in the
+  place of a name.
 - `ret expr;` leaves the function, `break expr;` leaves the loop, and `continue expr;` starts
   the next pass. Each gives `nil` when the expression is left out.
 - `check expr;` states a fact for the check pass.

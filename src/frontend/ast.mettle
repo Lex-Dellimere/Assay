@@ -119,12 +119,23 @@ export struct TryNode {
   handler: int32;
 }
 
+// `pattern` is the Name node of the name to define, or a Pattern node, and then `name` is -1.
 export struct BindingNode {
   name: int32;
+  pattern: int32;
   init: int32;
   line: int32;
   col: int32;
   constant: bool;
+}
+
+// `[a, b, ...rest]` or `{x, y: py}`, which takes a value apart. Each field holds the pattern
+// of one part in `value`, and in `name` the property of a part in braces. `rest` is the Name
+// node after `...`, or -1. A name that a pattern defines is a Name node.
+export struct PatternNode {
+  fields: Span;
+  rest: int32;
+  keyed: bool;
 }
 
 export enum Node {
@@ -135,6 +146,7 @@ export enum Node {
   IntLit(int32),
   NumLit(float64),
   StrLit(int32),
+  Interp(Span),
   Name(int32),
   ArrayLit(Span),
   MapLit(Span),
@@ -156,6 +168,7 @@ export enum Node {
   Continue(int32),
   Ret(int32),
   Def(Span),
+  Pattern(PatternNode),
   Block(Span),
   ExprStmt(int32)
 }
