@@ -4,6 +4,8 @@ Assay is a minimal language that can use the interpreter or be translated to [me
 what it takes, and the loader calls it with small values and refuses to start a program in
 which such a call fails.
 
+One note for assay is that all numbers are float64 for now. Going forward after an update to assay, numbers no matter the type will be the largest supported by the architecture you are either compiling for, or running the interpreter on. If you wish to have a different type, you will be able to design your own layout and types, extending on the type description functionality. There will be an optimization pass to "stuff" values together and ensure proper layouts are made to be consistent with different operating systems and archetectures.
+
 # Goals
 The goal of this language is personal and provides an adition to mettle i find myself needing. With Assay i can write 
 very specific components in a higher level of abstraction with minimal overhead. Assay allows for a programmable garbage
