@@ -41,7 +41,10 @@ assigned again somewhere. Each of these is an error before the program starts.
 ## Values
 
 - `nil`, `true` and `false`.
-- Numbers such as `42` and `3.5`. Every number is a 64 bit float.
+- Numbers such as `42` and `3.5`. While a program runs, every number is held as a 64 bit
+  float, and a whole number is exact up to 9007199254740992. A type such as `u8`, `i16` or
+  `u4` says the range a value must keep and the exact bits it takes in a layout. The value
+  itself is still held as a float.
 - Strings such as `"text"`.
 - Arrays such as `[1, 2, 3]`.
 - Maps such as `["tea": 4, "rice": 12]`. The empty map is `[:]`.
