@@ -56,6 +56,12 @@ export struct ObjectNode {
   fields: Span;
 }
 
+// `point { x: 1 }`: `guard` is the guard in `Ast.guards` that names the record type.
+export struct RecordNode {
+  guard: int32;
+  fields: Span;
+}
+
 export struct FieldNode {
   name: int32;
   value: int32;
@@ -75,11 +81,13 @@ export struct GuardNode {
 }
 
 // `guard` is the guard of the parameter in `Ast.guards` or -1, and `init` its default value
-// or -1.
+// or -1. `order` is the byte order a field of a record says after its type: 0, 1 or 2 as in
+// the ORDER numbers.
 export struct ParamNode {
   name: int32;
   guard: int32;
   init: int32;
+  order: int32;
   line: int32;
   col: int32;
 }
@@ -93,12 +101,15 @@ export struct FunNode {
   tests: int32;
 }
 
-// A `type` statement: a guard in `Ast.guards` and the test on `it` after `where`, or -1.
+// A `type` statement: a guard in `Ast.guards` and the test on `it` after `where`, or -1. A
+// record has no guard: `fields` is a span of `Ast.params`, each with the guard of its type.
 // `index` is its entry in the types of the program, or -1 before it has one.
 export struct TypeNode {
   name: int32;
   guard: int32;
   test: int32;
+  fields: Span;
+  order: int32;
   index: int32;
   line: int32;
   col: int32;
@@ -175,6 +186,7 @@ export enum Node {
   ArrayLit(Span),
   MapLit(Span),
   ObjectLit(ObjectNode),
+  RecordLit(RecordNode),
   FunLit(FunNode),
   Member(MemberNode),
   Index(Pair),

@@ -197,11 +197,28 @@ export fn map_key_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_
 
 export fn map_value_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].vals[e];
 
+fn fields_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
+  var x = &h->objs.data[id_of(a)];
+  var y = &h->objs.data[id_of(b)];
+  for i in 0..h->shapes->shapes.data[x->shape].count {
+    var same: bool = values_equal(h, x->props[i], y->props[i])
+      || deep_equal(h, x->props[i], y->props[i], depth + 1);
+    if (!same) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // True when two arrays hold equal items in order, or two maps hold equal values under equal
 // keys. Values nested deeper than 100 levels compare as different.
 @noinline export fn deep_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
   if (is_num(a) || depth > 100) {
     return false;
+  }
+  var record: int32 = record_of(h, a);
+  if (record > 0 && record == record_of(h, b)) {
+    return fields_equal(h, a, b, depth);
   }
   if (is_array(h, a) && is_array(h, b)) {
     var x = &h->objs.data[id_of(a)];

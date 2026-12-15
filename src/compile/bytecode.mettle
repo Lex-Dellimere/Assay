@@ -23,7 +23,8 @@ export enum Op {
   Guard, GuardTest, Fits,
   SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
   GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
-  ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn
+  ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn,
+  TypeValue, FieldTest, FieldGuard
 }
 
 // `at` packs the source line and column: see `place`.
@@ -59,7 +60,14 @@ export const GUARD_TYPE: int32 = 65536;
 // tests and `test` the global slot of that function, each -1 for a type the machine tests by
 // itself. `kinds` is what a value of the type can be, in the bits of the kind pass. A value
 // of a `steady` type stays of that type for good. `at` is where its unit `unit` wrote it.
+// A record has `count` fields from `first` in the fields of the program and the objects of
+// its own `shape`. `layout` is the entry in the layouts of the program for a type that lies
+// in whole bytes, or one of the LAYOUT numbers. `order` is the byte order a record says. A type
+// with a layout of its own in whole bytes has the hidden functions `encoder` and `decoder` in
+// the global slots `encode_slot` and `decode_slot`.
 export const TYPE_NAMED: int32 = 0;
+export const TYPE_RECORD: int32 = 1;
+export const TYPE_LEAF: int32 = 2;
 
 export struct TypeDef {
   form: int32;
@@ -71,8 +79,68 @@ export struct TypeDef {
   kinds: int32;
   at: int32;
   unit: int32;
+  first: int32;
+  count: int32;
+  shape: int32;
+  layout: int32;
+  order: int32;
+  encoder: int32;
+  decoder: int32;
+  encode_slot: int32;
+  decode_slot: int32;
   tested: bool;
   steady: bool;
+}
+
+export const LAYOUT_NONE: int32 = -1;
+export const LAYOUT_BUSY: int32 = -2;
+export const LAYOUT_PENDING: int32 = -3;
+
+// A field of a record type: its name, the guard of its type, the type that owns it and the
+// byte order it says.
+export struct RecordField {
+  name: int32;
+  guard: int32;
+  owner: int32;
+  order: int32;
+}
+
+// One step of a layout. A LEAF reads or writes the bits `width` wide at bit `shift` of byte
+// `offset` of the bytes, as the property `slot` of the record at hand, or as the value itself
+// for a slot below 0. ENTER starts the record in property `slot`, whose objects have the shape
+// `shape`, and EXIT ends it. `big` is set for the most significant byte first.
+export const STEP_LEAF: int32 = 0;
+export const STEP_ENTER: int32 = 1;
+export const STEP_EXIT: int32 = 2;
+
+export struct Step {
+  op: int32;
+  slot: int32;
+  offset: int32;
+  shift: int32;
+  width: int32;
+  shape: int32;
+  signed: bool;
+  big: bool;
+  float: bool;
+}
+
+// A function of the top level whose first parameter is a record type. `v.name(...)` on a
+// record of that type calls the hidden function `wrapper`, in the global slot `slot`, which
+// calls the function with `v` in front.
+export struct Behaviour {
+  record: int32;
+  name: int32;
+  wrapper: int32;
+  slot: int32;
+  unit: int32;
+}
+
+// The steps `first` to `first + count` of the program that lay out a type in `size` bytes.
+export struct Layout {
+  size: int32;
+  first: int32;
+  count: int32;
 }
 
 // `guards` holds a guard for each parameter, then the guard of the result. `guarded` is set
@@ -236,6 +304,12 @@ export struct Program {
   global_vars: Vec<bool>;
   checked: Vec<CheckedFn>;
   types: Vec<TypeDef>;
+  fields: Vec<RecordField>;
+  behaviours: Vec<Behaviour>;
+  layouts: Vec<Layout>;
+  steps: Vec<Step>;
+  builtin_types: int32;
+  laws_from: int32;
   session_types: int32;
   session: bool;
   kernels: KernelSet;
@@ -243,7 +317,7 @@ export struct Program {
   builtin_count: int32;
 }
 
-const OP_NAMES: string[103] = [
+const OP_NAMES: string[106] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
@@ -262,7 +336,7 @@ const OP_NAMES: string[103] = [
   "SetLocal", "SetUp", "SetGlobal", "AddInt", "SubInt", "LtInt", "LeInt", "GtInt", "GeInt",
   "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
   "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
-  "GuardReturn"
+  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard"
 ];
 
 export fn op_name(op: Op) -> string = OP_NAMES[(int32)op];

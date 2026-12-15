@@ -6,6 +6,7 @@ import "../compile/bytecode";
 import "../common/diag";
 import "heap";
 import "holds";
+import "../lib/describe";
 import "maps";
 import "../common/interner";
 import "../common/near";
@@ -217,17 +218,68 @@ fn brief(vm: Vm*, v: Value) -> string {
   var names: Interner* = &vm->prog->names;
   var proto: Proto* = proto_of(vm, &vm->frames.data[vm->frames.len - 1]);
   var who: string = if (proto->name >= 0) { names->text(proto->name) } else { "this function" };
+  if (who[0] == '#') {
+    who = str_slice(who, 1, (int64)who.length - 1);
+  }
   var want: string = type_text(vm->prog, inst->b);
+  if (inst->c > 0) {
+    return field_fail(vm, inst, inst->c - 1, v);
+  }
+  if (inst->c < 0) {
+    return fail(vm, inst, "the test of {want} does not hold for {brief(vm, v)}");
+  }
   if (inst->a == 0) {
     return fail(vm, inst, "the result of {who} must be {want}, not {brief(vm, v)}");
   }
-  var msg: string = "'{names->text(proto->params[inst->a - 1])}' of {who} must be {want}, "
-    + "not {brief(vm, v)}";
+  var param: string = names->text(proto->params[inst->a - 1]);
+  if (param[0] == '#') {
+    param = str_slice(param, 1, (int64)param.length - 1);
+  }
+  var msg: string = "'{param}' of {who} must be {want}, not {brief(vm, v)}";
   if (vm->frames.len > 2) {
     vm->frames.len = vm->frames.len - 1;
     return fail(vm, vm->frames.data[vm->frames.len - 1].ip - 1, msg);
   }
   return fail(vm, inst, msg);
+}
+
+// Fails a value that a field of a record cannot hold. `field` is its entry in the fields.
+@noinline fn field_fail(vm: Vm*, inst: Inst*, field: int32, v: Value) -> bool {
+  var names: Interner* = &vm->prog->names;
+  var f: RecordField = vm->prog->fields.data[field];
+  var owner: string = names->text(vm->prog->types.data[f.owner].name);
+  return fail(vm, inst, "the field '{names->text(f.name)}' of {owner} must be "
+    + "{type_text(vm->prog, f.guard)}, not {brief(vm, v)}");
+}
+
+// The entry in the fields of the property `name` of the record `recv`, or -1.
+fn field_of(vm: Vm*, recv: Value, name: int32) -> int32 {
+  var record: int32 = record_of(&vm->heap, recv);
+  if (record == 0) {
+    return -1;
+  }
+  var d: TypeDef = vm->prog->types.data[record - 1];
+  for k in 0..d.count {
+    if (vm->prog->fields.data[d.first + k].name == name) {
+      return d.first + k;
+    }
+  }
+  return -1;
+}
+
+// The global slot of the hidden test that the field `name` of `recv` needs for the value `v`,
+// or -1 when the machine tests it by itself.
+fn field_test_slot(vm: Vm*, recv: Value, name: int32, v: Value) -> int32 {
+  var field: int32 = field_of(vm, recv, name);
+  if (field < 0) {
+    return -1;
+  }
+  var ref: int32 = vm->prog->fields.data[field].guard;
+  if (!is_type(ref) || (is_nil(v) && takes_nil(ref))) {
+    return -1;
+  }
+  var t: TypeDef = vm->prog->types.data[type_at(ref)];
+  return if (t.maker >= 0) { t.test } else { -1 };
 }
 
 @noinline fn arg_fail(vm: Vm*, inst: Inst*, proto: Proto*, index: int32, v: Value) -> bool {
@@ -428,6 +480,14 @@ fn make_object(vm: Vm*, inst: Inst*) -> bool {
   return true;
 }
 
+// The description that the name of the type `index` gives.
+fn type_value(vm: Vm*, index: int32) -> Value {
+  var t: TypeDef = vm->prog->types.data[index];
+  var encode: Value = if (t.encode_slot >= 0) { vm->globals[t.encode_slot] } else { v_nil() };
+  var decode: Value = if (t.decode_slot >= 0) { vm->globals[t.decode_slot] } else { v_nil() };
+  return describe_value(vm->prog, &vm->heap, index, encode, decode);
+}
+
 // Finds the object that holds property `key` and its slot, going through the traits.
 fn find_property(
   vm: Vm*,
@@ -503,6 +563,17 @@ fn lookup_target(vm: Vm*, v: Value) -> int32 {
   return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'{near_hint(&near)}");
 }
 
+// The function that a call on a record of the type `record` runs for the name `name`, or nil.
+fn behaviour_of(vm: Vm*, record: int32, name: int32) -> Value {
+  for i in 0..vm->prog->behaviours.len {
+    var m: Behaviour = vm->prog->behaviours.data[i];
+    if (m.record == record && m.name == name && m.slot >= 0) {
+      return vm->globals[m.slot];
+    }
+  }
+  return v_nil();
+}
+
 fn get_prop(vm: Vm*, inst: Inst*) -> bool {
   var recv: Value = vm->stack[vm->sp - 1];
   var name: string = vm->prog->names.text(inst->a);
@@ -513,7 +584,12 @@ fn get_prop(vm: Vm*, inst: Inst*) -> bool {
     return fail(vm, inst, "cannot read '{name}' of {type_of(&vm->heap, recv)}");
   }
   if (!find_property(vm, oid, inst->a, inst->b, &holder, &slot)) {
-    return prop_fail(vm, inst, recv, oid);
+    var found: Value = behaviour_of(vm, record_of(&vm->heap, recv) - 1, inst->a);
+    if (is_nil(found)) {
+      return prop_fail(vm, inst, recv, oid);
+    }
+    vm->stack[vm->sp - 1] = found;
+    return true;
   }
   vm->stack[vm->sp - 1] = vm->heap.objs.data[holder].props[slot];
   return true;
@@ -537,6 +613,13 @@ fn set_prop(vm: Vm*, inst: Inst*) -> bool {
     return fail(vm, inst, "cannot set '{name}': it belongs to a trait of this object");
   }
   var v: Value = vm->stack[vm->sp - 1];
+  var record: int32 = record_of(&vm->heap, recv);
+  if (record > 0) {
+    var field: int32 = vm->prog->types.data[record - 1].first + slot;
+    if (!type_holds(vm->prog, &vm->heap, v, vm->prog->fields.data[field].guard, 0)) {
+      return field_fail(vm, inst, field, v);
+    }
+  }
   vm->heap.objs.data[holder].props[slot] = v;
   vm->stack[vm->sp - 2] = v;
   vm->sp = vm->sp - 1;
@@ -1341,6 +1424,30 @@ fn run_loop(vm: Vm*) -> bool {
           return guard_fail(vm, inst, if (inst->a == 0) { top[-1] } else { bp[inst->a] });
         }
       }
+      case Op.TypeValue: {
+        vm->sp = (int32)(top - vm->stack);
+        maybe_collect(vm);
+        top[0] = type_value(vm, inst->a);
+        top = top + 1;
+      }
+      case Op.FieldTest: {
+        var slot: int32 = field_test_slot(vm, top[-2], inst->b, top[-1]);
+        if (slot < 0) {
+          ip = &code[inst->a];
+        } else {
+          top[0] = vm->globals[slot];
+          top[1] = v_nil();
+          top[2] = top[-1];
+          top = top + 3;
+        }
+      }
+      case Op.FieldGuard: {
+        top = top - 1;
+        if (!is_true(top[0])) {
+          var field: int32 = field_of(vm, top[-2], inst->a);
+          return field_fail(vm, inst, field, top[-1]);
+        }
+      }
       case Op.DryEnter: {
         if (vm->checking || vm->task) {
           var h: Handler;
@@ -1943,6 +2050,8 @@ export fn vm_new(prog: Program*) -> Vm* {
   vm->prog = prog;
   vm->heap = heap_new();
   h->literals = &prog->strings;
+  h->shapes = &prog->shapes;
+  h->names = &prog->names;
   var block: Value[] = new Value[START_STACK];
   vm->stack = block.data;
   vm->stack_cap = START_STACK;

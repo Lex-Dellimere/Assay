@@ -2,12 +2,15 @@
 // check statements must hold.
 import "std/conv";
 import "std/io";
+import "std/mem";
 import "../compile/bytecode";
 import "../common/diag";
 import "../common/vec";
 import "heap";
+import "holds";
 import "maps";
 import "natives";
+import "wire";
 import "value";
 import "vm";
 
@@ -104,17 +107,80 @@ fn passes(ck: Checker*, slot: int32, v: Value) -> bool {
   return is_fun(test) && probe(ck, test, &arg, 1) && is_true(ck->vm->result);
 }
 
-// Adds to `out` the small values of the type under a name that pass its test.
-fn narrowed(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
+// Fills the array `out` with a record for each of an even spread of the combinations of the
+// small values of its fields, as many as a function gets calls.
+fn record_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
   var h = &ck->vm->heap;
+  var lists: int32[16];
+  var total: int64 = 1;
+  if (t.count > 16) {
+    return false;
+  }
+  for k in 0..t.count {
+    lists[k] = new_array(h, 0);
+    array_push(h, ck->pool, v_obj(lists[k]));
+    if (!candidates(ck, ck->vm->prog->fields.data[t.first + k].guard, lists[k], depth + 1)) {
+      return false;
+    }
+    total = total * (int64)h->objs.data[lists[k]].item_len;
+    total = if (total > 1000000) { 1000000 } else { total };
+  }
+  var cases: int64 = if (total < (int64)CASES) { total } else { (int64)CASES };
+  for n in 0..cases {
+    var pick: int64 = n * (total / cases);
+    var props: Value* = props_for(t.count);
+    for k in 0..t.count {
+      var count: int64 = (int64)h->objs.data[lists[k]].item_len;
+      props[k] = h->objs.data[lists[k]].items[pick % count];
+      pick = pick / count;
+    }
+    array_push(h, out, v_obj(new_obj(h, t.shape, -1, props)));
+  }
+  return true;
+}
+
+// Adds the least and the greatest value of an integer leaf type to the array `out`.
+fn leaf_ends(ck: Checker*, t: TypeDef, out: int32) {
+  var s: Step = ck->vm->prog->steps.data[ck->vm->prog->layouts.data[t.layout].first];
+  if (!s.float) {
+    array_push(&ck->vm->heap, out, v_num(leaf_min(s)));
+    array_push(&ck->vm->heap, out, v_num(leaf_max(s)));
+  }
+}
+
+fn base_values(ck: Checker*, t: TypeDef, base: int32, depth: int32) -> bool {
+  if (t.form == TYPE_RECORD) {
+    return record_values(ck, t, base, depth);
+  }
+  if (!candidates(ck, t.a, base, depth + 1)) {
+    return false;
+  }
+  if (t.form == TYPE_LEAF) {
+    leaf_ends(ck, t, base);
+  }
+  return true;
+}
+
+fn is_small(ck: Checker*, t: TypeDef, index: int32, v: Value) -> bool {
+  var vm: Vm* = ck->vm;
+  if (t.form == TYPE_LEAF) {
+    return type_holds(vm->prog, &vm->heap, v, type_ref(index, false), 0);
+  }
+  return t.test < 0 || passes(ck, t.test, v);
+}
+
+// Adds to `out` the small values of the type under a name that pass its test.
+fn narrowed(ck: Checker*, index: int32, out: int32, depth: int32) -> bool {
+  var h = &ck->vm->heap;
+  var t: TypeDef = ck->vm->prog->types.data[index];
   var base: int32 = new_array(h, 0);
   array_push(h, ck->pool, v_obj(base));
-  if (!candidates(ck, t.a, base, depth + 1)) {
+  if (!base_values(ck, t, base, depth)) {
     return false;
   }
   for i in 0..h->objs.data[base].item_len {
     var v: Value = h->objs.data[base].items[i];
-    if (t.test < 0 || passes(ck, t.test, v)) {
+    if (is_small(ck, t, index, v)) {
       array_push(h, out, v);
     }
   }
@@ -133,11 +199,24 @@ fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
   if (!is_type(ref)) {
     return small_values(h, ref & 15, out);
   }
-  return narrowed(ck, ck->vm->prog->types.data[type_at(ref)], out, depth);
+  return narrowed(ck, type_at(ref), out, depth);
 }
 
-// A copy of an array or map, so that a call cannot change the value the next call gets.
+fn fresh_record(h: Heap*, v: Value) -> Value {
+  var o = &h->objs.data[id_of(v)];
+  var n: int32 = h->shapes->shapes.data[o->shape].count;
+  var props: Value* = props_for(n);
+  for i in 0..n {
+    props[i] = fresh(h, h->objs.data[id_of(v)].props[i]);
+  }
+  return v_obj(new_obj(h, h->objs.data[id_of(v)].shape, -1, props));
+}
+
+// A copy of an array, map or record, so that a call cannot change the value the next call gets.
 fn fresh(h: Heap*, v: Value) -> Value {
+  if (record_of(h, v) > 0) {
+    return fresh_record(h, v);
+  }
   if (is_array(h, v)) {
     var count: int32 = h->objs.data[id_of(v)].item_len;
     var copy: int32 = new_array(h, count);
@@ -254,6 +333,167 @@ fn run_claim(ck: Checker*, thunk: Value) {
   }
 }
 
+const HEX: string = "0123456789abcdef";
+const HOSTILE_FIXED: int32 = 5;
+
+fn hex_of(buf: uint8*, n: int32) -> string {
+  var out: Vec<uint8>;
+  for i in 0..n {
+    out.push(HEX[(int64)(buf[i] >> 4)]);
+    out.push(HEX[(int64)(buf[i] & 15)]);
+  }
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+fn value_text(ck: Checker*, v: Value) -> string {
+  var out: Vec<uint8>;
+  show_into(&ck->vm->heap, v, &out, 1);
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+fn lay_of(ck: Checker*, index: int32) -> Layout {
+  return ck->vm->prog->layouts.data[ck->vm->prog->types.data[index].layout];
+}
+
+fn encoded(ck: Checker*, lay: Layout, v: Value) -> uint8* {
+  var buf: cstring = malloc((int64)lay.size + 1);
+  mem_zero(buf, (int64)lay.size + 1);
+  wire_encode(ck->vm->prog, &ck->vm->heap, lay, v, (uint8*)buf);
+  return (uint8*)buf;
+}
+
+fn law_complain(ck: Checker*, index: int32, msg: string) {
+  var d: TypeDef = ck->vm->prog->types.data[index];
+  var name: string = ck->vm->prog->names.text(d.name);
+  complain(ck, d.unit, d.at, "the law of {name} breaks: {msg}");
+}
+
+fn same_value(ck: Checker*, a: Value, b: Value) -> bool {
+  var h: Heap* = &ck->vm->heap;
+  return values_equal(h, a, b) || deep_equal(h, a, b, 0);
+}
+
+// Checks that decoding the bytes of a small value gives the value back.
+fn round_trips(ck: Checker*, index: int32, v: Value) -> bool {
+  var lay: Layout = lay_of(ck, index);
+  var buf: uint8* = encoded(ck, lay, v);
+  var back: Value = v_nil();
+  var ok: bool = wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, &back);
+  ok = ok && same_value(ck, v, back);
+  if (!ok) {
+    var bytes: string = hex_of(buf, lay.size);
+    law_complain(ck, index, "decode(encode({value_text(ck, v)})) is not that value, "
+      + "the bytes are {bytes}");
+  }
+  free((cstring)buf);
+  return ok;
+}
+
+// Fills `buf`, of `lay.size + 1` bytes, with the hostile text number `k` and gives its length.
+fn hostile_text(ck: Checker*, lay: Layout, values: int32, k: int32, buf: uint8*) -> int32 {
+  var h: Heap* = &ck->vm->heap;
+  mem_zero((cstring)buf, (int64)lay.size + 1);
+  if (k == 0 || k == 1) {
+    return if (k == 0) { 0 } else { lay.size - 1 };
+  }
+  if (k == 2 || k == 3) {
+    return if (k == 2) { lay.size + 1 } else { lay.size };
+  }
+  if (k == 4) {
+    for i in 0..lay.size {
+      buf[i] = 255;
+    }
+    return lay.size;
+  }
+  var from: uint8* = encoded(ck, lay, h->objs.data[values].items[k - HOSTILE_FIXED]);
+  for i in 0..lay.size {
+    buf[i] = from[i];
+  }
+  var flip: int32 = (k - HOSTILE_FIXED) % lay.size;
+  buf[flip] = buf[flip] ^ 255;
+  free((cstring)from);
+  return lay.size;
+}
+
+// True unless the test of the type faults on the decoded value.
+fn test_survives(ck: Checker*, index: int32, v: Value) -> bool {
+  var slot: int32 = ck->vm->prog->types.data[index].test;
+  var arg: Value = v;
+  if (slot < 0 || !is_fun(ck->vm->globals[slot])) {
+    return true;
+  }
+  return probe(ck, ck->vm->globals[slot], &arg, 1) || ck->vm->raised != RAISE_FAULT;
+}
+
+// Decodes one hostile text. It has to give a value of the type or fail, and never fault.
+fn survives(ck: Checker*, index: int32, buf: uint8*, len: int32) -> bool {
+  var lay: Layout = lay_of(ck, index);
+  var out: Value = v_nil();
+  if (len != lay.size || !wire_decode(ck->vm->prog, &ck->vm->heap, lay, buf, &out)) {
+    return true;
+  }
+  if (test_survives(ck, index, out)) {
+    return true;
+  }
+  law_complain(ck, index, "decode of the bytes {hex_of(buf, len)} faults");
+  vm_report(ck->vm);
+  return false;
+}
+
+fn check_hostile(ck: Checker*, index: int32, values: int32) {
+  var lay: Layout = lay_of(ck, index);
+  var total: int32 = HOSTILE_FIXED + ck->vm->heap.objs.data[values].item_len;
+  var cases: int32 = if (total < CASES) { total } else { CASES };
+  var buf: cstring = malloc((int64)lay.size + 2);
+  var n = 0;
+  var ok = true;
+  while (ok && n < cases) {
+    var pick: int32 = (int32)((int64)n * (int64)total / (int64)cases);
+    var len: int32 = hostile_text(ck, lay, values, pick, (uint8*)buf);
+    ok = survives(ck, index, (uint8*)buf, len);
+    n = n + 1;
+  }
+  free(buf);
+}
+
+fn check_round_trips(ck: Checker*, index: int32, values: int32) -> bool {
+  var h: Heap* = &ck->vm->heap;
+  for i in 0..h->objs.data[values].item_len {
+    if (!round_trips(ck, index, h->objs.data[values].items[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Proves the laws of a type that lies in bytes on its small values.
+fn check_laws_of(ck: Checker*, index: int32) {
+  var h: Heap* = &ck->vm->heap;
+  var values: int32 = new_array(h, 0);
+  array_push(h, ck->pool, v_obj(values));
+  if (!candidates(ck, type_ref(index, false), values, 0)) {
+    return;
+  }
+  if (check_round_trips(ck, index, values)) {
+    check_hostile(ck, index, values);
+  }
+}
+
+fn has_own_layout(ck: Checker*, index: int32) -> bool {
+  var d: TypeDef = ck->vm->prog->types.data[index];
+  return d.layout >= 0 && ck->vm->prog->layouts.data[d.layout].size > 0;
+}
+
+fn check_laws(ck: Checker*) {
+  var p: Program* = ck->vm->prog;
+  for i in p->laws_from..p->types.len {
+    if (has_own_layout(ck, i)) {
+      check_laws_of(ck, i);
+    }
+  }
+  p->laws_from = p->types.len;
+}
+
 // Runs the check pass of a unit. Returns false after printing what failed. With `report` it
 // prints what it checked.
 export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> bool {
@@ -289,6 +529,7 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
       ck.functions = ck.functions + 1;
     }
   }
+  check_laws(&ck);
   for i in 0..vm->checks.len - 1 {
     run_claim(&ck, vm->checks.data[i]);
   }

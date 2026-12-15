@@ -33,6 +33,11 @@ export const GUARD_USER: int32 = 11;
 
 export const GUARD_OR_NIL: int32 = 16;
 
+// The byte order that a record or a field says, or ORDER_NONE.
+export const ORDER_NONE: int32 = 0;
+export const ORDER_BIG: int32 = 1;
+export const ORDER_LITTLE: int32 = 2;
+
 // Id of the empty string, which the interner of string literals holds first.
 export const EMPTY_STRING: int32 = 0;
 

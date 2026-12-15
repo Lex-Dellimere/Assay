@@ -245,7 +245,8 @@ flowchart TB
   `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
   `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
   `["a": 1, "b": "x"]`. A named type takes the small values of its guard and keeps those its
-  test gives `true` for.
+  test gives `true` for. The small values of an integer type with a layout also hold the least
+  and the greatest number of its range.
 - A function runs on every combination of its small values, up to 240 calls spread evenly
   over the combinations.
 - A call that ends in a fault fails the check. A call that raises a failure with `error`
@@ -284,6 +285,135 @@ fact.as:2:62: error: stack overflow
                                                                  ^
   in fact (fact.as:2)
   and 989 more
+```
+
+## Records
+
+A record type names fields, each with a type. Fields stand one to a line or parted by commas.
+
+```assay
+type point = { x: num, y: num }
+type user = {
+    name: str
+    age: int
+    nick: str?
+}
+
+let p = point { x: 1, y: 2 }
+let u = user { name: "ann", age: 30, nick: nil }
+p.x = 5
+print(p, u.name, p == point { x: 5, y: 2 })
+```
+
+- `point { x: 1, y: 2 }` makes a record. The values are tested in the order of the fields of
+  the type, whatever order the literal gives them. A field that the literal lacks, a field
+  that the type lacks and a field given twice are errors at load. A value that is not of the
+  type of its field is a fault that names the field.
+- `p.x` reads a field. `p.x = v` and `p.x += v` write one and test `v` against the type of the
+  field, including its `where` test.
+- Two records are equal when they have the same type and equal fields. A record prints as
+  `point { x: 5, y: 2 }`, with strings quoted.
+- A record is an object with a shape of its own and no trait. A name of a record type is a
+  guard like any other, and a record is a value of the kind `object`.
+- A record type may have a `where` test after its braces or after `big` and `little`. The
+  test names the record `it`. It runs when a record is made, decoded or passed to a parameter
+  of that type.
+- The small values of a record type are the combinations of the small values of its fields,
+  up to 240 spread evenly.
+
+## Types that have a layout
+
+The built in types `u8 u16 u32 i8 i16 i32` hold whole numbers in the range of their width. `f32`
+and `f64` hold numbers that their width keeps exactly, and no NaN. `u1` to `u7` are bit fields
+that hold 0 up to 2 to the power of the width, less 1. Each carries a byte layout. A type that
+narrows another keeps its layout, as `kind` does.
+
+```assay
+type kind = u8 where it < 4
+type header = { version: u4, flags: u4, kind: kind, length: u16, seq: u32 } big
+type sample = { gain: f32 little, id: u8 } big
+
+print(header.size, sample.size)
+```
+
+A record whose fields all have a layout has one: the fields in order, with no padding.
+
+- Bit fields lie in a byte from the high bit down. Bit fields in a row must fill whole bytes
+  and none may cross into the next byte. Otherwise the load fails and names the field after
+  which a byte ends unfilled: `the byte that ends at the field 'flags' of header leaves 1 of
+  its 8 bits unfilled`.
+- The word `big` or `little` after the braces of a record says the byte order of its fields
+  wider than a byte. A record that holds such a field must say its order, or the load fails with
+  `header holds u16 length, so say big or little after its braces`. There is no default.
+- A record used as a field takes the order of the record it sits in, unless it says its own,
+  and a record that sits in another one needs no order of its own. One field may say its own
+  order after its type, as in `gain: f32 little`. The innermost word wins.
+- A field whose type lets nil through, or that has no layout, gives its record no layout.
+- A type wider than a byte has no layout by itself, since it has no byte order. `u8`, `i8`
+  and any record with a layout have one.
+
+## Descriptions
+
+The name of a type in an expression gives its description, an object with four properties.
+
+- `T.size` is the number of bytes of the layout, or `nil` for a type without a layout of its
+  own.
+- `T.fields` is an array of the names of the fields of a record. It is empty for other types.
+- `T.encode(v)` gives the bytes of `v` as a string. A value that is not of `T` is a fault.
+- `T.decode(text)` gives the value that the bytes in `text` stand for. Text of another size
+  than `T.size` fails with the data `"size"`. A field that breaks its type, including its
+  `where` test or a NaN in a float field, fails with the data `"range"`.
+
+```assay
+let bytes = import "bytes"
+
+type kind = u8 where it < 4
+type packet = { kind: kind, seq: u16 } big
+
+let wire = packet.encode(packet { kind: 2, seq: 258 })
+print(bytes.hex(wire), packet.decode(wire))
+print(try packet.decode("\x09\x00\x01") catch e { e.data })
+print(try packet.decode("\x02") catch e { e.data })
+```
+
+A name of a type cannot be the name of a variable. A parameter typed with a record type tests
+its argument, so a description has no `holds`.
+
+## Laws of a type with a layout
+
+```mermaid
+flowchart LR
+  def["one description:<br/>fields, types, layout"] ==> checks["tests of each value"]
+  def ==> enc["encode"]
+  def ==> dec["decode"]
+  enc -.-> laws{"laws, before the run"}
+  dec -.-> laws
+```
+
+For every type with a layout of its own, the check pass proves two laws before the program
+runs, with nothing written.
+
+- `decode(encode(v)) == v` for each small value `v` of the type.
+- `decode` of hostile text gives a value of the type or fails, and never faults. The hostile
+  texts are the empty text, one byte short, one byte long, all bytes 0x00, all bytes 0xFF, and
+  each encoded small value with one byte flipped, at most 240 spread evenly.
+
+A broken law stops the program like any check, and the error shows the value or the bytes that
+broke it. A `where` test that faults on some bytes breaks the second law.
+
+## Behaviour
+
+`v.f(a)` calls `f(v, a)` when `v` is a record and the file has a top level `fn f` whose first
+parameter has the type of the record. A field named `f` comes first. This is the only way to
+attach behaviour to a type.
+
+```assay
+type point = { x: num, y: num }
+
+fn norm(v: point, scale: num = 1) -> num { (v.x * v.x + v.y * v.y) * scale }
+
+let a = point { x: 3, y: 4 }
+print(a.norm(), a.norm(2), norm(a))
 ```
 
 ## Objects

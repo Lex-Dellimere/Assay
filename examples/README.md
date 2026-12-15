@@ -20,6 +20,10 @@ Run one with `assay examples/NAME.as`.
 - [words.as](words.as) counts the words of a text with a map.
 - [sort.as](sort.as) sorts numbers, and words by their length.
 
+## Describing data
+
+- [packet.as](packet.as) describes a game packet once and gets its encode, its decode and a method.
+
 ## Language
 
 - [fib.as](fib.as) and [primes.as](primes.as) use functions and loops.

@@ -89,6 +89,24 @@ fn show_items(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
 }
 
 // Text of a value. A string inside an array or map is quoted.
+fn show_record(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
+  var o = &h->objs.data[id_of(v)];
+  var shape = &h->shapes->shapes.data[o->shape];
+  text_add(out, h->names->text(shape->name));
+  if (depth >= SHOW_DEPTH) {
+    text_add(out, " {{...}");
+    return;
+  }
+  text_add(out, " {{");
+  for i in 0..shape->count {
+    text_add(out, if (i > 0) { ", " } else { " " });
+    text_add(out, h->names->text(shape->keys[i]));
+    text_add(out, ": ");
+    show_into(h, o->props[i], out, depth + 1);
+  }
+  text_add(out, " }");
+}
+
 export fn show_into(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
   if (is_num(v) && is_whole(as_num(v)) && as_num(v) < 1.0e15 && as_num(v) > -1.0e15) {
     whole_add(out, as_num(v));
@@ -106,6 +124,8 @@ export fn show_into(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
     }
   } else if (is_map(v) || is_array(h, v)) {
     show_items(h, v, out, depth);
+  } else if (record_of(h, v) > 0) {
+    show_record(h, v, out, depth);
   } else if (is_obj(v) && h->objs.data[id_of(v)].kind == KIND_PLAIN) {
     text_add(out, "object({id_of(v)})");
   } else if (is_obj(v)) {

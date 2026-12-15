@@ -162,6 +162,7 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     case Op.PushConst:
     case Op.PushNative:
     case Op.Dup:
+    case Op.TypeValue:
     case Op.LoadLocal:
     case Op.LoadUp:
     case Op.LoadGlobal:
@@ -194,7 +195,11 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     case Op.SetItem: {
       return -2;
     }
+    case Op.FieldTest: {
+      return 3;
+    }
     case Op.Pop:
+    case Op.FieldGuard:
     case Op.GuardTest:
     case Op.AddCheck:
     case Op.CheckEq:
@@ -458,7 +463,13 @@ fn compile_name(c: Compiler*, id: int32, name: int32) {
     return;
   }
   var own: bool = c->module >= 0 && push_member(c, c->module, name, at);
-  if (!own && !push_member(c, 0, name, at)) {
+  if (own || push_member(c, 0, name, at)) {
+    return;
+  }
+  var found: int32 = find_type(c->prog, c->first_type, name);
+  if (found >= 0) {
+    emit(c, Op.TypeValue, found, 0, at);
+  } else {
     unresolved(c, id, name);
   }
 }
@@ -671,6 +682,29 @@ fn assign_name(c: Compiler*, id: int32, a: AssignNode, name: int32) {
   emit(c, p.store, p.slot, 0, at);
 }
 
+fn field_is_tested(c: Compiler*, name: int32) -> bool {
+  for i in 0..c->prog->fields.len {
+    var f: RecordField = c->prog->fields.data[i];
+    var ref: int32 = f.guard;
+    if (f.name == name && is_type(ref) && c->prog->types.data[type_at(ref)].maker >= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Emits the test of an assigned property when a record type has a hidden test for it. The
+// machine skips the call for a value it does not test.
+fn emit_field_test(c: Compiler*, name: int32, at: int32) {
+  if (!field_is_tested(c, name)) {
+    return;
+  }
+  var skip: int32 = emit(c, Op.FieldTest, 0, name, at);
+  emit(c, Op.CallFn, 1, 0, at);
+  emit(c, Op.FieldGuard, name, 0, at);
+  patch(c, skip);
+}
+
 fn compile_assign(c: Compiler*, id: int32, a: AssignNode) {
   var at: int32 = place_of(c, id);
   var compound: bool = a.op != AssignOp.AsSet;
@@ -689,6 +723,7 @@ fn compile_assign(c: Compiler*, id: int32, a: AssignNode) {
       if (compound) {
         emit(c, assign_to_op(a.op), 0, 0, at);
       }
+      emit_field_test(c, m.name, place_of(c, a.dest));
       emit(c, Op.SetProp, m.name, new_cache(c), place_of(c, a.dest));
     }
     case Index(p): {
@@ -740,6 +775,88 @@ fn compile_object(c: Compiler*, id: int32, o: ObjectNode) {
     expr(c, f.value);
   }
   emit(c, Op.MakeObject, shape, 0, at);
+}
+
+// The record type that a record literal names, or -1 after an error.
+fn record_type(c: Compiler*, id: int32, lit: RecordNode) -> int32 {
+  var ref: int32 = c->ast->guards.data[lit.guard].ref;
+  if (!is_type(ref)) {
+    return -1;
+  }
+  var index: int32 = type_at(ref);
+  if (c->prog->types.data[index].form != TYPE_RECORD) {
+    var text: string = type_text(c->prog, ref);
+    report(c, id, "'{text}' is not a record type");
+    return -1;
+  }
+  return index;
+}
+
+// The position among the fields of the literal of the property `name`, or -1.
+fn literal_field(c: Compiler*, lit: RecordNode, name: int32) -> int32 {
+  for i in 0..lit.fields.count {
+    if (c->ast->fields.data[lit.fields.first + i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn field_declared(c: Compiler*, d: TypeDef, name: int32) -> bool {
+  for k in 0..d.count {
+    if (c->prog->fields.data[d.first + k].name == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Reports each field of the literal that the type lacks or that is given twice, and each
+// field of the type that the literal lacks. Returns false after an error.
+fn record_fields_fit(c: Compiler*, id: int32, lit: RecordNode, d: TypeDef) -> bool {
+  var errors: int32 = c->errors;
+  var type_name: string = name_text(c, d.name);
+  for i in 0..lit.fields.count {
+    var f: FieldNode = c->ast->fields.data[lit.fields.first + i];
+    var place: int32 = place(f.line, f.col);
+    if (!field_declared(c, d, f.name)) {
+      report_place(c, place, "{type_name} has no field '{name_text(c, f.name)}'");
+    } else if (literal_field(c, lit, f.name) != i) {
+      report_place(c, place, "the field '{name_text(c, f.name)}' is given twice");
+    }
+  }
+  for k in 0..d.count {
+    var name: int32 = c->prog->fields.data[d.first + k].name;
+    if (literal_field(c, lit, name) < 0) {
+      report(c, id, "the field '{name_text(c, name)}' of {type_name} is missing");
+    }
+  }
+  return c->errors == errors;
+}
+
+// A record literal: the values in the order of the fields of the type, each tested.
+fn compile_record(c: Compiler*, id: int32, lit: RecordNode) {
+  var at: int32 = place_of(c, id);
+  var index: int32 = record_type(c, id, lit);
+  if (index < 0) {
+    return;
+  }
+  var d: TypeDef = c->prog->types.data[index];
+  if (!record_fields_fit(c, id, lit, d)) {
+    return;
+  }
+  emit(c, Op.PushNil, 0, 0, at);
+  for k in 0..d.count {
+    var f: RecordField = c->prog->fields.data[d.first + k];
+    var given: FieldNode = c->ast->fields.data[lit.fields.first + literal_field(c, lit, f.name)];
+    name_function(c, given.value, f.name);
+    expr(c, given.value);
+    emit_field_guard(c, f.guard, 0, d.first + k + 1, place(given.line, given.col));
+  }
+  emit(c, Op.MakeObject, d.shape, 0, at);
+  if (d.tested) {
+    emit_field_guard(c, type_ref(index, false), 0, -1, at);
+  }
 }
 
 fn compile_cond(c: Compiler*, id: int32, cn: CondNode) {
@@ -986,12 +1103,15 @@ fn compile_jump(c: Compiler*, id: int32, value: int32, is_break: bool) {
   }
 }
 
-// Emits the call of the hidden function `maker` on a value and the test of its answer. nil
-// passes a type that takes it.
-fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, at: int32) {
+// nil passes a type that takes it. `field` is 1 plus the record field the value is for, 0 for
+// a plain value and -1 for a whole record.
+fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, field: int32, at: int32) {
   var value: int32 = slot;
   var skip = -1;
   if (slot == 0) {
+    if (cur(c)->result_temp == 0) {
+      cur(c)->result_temp = alloc_temp(cur(c));
+    }
     value = cur(c)->result_temp;
     emit(c, Op.StoreLocal, value, 0, at);
   }
@@ -1006,7 +1126,8 @@ fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, at: int32) {
   emit(c, Op.PushNil, 0, 0, at);
   emit(c, Op.LoadLocal, value, 0, at);
   emit(c, Op.CallFn, 1, 0, at);
-  emit(c, Op.GuardTest, slot, ref, at);
+  var guard: int32 = emit(c, Op.GuardTest, slot, ref, at);
+  cur(c)->code.data[guard].c = field;
   if (skip >= 0) {
     patch(c, skip);
   }
@@ -1014,14 +1135,19 @@ fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, at: int32) {
 
 // Emits the test of a guard on frame slot `slot`, or on the top of the stack for slot 0.
 fn emit_guard(c: Compiler*, ref: int32, slot: int32, at: int32) {
+  emit_field_guard(c, ref, slot, 0, at);
+}
+
+fn emit_field_guard(c: Compiler*, ref: int32, slot: int32, field: int32, at: int32) {
   if (!is_type(ref) && (ref & 15) <= GUARD_ANY) {
     return;
   }
   var maker: int32 = if (is_type(ref)) { c->prog->types.data[type_at(ref)].maker } else { -1 };
   if (maker < 0) {
-    emit(c, Op.Guard, slot, ref, at);
+    var guard: int32 = emit(c, Op.Guard, slot, ref, at);
+    cur(c)->code.data[guard].c = field;
   } else {
-    emit_test(c, ref, maker, slot, at);
+    emit_test(c, ref, maker, slot, field, at);
   }
 }
 
@@ -1069,6 +1195,9 @@ fn is_inert(c: Compiler*, id: int32) -> bool {
         }
       }
       return true;
+    }
+    case RecordLit(r): {
+      return false;
     }
     case Name(n): {
       return false;
@@ -1347,6 +1476,7 @@ fn is_jump(op: Op) -> bool = switch (op) {
   case Op.NextPairs: true,
   case Op.NextRange: true,
   case Op.JumpNotLt: true,
+  case Op.FieldTest: true,
   case Op.JumpNotLtInt: true,
   case Op.JumpLocalNotLtInt: true,
   case Op.TryEnter: true,
@@ -1558,9 +1688,6 @@ fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
     }
   }
   guards[f.params.count] = fs->result;
-  if (is_type(fs->result)) {
-    fs->result_temp = alloc_temp(fs);
-  }
   for i in 0..f.params.count {
     var p: ParamNode = c->ast->params.data[f.params.first + i];
     if (p.init >= 0) {
@@ -1817,6 +1944,9 @@ fn expr(c: Compiler*, id: int32) {
     case ObjectLit(o): {
       compile_object(c, id, o);
     }
+    case RecordLit(r): {
+      compile_record(c, id, r);
+    }
     case FunLit(f): {
       compile_fun(c, id, f);
     }
@@ -2031,6 +2161,23 @@ fn declare_roots(c: Compiler*, keep: bool) {
   }
 }
 
+// The global slot of the hidden function `name` of a type of this unit, or `slot` for any
+// other.
+fn bound_slot(c: Compiler*, d: TypeDef*, name: int32, slot: int32) -> int32 {
+  var li: int32 = if (name >= 0) { find_local(cur(c), name) } else { -1 };
+  return if (li >= 0 && d->unit == c->unit) { cur(c)->locals.data[li].slot } else { slot };
+}
+
+fn bind_methods(c: Compiler*) {
+  for i in 0..c->prog->behaviours.len {
+    var m: Behaviour* = &c->prog->behaviours.data[i];
+    var li: int32 = if (m->unit == c->unit) { find_local(cur(c), m->wrapper) } else { -1 };
+    if (li >= 0) {
+      m->slot = cur(c)->locals.data[li].slot;
+    }
+  }
+}
+
 // Gives each type from `own` on the global slot of the hidden function that tests it.
 fn bind_tests(c: Compiler*, own: int32) {
   for i in own..c->prog->types.len {
@@ -2039,6 +2186,8 @@ fn bind_tests(c: Compiler*, own: int32) {
     if (li >= 0 && d->unit == c->unit) {
       d->test = cur(c)->locals.data[li].slot;
     }
+    d->encode_slot = bound_slot(c, d, d->encoder, d->encode_slot);
+    d->decode_slot = bound_slot(c, d, d->decoder, d->decode_slot);
   }
 }
 
@@ -2092,6 +2241,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   }
   declare_roots(&c, keep);
   bind_tests(&c, own);
+  bind_methods(&c);
   load_traits(&c);
   for i in 0..ast.roots.count {
     compile_root(&c, ast.links.data[ast.roots.first + i], i == ast.roots.count - 1);

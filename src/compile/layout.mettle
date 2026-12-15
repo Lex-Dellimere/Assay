@@ -1,0 +1,250 @@
+// The built in types that lie in bytes, and the layouts a record gets from its fields and its
+// byte order.
+import "bytecode";
+import "../common/vec";
+import "../runtime/value";
+
+const MAX_NEST: int32 = 8;
+const MAX_CHAIN: int32 = 64;
+
+const SIGNED: int32 = 1;
+const FLOAT: int32 = 2;
+
+const LEAF_NAMES: string[15] = [
+  "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "u1", "u2", "u3", "u4", "u5", "u6", "u7"
+];
+const LEAF_BITS: int32[15] = [8, 16, 32, 8, 16, 32, 32, 64, 1, 2, 3, 4, 5, 6, 7];
+const LEAF_KIND: int32[15] = [0, 0, 0, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0];
+
+// What went wrong with a layout. UNFILLED: `field` is the entry in the fields of the program
+// of the bit field after which a byte ends with `bits` unfilled. NEEDS_ORDER: `field` is a
+// field wider than a byte in a record with no byte order.
+export const FAULT_NONE: int32 = 0;
+export const FAULT_UNFILLED: int32 = 1;
+export const FAULT_NEEDS_ORDER: int32 = 2;
+
+export struct LayoutFault {
+  kind: int32;
+  field: int32;
+  bits: int32;
+}
+
+// Collects the steps of the layout of a record before they join those of the program.
+struct Builder {
+  prog: Program*;
+  fault: LayoutFault*;
+  out: Vec<Step>;
+  offset: int32;
+  bits: int32;
+  last: int32;
+  depth: int32;
+}
+
+fn leaf_step(index: int32) -> Step {
+  var s: Step;
+  s.op = STEP_LEAF;
+  s.slot = -1;
+  s.offset = 0;
+  s.shift = 0;
+  s.width = LEAF_BITS[index];
+  s.shape = -1;
+  s.signed = LEAF_KIND[index] == SIGNED;
+  s.big = false;
+  s.float = LEAF_KIND[index] == FLOAT;
+  return s;
+}
+
+// A leaf type lies in bytes by itself only when it is one byte wide.
+fn add_leaf(p: Program*, index: int32, kinds: int32) {
+  var d: TypeDef;
+  var s: Step = leaf_step(index);
+  var made: Layout = { size: if (s.width == 8) { 1 } else { 0 }, first: p->steps.len, count: 1 };
+  p->steps.push(s);
+  d.form = TYPE_LEAF;
+  d.name = p->names.intern(LEAF_NAMES[index]);
+  d.a = if (s.float) { GUARD_NUM } else { GUARD_INT };
+  d.b = GUARD_ANY;
+  d.maker = -1;
+  d.test = -1;
+  d.kinds = kinds;
+  d.at = 0;
+  d.unit = -1;
+  d.first = 0;
+  d.count = 0;
+  d.shape = -1;
+  d.layout = p->layouts.push(made);
+  d.order = ORDER_NONE;
+  d.encoder = -1;
+  d.decoder = -1;
+  d.encode_slot = -1;
+  d.decode_slot = -1;
+  d.tested = false;
+  d.steady = true;
+  p->types.push(d);
+}
+
+// Adds the types `u8`, `i16`, `f32`, `u3` and the rest that every program can name. The kinds
+// are those of `int` and of `num` in the bits of the kind pass.
+export fn layout_builtins(p: Program*, int_kinds: int32, num_kinds: int32) {
+  for i in 0..LEAF_NAMES.length {
+    add_leaf(p, (int32)i, if (LEAF_KIND[i] == FLOAT) { num_kinds } else { int_kinds });
+  }
+  p->builtin_types = p->types.len;
+  p->laws_from = p->builtin_types;
+}
+
+fn step_of(op: int32, slot: int32, shape: int32) -> Step {
+  var s: Step = leaf_step(0);
+  s.op = op;
+  s.slot = slot;
+  s.width = 0;
+  s.shape = shape;
+  return s;
+}
+
+// The leaf or record type that a guard comes to through the names of types, or -1 for a
+// guard that is no type or lets nil through.
+export fn base_of(p: Program*, ref: int32) -> int32 {
+  var at: int32 = ref;
+  for hop in 0..MAX_CHAIN {
+    if (!is_type(at) || takes_nil(at)) {
+      return -1;
+    }
+    var d: TypeDef = p->types.data[type_at(at)];
+    if (d.form != TYPE_NAMED) {
+      return type_at(at);
+    }
+    at = d.a;
+  }
+  return -1;
+}
+
+fn unfilled(b: Builder*) -> bool {
+  if (b->fault->kind == FAULT_NONE) {
+    b->fault->kind = FAULT_UNFILLED;
+    b->fault->field = b->last;
+    b->fault->bits = 8 - b->bits;
+  }
+  return false;
+}
+
+fn needs_order(b: Builder*, field: int32) -> bool {
+  if (b->fault->kind == FAULT_NONE) {
+    b->fault->kind = FAULT_NEEDS_ORDER;
+    b->fault->field = field;
+  }
+  return false;
+}
+
+fn place_bits(b: Builder*, slot: int32, field: int32, s: Step) -> bool {
+  var at: Step = s;
+  if (b->bits + s.width > 8) {
+    return unfilled(b);
+  }
+  at.slot = slot;
+  at.offset = b->offset;
+  at.shift = 8 - b->bits - s.width;
+  b->out.push(at);
+  b->bits = b->bits + s.width;
+  b->last = field;
+  if (b->bits == 8) {
+    b->bits = 0;
+    b->offset = b->offset + 1;
+  }
+  return true;
+}
+
+fn place_bytes(b: Builder*, slot: int32, field: int32, s: Step, order: int32) -> bool {
+  var at: Step = s;
+  if (b->bits != 0) {
+    return unfilled(b);
+  }
+  if (s.width > 8 && order == ORDER_NONE) {
+    return needs_order(b, field);
+  }
+  at.slot = slot;
+  at.offset = b->offset;
+  at.big = order == ORDER_BIG;
+  b->out.push(at);
+  b->offset = b->offset + s.width / 8;
+  return true;
+}
+
+fn emit_leaf(b: Builder*, slot: int32, field: int32, leaf: TypeDef, order: int32) -> bool {
+  var s: Step = b->prog->steps.data[b->prog->layouts.data[leaf.layout].first];
+  if (s.width < 8) {
+    return place_bits(b, slot, field, s);
+  }
+  return place_bytes(b, slot, field, s, order);
+}
+
+fn emit_field(b: Builder*, slot: int32, field: int32, order: int32) -> bool {
+  var f: RecordField = b->prog->fields.data[field];
+  var base: int32 = base_of(b->prog, f.guard);
+  var own: int32 = if (f.order != ORDER_NONE) { f.order } else { order };
+  if (base < 0) {
+    return false;
+  }
+  if (b->prog->types.data[base].form == TYPE_LEAF) {
+    return emit_leaf(b, slot, field, b->prog->types.data[base], own);
+  }
+  return emit_record(b, slot, base, own);
+}
+
+// Adds the steps of the record type `index` that sits in property `slot` of its parent, or
+// is the whole value for a slot below 0. It takes the byte order `order` unless it says its own.
+fn emit_record(b: Builder*, slot: int32, index: int32, order: int32) -> bool {
+  var d: TypeDef = b->prog->types.data[index];
+  var own: int32 = if (d.order != ORDER_NONE) { d.order } else { order };
+  var ok: bool = d.count > 0 && b->depth < MAX_NEST && (b->bits == 0 || unfilled(b));
+  b->depth = b->depth + 1;
+  b->out.push(step_of(STEP_ENTER, slot, d.shape));
+  for k in 0..d.count {
+    ok = ok && emit_field(b, k, d.first + k, own);
+  }
+  ok = ok && (b->bits == 0 || unfilled(b));
+  b->out.push(step_of(STEP_EXIT, slot, -1));
+  b->depth = b->depth - 1;
+  return ok;
+}
+
+fn keep_layout(b: Builder*) -> int32 {
+  var p: Program* = b->prog;
+  var made: Layout = { size: b->offset, first: p->steps.len, count: b->out.len };
+  for i in 0..b->out.len {
+    p->steps.push(b->out.data[i]);
+  }
+  return p->layouts.push(made);
+}
+
+fn record_layout(p: Program*, index: int32, fault: LayoutFault*) -> int32 {
+  var b: Builder;
+  b.prog = p;
+  b.fault = fault;
+  b.offset = 0;
+  b.bits = 0;
+  b.last = -1;
+  b.depth = 0;
+  var made: int32 = if (emit_record(&b, -1, index, ORDER_NONE)) { keep_layout(&b) } else { -1 };
+  b.out.release();
+  return made;
+}
+
+// The layout of a type by itself, worked out once: its entry in the layouts of the program, or
+// LAYOUT_NONE for a type that does not lie in bytes by itself. A fault is left in `fault`.
+export fn layout_of(p: Program*, index: int32, fault: LayoutFault*) -> int32 {
+  var d: TypeDef = p->types.data[index];
+  if (d.layout != LAYOUT_PENDING) {
+    return if (d.layout == LAYOUT_BUSY) { LAYOUT_NONE } else { d.layout };
+  }
+  p->types.data[index].layout = LAYOUT_BUSY;
+  var made: int32 = LAYOUT_NONE;
+  if (d.form == TYPE_RECORD) {
+    made = record_layout(p, index, fault);
+  } else {
+    var base: int32 = base_of(p, d.a);
+    made = if (base >= 0) { layout_of(p, base, fault) } else { LAYOUT_NONE };
+  }
+  p->types.data[index].layout = made;
+  return made;
+}

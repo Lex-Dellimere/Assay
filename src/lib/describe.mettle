@@ -1,0 +1,154 @@
+// The description of a type: its size, its fields and the encode and decode of its layout.
+import "std/conv";
+import "std/mem";
+import "../compile/bytecode";
+import "../runtime/heap";
+import "../runtime/holds";
+import "../runtime/natives";
+import "../runtime/shape";
+import "../runtime/value";
+import "../runtime/wire";
+import "../common/vec";
+
+const PROPS: string[5] = ["size", "fields", "encode", "decode", "#type"];
+
+fn show_text(h: Heap*, v: Value) -> string {
+  var out: Vec<uint8>;
+  show_into(h, v, &out, 1);
+  if (out.len > 40) {
+    out.len = 37;
+    text_add(&out, "...");
+  }
+  return str_from_bytes((cstring)out.data, (int64)out.len);
+}
+
+fn layout_of_type(c: NativeCall*, index: int32, lay: Layout*) -> bool {
+  var d: TypeDef = c->prog->types.data[index];
+  var at: int32 = if (d.layout >= 0) { d.layout } else { 0 };
+  if (d.layout < 0 || c->prog->layouts.data[at].size == 0) {
+    var name: string = c->prog->names.text(d.name);
+    c->plain = true;
+    return bad(c, "{name} has no layout of its own");
+  }
+  *lay = c->prog->layouts.data[at];
+  return true;
+}
+
+fn encode_value(c: NativeCall*, index: int32, v: Value) -> bool {
+  var lay: Layout;
+  var name: string = c->prog->names.text(c->prog->types.data[index].name);
+  if (!layout_of_type(c, index, &lay)) {
+    return false;
+  }
+  if (!type_holds(c->prog, c->heap, v, type_ref(index, false), 0)) {
+    c->plain = true;
+    return bad(c, "{name}.encode: {show_text(c->heap, v)} is not a {name}");
+  }
+  var buf: cstring = malloc((int64)lay.size);
+  mem_zero(buf, (int64)lay.size);
+  wire_encode(c->prog, c->heap, lay, v, (uint8*)buf);
+  c->out = adopt_str(c->heap, (uint8*)buf, lay.size);
+  return true;
+}
+
+fn decode_value(c: NativeCall*, index: int32, text: Value) -> bool {
+  var lay: Layout;
+  var name: string = c->prog->names.text(c->prog->types.data[index].name);
+  if (!layout_of_type(c, index, &lay)) {
+    return false;
+  }
+  if (!is_str(text)) {
+    c->plain = true;
+    return bad(c, "{name}.decode: the argument must be a string, not {type_of(c->heap, text)}");
+  }
+  var data: string = str_view(c->heap, text);
+  if (data.length != (int64)lay.size) {
+    var why = "{name}.decode: the text has {data.length} bytes and {name} takes {lay.size}";
+    c->plain = true;
+    return refuse(c, "size", why);
+  }
+  if (!wire_decode(c->prog, c->heap, lay, (uint8*)data.chars, &c->out)) {
+    c->plain = true;
+    return refuse(c, "range", "{name}.decode: a field is out of range");
+  }
+  return true;
+}
+
+fn type_of_self(c: NativeCall*) -> int32 {
+  if (!is_obj(c->self)) {
+    return -1;
+  }
+  return (int32)as_num(c->heap->objs.data[id_of(c->self)].props[4]);
+}
+
+fn describe_encode(c: NativeCall*) -> bool {
+  if (c->argc != 1 || type_of_self(c) < 0) {
+    return bad(c, "call it on a type, as in header.encode(value)");
+  }
+  return encode_value(c, type_of_self(c), c->args[0]);
+}
+
+fn describe_decode(c: NativeCall*) -> bool {
+  if (c->argc != 1 || type_of_self(c) < 0) {
+    return bad(c, "call it on a type, as in header.decode(text)");
+  }
+  return decode_value(c, type_of_self(c), c->args[0]);
+}
+
+fn raw_encode(c: NativeCall*) -> bool {
+  return encode_value(c, (int32)as_num(c->args[0]), c->args[1]);
+}
+
+fn raw_decode(c: NativeCall*) -> bool {
+  return decode_value(c, (int32)as_num(c->args[0]), c->args[1]);
+}
+
+// The members of the module of the built in functions that descriptions and the hidden
+// functions of types call.
+export fn natives_describe(p: Program*) {
+  member_fn(p, "#encode", &raw_encode);
+  member_fn(p, "#decode", &raw_decode);
+  member_fn(p, "#type_encode", &describe_encode);
+  member_fn(p, "#type_decode", &describe_decode);
+}
+
+fn field_names(p: Program*, h: Heap*, t: TypeDef) -> Value {
+  var list: int32 = new_array(h, t.count);
+  for k in 0..t.count {
+    array_push(h, list, str_new_text(h, p->names.text(p->fields.data[t.first + k].name)));
+  }
+  return v_obj(list);
+}
+
+fn member_value(p: Program*, name: string) -> Value {
+  return p->members.data[member_find(p, 0, name)].value;
+}
+
+// The object that a type name gives. `encode` and `decode` are the functions that stand for
+// the type, or nil for the ones that every type shares.
+export fn describe_value(
+  p: Program*,
+  h: Heap*,
+  index: int32,
+  encode: Value,
+  decode: Value
+) -> Value {
+  var t: TypeDef = p->types.data[index];
+  var props: Value* = props_for(5);
+  var shape = 0;
+  var size: Value = v_nil();
+  if (t.layout >= 0 && p->layouts.data[t.layout].size > 0) {
+    size = v_num((float64)p->layouts.data[t.layout].size);
+  }
+  props[0] = size;
+  props[1] = field_names(p, h, t);
+  props[2] = if (is_nil(encode)) { member_value(p, "#type_encode") } else { encode };
+  props[3] = if (is_nil(decode)) { member_value(p, "#type_decode") } else { decode };
+  props[4] = v_num((float64)index);
+  for i in 0..PROPS.length {
+    shape = shape_extend(&p->shapes, shape, p->names.intern(PROPS[i]));
+  }
+  var id: int32 = new_obj(h, shape, -1, props);
+  h->objs.data[id].frozen = true;
+  return v_obj(id);
+}

@@ -1,0 +1,150 @@
+// Encodes a value into the bytes of a layout and decodes bytes into a value: one loop over the
+// steps of the layout.
+import "std/math";
+import "std/mem";
+import "../compile/bytecode";
+import "heap";
+import "value";
+
+const MAX_FRAMES: int32 = 10;
+
+fn store_bytes(buf: uint8*, at: int32, bits: uint64, size: int32, big: bool) {
+  for k in 0..size {
+    var shift: int32 = if (big) { 8 * (size - 1 - k) } else { 8 * k };
+    buf[at + k] = (uint8)((bits >> (uint64)shift) & 255);
+  }
+}
+
+fn load_bytes(data: uint8*, at: int32, size: int32, big: bool) -> uint64 {
+  var bits: uint64 = 0;
+  for k in 0..size {
+    var shift: int32 = if (big) { 8 * (size - 1 - k) } else { 8 * k };
+    bits = bits | ((uint64)data[at + k] << (uint64)shift);
+  }
+  return bits;
+}
+
+fn bit_mask(width: int32) -> uint64 = ((uint64)1 << (uint64)width) - 1;
+
+fn leaf_bits(s: Step, x: float64) -> uint64 {
+  if (!s.float) {
+    return (uint64)(int64)x;
+  }
+  return if (s.width == 32) { (uint64)bits_from_f32((float32)x) } else { (uint64)f64_bits(x) };
+}
+
+fn put_leaf(buf: uint8*, s: Step, x: float64) {
+  var bits: uint64 = leaf_bits(s, x);
+  if (s.width >= 8) {
+    store_bytes(buf, s.offset, bits, s.width / 8, s.big);
+    return;
+  }
+  buf[s.offset] = buf[s.offset] | (uint8)((bits & bit_mask(s.width)) << (uint64)s.shift);
+}
+
+fn prop_at(h: Heap*, frames: Value*, depth: int32, slot: int32) -> Value {
+  if (slot < 0) {
+    return frames[depth];
+  }
+  return h->objs.data[id_of(frames[depth])].props[slot];
+}
+
+// Writes the bytes of the value `v`, which is of the type of the layout, into `buf`. The
+// buffer holds `lay.size` bytes, all 0.
+export fn wire_encode(p: Program*, h: Heap*, lay: Layout, v: Value, buf: uint8*) {
+  var frames: Value[10];
+  var depth = 0;
+  frames[0] = v;
+  for i in 0..lay.count {
+    var s: Step = p->steps.data[lay.first + i];
+    if (s.op == STEP_ENTER) {
+      frames[depth + 1] = prop_at(h, &frames[0], depth, s.slot);
+      depth = depth + 1;
+    } else if (s.op == STEP_EXIT) {
+      depth = depth - 1;
+    } else {
+      put_leaf(buf, s, as_num(prop_at(h, &frames[0], depth, s.slot)));
+    }
+  }
+}
+
+fn get_leaf(data: uint8*, s: Step) -> float64 {
+  var raw: uint64 = 0;
+  if (s.width < 8) {
+    raw = ((uint64)data[s.offset] >> (uint64)s.shift) & bit_mask(s.width);
+  } else {
+    raw = load_bytes(data, s.offset, s.width / 8, s.big);
+  }
+  if (s.float && s.width == 32) {
+    return (float64)f32_from_bits((uint32)raw);
+  }
+  if (s.float) {
+    return f64_from_bits((int64)raw);
+  }
+  if (s.signed) {
+    var up: int64 = (int64)(64 - s.width);
+    return (float64)(((int64)(raw << (uint64)up)) >> up);
+  }
+  return (float64)(int64)raw;
+}
+
+struct Decoder {
+  prog: Program*;
+  heap: Heap*;
+  props: Value*[10];
+  shapes: int32[10];
+  depth: int32;
+  result: Value;
+}
+
+fn store(d: Decoder*, slot: int32, v: Value) {
+  if (slot < 0) {
+    d->result = v;
+  } else {
+    d->props[d->depth][slot] = v;
+  }
+}
+
+fn enter(d: Decoder*, s: Step) {
+  d->depth = d->depth + 1;
+  d->props[d->depth] = props_for(d->prog->shapes.count(s.shape));
+  d->shapes[d->depth] = s.shape;
+}
+
+fn leave(d: Decoder*, s: Step) {
+  var made: int32 = new_obj(d->heap, d->shapes[d->depth], -1, d->props[d->depth]);
+  d->depth = d->depth - 1;
+  store(d, s.slot, v_obj(made));
+}
+
+fn release(d: Decoder*) {
+  for k in 1..d->depth + 1 {
+    free(d->props[k]);
+  }
+}
+
+// Reads a value from `data`, which holds `lay.size` bytes. Returns false for a number that the
+// type cannot hold, which only a float can be.
+export fn wire_decode(p: Program*, h: Heap*, lay: Layout, data: uint8*, out: Value*) -> bool {
+  var d: Decoder;
+  d.prog = p;
+  d.heap = h;
+  d.depth = 0;
+  for i in 0..lay.count {
+    var s: Step = p->steps.data[lay.first + i];
+    if (s.op == STEP_ENTER) {
+      enter(&d, s);
+    } else if (s.op == STEP_EXIT) {
+      leave(&d, s);
+    } else {
+      var x: float64 = get_leaf(data, s);
+      if (x != x) {
+        release(&d);
+        return false;
+      }
+      store(&d, s.slot, v_num(x));
+    }
+  }
+  *out = d.result;
+  return true;
+}
