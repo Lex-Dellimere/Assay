@@ -9,3 +9,7 @@ type shell = { inner: header, tail: wide } big
 fn double(n: u8) -> num { n * 2 }
 assert(double(5) == 10, "expected a function beside the types to run")
 assert(shell.size == 28 and wide.size == 18 and flags.size == 1, "expected the sizes")
+
+type unit = { count: u8, tag: u8 }
+type log = { head: unit, body: bytes(head.count), points: [flags; head.tag], end: u8 } big
+assert(log.size == nil and log.min_size == 3, "expected sizes to leave the type with no size")

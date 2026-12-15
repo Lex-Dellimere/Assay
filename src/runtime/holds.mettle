@@ -1,5 +1,6 @@
 // Tests a value against a type of the program, the tests after `where` aside.
 import "../compile/bytecode";
+import "calc";
 import "heap";
 import "value";
 
@@ -47,7 +48,49 @@ fn leaf_holds(p: Program*, v: Value, t: TypeDef) -> bool {
   if (t.form == TYPE_LEAF) {
     return leaf_holds(p, v, t);
   }
+  if (t.form == TYPE_BYTES) {
+    return is_str(v);
+  }
+  if (t.form == TYPE_ITEMS) {
+    return items_hold(p, h, v, t.a, depth);
+  }
   return type_holds(p, h, v, t.a, depth + 1);
+}
+
+// True when the value is an array whose items are all of the type a guard names.
+fn items_hold(p: Program*, h: Heap*, v: Value, ref: int32, depth: int32) -> bool {
+  if (!is_array(h, v)) {
+    return false;
+  }
+  for i in 0..h->objs.data[id_of(v)].item_len {
+    if (!type_holds(p, h, h->objs.data[id_of(v)].items[i], ref, depth + 1)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// True when a value of a type that a size gives has the size, which the other properties
+// `props` of its record work out. Any other value has no size to hold.
+fn size_holds(p: Program*, h: Heap*, props: Value*, v: Value, ref: int32) -> bool {
+  var t: TypeDef = p->types.data[type_at(ref)];
+  var n: float64 = 0.0;
+  if (is_nil(v)) {
+    return true;
+  }
+  if (!calc_size(p, h, props, t.first, t.count, &n)) {
+    return false;
+  }
+  var items: int32 = if (is_str(v)) { str_len(h, v) } else { h->objs.data[id_of(v)].item_len };
+  return (float64)items == n;
+}
+
+export fn is_sized(p: Program*, ref: int32) -> bool {
+  if (!is_type(ref)) {
+    return false;
+  }
+  var form: int32 = p->types.data[type_at(ref)].form;
+  return form == TYPE_BYTES || form == TYPE_ITEMS;
 }
 
 // True when the value is an object of the record type and each field is of its type.
@@ -58,7 +101,11 @@ fn record_holds(p: Program*, h: Heap*, v: Value, index: int32, depth: int32) -> 
   }
   var props: Value* = h->objs.data[id_of(v)].props;
   for k in 0..t.count {
-    if (!type_holds(p, h, props[k], p->fields.data[t.first + k].guard, depth + 1)) {
+    var guard: int32 = p->fields.data[t.first + k].guard;
+    if (!type_holds(p, h, props[k], guard, depth + 1)) {
+      return false;
+    }
+    if (is_sized(p, guard) && !size_holds(p, h, props, props[k], guard)) {
       return false;
     }
   }

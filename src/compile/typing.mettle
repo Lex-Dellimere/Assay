@@ -4,6 +4,7 @@ import "std/conv";
 import "../frontend/ast";
 import "bytecode";
 import "layout";
+import "sizes";
 import "../common/interner";
 import "../common/near";
 import "../runtime/value";
@@ -84,8 +85,10 @@ fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int
   d.order = ORDER_NONE;
   d.encoder = -1;
   d.decoder = -1;
+  d.decode_at = -1;
   d.encode_slot = -1;
   d.decode_slot = -1;
+  d.decode_at_slot = -1;
   d.kinds = ALL_KINDS;
   d.at = at;
   d.unit = t->unit;
@@ -137,10 +140,28 @@ fn unknown_type(t: Typing*, g: GuardNode*) {
   complain(t, place(g->line, g->col), "unknown type '{text}'{near_hint(&near)}");
 }
 
+// Adds the type of `bytes(size)` or `[items; size]` that the guard at `gi` says.
+fn resolve_sized(t: Typing*, gi: int32) {
+  var g: GuardNode = t->ast->guards.data[gi];
+  var items: bool = g.elem >= 0;
+  var form: int32 = if (items) { TYPE_ITEMS } else { TYPE_BYTES };
+  var index: int32 = add_type(t, form, hidden(t, "#size"), place(g.line, g.col), -1);
+  var d: TypeDef* = &t->prog->types.data[index];
+  d->a = if (items) { t->ast->guards.data[g.elem].ref } else { GUARD_STR };
+  d->first = -1;
+  d->layout = LAYOUT_NONE;
+  d->steady = !items;
+  t->ast->guards.data[gi].ref = type_ref(index, g.or_nil);
+}
+
 // Sets the code of the guard at `gi`. A name that is no type lets everything through, so
 // that one error is reported for it.
 fn resolve(t: Typing*, gi: int32) {
   var g: GuardNode* = &t->ast->guards.data[gi];
+  if (g->size >= 0) {
+    resolve_sized(t, gi);
+    return;
+  }
   if (g->kind < GUARD_USER) {
     g->ref = g->kind + (if (g->or_nil) { GUARD_OR_NIL } else { 0 });
     return;
@@ -219,11 +240,20 @@ fn field_place(t: Typing*, field: int32) -> int32 {
 fn used_as_field(t: Typing*, index: int32) -> bool {
   for k in 0..t->prog->fields.len {
     var f: RecordField = t->prog->fields.data[k];
-    if (f.owner != index && base_of(t->prog, f.guard) == index) {
+    if (f.owner != index && field_holds(t->prog, f.guard) == index) {
       return true;
     }
   }
   return false;
+}
+
+// The record or leaf type that a field lies in, or that the items of an array lie in.
+fn field_holds(p: Program*, guard: int32) -> int32 {
+  var base: int32 = base_of(p, guard);
+  if (base >= 0 && p->types.data[base].form == TYPE_ITEMS) {
+    return base_of(p, p->types.data[base].a);
+  }
+  return base;
 }
 
 fn fault_text(t: Typing*, fault: LayoutFault) -> string {
@@ -233,6 +263,9 @@ fn fault_text(t: Typing*, fault: LayoutFault) -> string {
   if (fault.kind == FAULT_UNFILLED) {
     return "the byte that ends at the field '{name}' of {owner} leaves {fault.bits} of its 8 "
       + "bits unfilled";
+  }
+  if (fault.kind == FAULT_ITEMS) {
+    return "the field '{name}' of {owner} must hold items that are whole bytes of a fixed size";
   }
   var wide: string = type_text(t->prog, f.guard);
   return "{owner} holds {wide} {name}, so say big or little after its braces";
@@ -275,8 +308,52 @@ fn define_types(t: Typing*) {
   }
 }
 
+fn size_complaint(t: Typing*, node: TypeNode, k: int32) {
+  var f: ParamNode = t->ast->params.data[node.fields.first + k];
+  var guard: GuardNode = t->ast->guards.data[f.guard];
+  var fault: SizeFault;
+  fault.msg = "";
+  if (!compile_size(t->ast, t->prog, type_at(guard.ref), node.index, k, guard.size, &fault)) {
+    complain(t, fault.at, fault.msg);
+  }
+}
+
+// A record with a field that a size gives has to be tested when it is made, as the size of
+// one field depends on the others.
+fn size_fields(t: Typing*, node: TypeNode) {
+  for k in 0..node.fields.count {
+    var f: ParamNode = t->ast->params.data[node.fields.first + k];
+    if (t->ast->guards.data[f.guard].size >= 0) {
+      size_complaint(t, node, k);
+      t->prog->types.data[node.index].tested = true;
+    }
+  }
+}
+
+// Works out the sizes of the fields of the records of the unit.
+fn define_sizes(t: Typing*) {
+  for i in 0..t->ast->types.len {
+    var node: TypeNode = t->ast->types.data[i];
+    if (node.index >= 0 && node.guard < 0) {
+      size_fields(t, node);
+    }
+  }
+  for i in t->own..t->prog->types.len {
+    var d: TypeDef = t->prog->types.data[i];
+    if ((d.form == TYPE_BYTES || d.form == TYPE_ITEMS) && d.first < 0) {
+      complain(t, d.at, "a size from fields can only follow the name of a field of a record");
+    }
+  }
+}
+
 fn kinds_of(t: Typing*, index: int32) -> int32 {
   var d: TypeDef = t->prog->types.data[index];
+  if (d.form == TYPE_BYTES) {
+    return ref_kinds(t->prog, GUARD_STR, ALL_KINDS);
+  }
+  if (d.form == TYPE_ITEMS) {
+    return ref_kinds(t->prog, GUARD_ARRAY, ALL_KINDS);
+  }
   var nil_bit: int32 = if (takes_nil(d.a)) { 1 } else { 0 };
   if (is_type(d.a)) {
     return kinds_of(t, type_at(d.a)) | nil_bit;
@@ -516,6 +593,8 @@ fn make_encoder(t: Typing*, index: int32) -> int32 {
   guard.kind = GUARD_USER;
   guard.name = d.name;
   guard.ref = type_ref(index, false);
+  guard.size = -1;
+  guard.elem = -1;
   guard.line = place_line(d.at);
   guard.col = place_col(d.at);
   guard.or_nil = false;
@@ -581,7 +660,7 @@ fn make_decoder(t: Typing*, index: int32) -> int32 {
 // True for a type with a layout in whole bytes, which gets its own `encode` and `decode`.
 fn needs_wrappers(t: Typing*, index: int32) -> bool {
   var d: TypeDef = t->prog->types.data[index];
-  return d.layout >= 0 && t->prog->layouts.data[d.layout].size > 0;
+  return d.layout >= 0 && lay_bytes(t->prog->layouts.data[d.layout]);
 }
 
 fn name_wrappers(t: Typing*) {
@@ -724,6 +803,7 @@ export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) ->
     resolve(t, gi);
   }
   define_types(t);
+  define_sizes(t);
   settle(t);
   define_layouts(t);
   name_wrappers(t);

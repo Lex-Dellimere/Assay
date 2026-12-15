@@ -10,7 +10,8 @@ import "../runtime/value";
 import "../runtime/wire";
 import "../common/vec";
 
-const PROPS: string[5] = ["size", "fields", "encode", "decode", "#type"];
+const PROPS: string[6] = ["size", "min_size", "fields", "encode", "decode", "#type"];
+const PROP_TYPE: int32 = 5;
 
 fn show_text(h: Heap*, v: Value) -> string {
   var out: Vec<uint8>;
@@ -25,7 +26,7 @@ fn show_text(h: Heap*, v: Value) -> string {
 fn layout_of_type(c: NativeCall*, index: int32, lay: Layout*) -> bool {
   var d: TypeDef = c->prog->types.data[index];
   var at: int32 = if (d.layout >= 0) { d.layout } else { 0 };
-  if (d.layout < 0 || c->prog->layouts.data[at].size == 0) {
+  if (d.layout < 0 || !lay_bytes(c->prog->layouts.data[at])) {
     var name: string = c->prog->names.text(d.name);
     c->plain = true;
     return bad(c, "{name} has no layout of its own");
@@ -44,10 +45,12 @@ fn encode_value(c: NativeCall*, index: int32, v: Value) -> bool {
     c->plain = true;
     return bad(c, "{name}.encode: {show_text(c->heap, v)} is not a {name}");
   }
-  var buf: cstring = malloc((int64)lay.size);
-  mem_zero(buf, (int64)lay.size);
-  wire_encode(c->prog, c->heap, lay, v, (uint8*)buf);
-  c->out = adopt_str(c->heap, (uint8*)buf, lay.size);
+  var len: int32 = 0;
+  var buf: uint8* = wire_encode(c->prog, c->heap, lay, v, &len);
+  c->out = if (len > 0) { adopt_str(c->heap, buf, len) } else { str_new_text(c->heap, "") };
+  if (len == 0) {
+    free((cstring)buf);
+  }
   return true;
 }
 
@@ -62,23 +65,37 @@ fn decode_value(c: NativeCall*, index: int32, text: Value) -> bool {
     return bad(c, "{name}.decode: the argument must be a string, not {type_of(c->heap, text)}");
   }
   var data: string = str_view(c->heap, text);
-  if (data.length != (int64)lay.size) {
+  if (!lay.dynamic && data.length != (int64)lay.size) {
     var why = "{name}.decode: the text has {data.length} bytes and {name} takes {lay.size}";
     c->plain = true;
     return refuse(c, "size", why);
   }
-  if (!wire_decode(c->prog, c->heap, lay, (uint8*)data.chars, &c->out)) {
-    c->plain = true;
-    return refuse(c, "range", "{name}.decode: a field is out of range");
+  return decode_text(c, name, lay, data);
+}
+
+fn decode_text(c: NativeCall*, name: string, lay: Layout, data: string) -> bool {
+  var next: int32 = 0;
+  var len: int32 = (int32)data.length;
+  var bytes: uint8* = (uint8*)data.chars;
+  var status: int32 = wire_decode(c->prog, c->heap, lay, bytes, len, 0, &c->out, &next);
+  if (status == WIRE_OK && next != len) {
+    status = WIRE_SIZE;
   }
-  return true;
+  if (status == WIRE_OK) {
+    return true;
+  }
+  c->plain = true;
+  if (status == WIRE_SIZE) {
+    return refuse(c, "size", "{name}.decode: the {len} bytes do not fit the sizes of {name}");
+  }
+  return refuse(c, "range", "{name}.decode: a field is out of range");
 }
 
 fn type_of_self(c: NativeCall*) -> int32 {
   if (!is_obj(c->self)) {
     return -1;
   }
-  return (int32)as_num(c->heap->objs.data[id_of(c->self)].props[4]);
+  return (int32)as_num(c->heap->objs.data[id_of(c->self)].props[PROP_TYPE]);
 }
 
 fn describe_encode(c: NativeCall*) -> bool {
@@ -124,6 +141,16 @@ fn member_value(p: Program*, name: string) -> Value {
   return p->members.data[member_find(p, 0, name)].value;
 }
 
+fn layout_sizes(p: Program*, t: TypeDef, size: Value*, least: Value*) {
+  *size = v_nil();
+  *least = v_nil();
+  if (t.layout >= 0 && lay_bytes(p->layouts.data[t.layout])) {
+    var lay: Layout = p->layouts.data[t.layout];
+    *least = v_num((float64)lay.size);
+    *size = if (lay.dynamic) { v_nil() } else { *least };
+  }
+}
+
 // The object that a type name gives. `encode` and `decode` are the functions that stand for
 // the type, or nil for the ones that every type shares.
 export fn describe_value(
@@ -134,17 +161,13 @@ export fn describe_value(
   decode: Value
 ) -> Value {
   var t: TypeDef = p->types.data[index];
-  var props: Value* = props_for(5);
+  var props: Value* = props_for(PROPS.length);
   var shape = 0;
-  var size: Value = v_nil();
-  if (t.layout >= 0 && p->layouts.data[t.layout].size > 0) {
-    size = v_num((float64)p->layouts.data[t.layout].size);
-  }
-  props[0] = size;
-  props[1] = field_names(p, h, t);
-  props[2] = if (is_nil(encode)) { member_value(p, "#type_encode") } else { encode };
-  props[3] = if (is_nil(decode)) { member_value(p, "#type_decode") } else { decode };
-  props[4] = v_num((float64)index);
+  layout_sizes(p, t, &props[0], &props[1]);
+  props[2] = field_names(p, h, t);
+  props[3] = if (is_nil(encode)) { member_value(p, "#type_encode") } else { encode };
+  props[4] = if (is_nil(decode)) { member_value(p, "#type_decode") } else { decode };
+  props[PROP_TYPE] = v_num((float64)index);
   for i in 0..PROPS.length {
     shape = shape_extend(&p->shapes, shape, p->names.intern(PROPS[i]));
   }

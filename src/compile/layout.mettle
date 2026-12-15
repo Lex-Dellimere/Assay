@@ -18,10 +18,12 @@ const LEAF_KIND: int32[15] = [0, 0, 0, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0];
 
 // What went wrong with a layout. UNFILLED: `field` is the entry in the fields of the program
 // of the bit field after which a byte ends with `bits` unfilled. NEEDS_ORDER: `field` is a
-// field wider than a byte in a record with no byte order.
+// field wider than a byte in a record with no byte order. ITEMS: `field` is an array whose items
+// are not whole bytes of a fixed size.
 export const FAULT_NONE: int32 = 0;
 export const FAULT_UNFILLED: int32 = 1;
 export const FAULT_NEEDS_ORDER: int32 = 2;
+export const FAULT_ITEMS: int32 = 3;
 
 export struct LayoutFault {
   kind: int32;
@@ -29,15 +31,18 @@ export struct LayoutFault {
   bits: int32;
 }
 
-// Collects the steps of the layout of a record before they join those of the program.
+// Collects the steps of the layout of a record before they join those of the program. `min` is
+// the bytes before the last step that a size gives, and `offset` those after it.
 struct Builder {
   prog: Program*;
   fault: LayoutFault*;
   out: Vec<Step>;
+  min: int32;
   offset: int32;
   bits: int32;
   last: int32;
   depth: int32;
+  dynamic: bool;
 }
 
 fn leaf_step(index: int32) -> Step {
@@ -48,6 +53,9 @@ fn leaf_step(index: int32) -> Step {
   s.shift = 0;
   s.width = LEAF_BITS[index];
   s.shape = -1;
+  s.field = -1;
+  s.calc = -1;
+  s.sub = -1;
   s.signed = LEAF_KIND[index] == SIGNED;
   s.big = false;
   s.float = LEAF_KIND[index] == FLOAT;
@@ -58,7 +66,8 @@ fn leaf_step(index: int32) -> Step {
 fn add_leaf(p: Program*, index: int32, kinds: int32) {
   var d: TypeDef;
   var s: Step = leaf_step(index);
-  var made: Layout = { size: if (s.width == 8) { 1 } else { 0 }, first: p->steps.len, count: 1 };
+  var made: Layout = { size: 0, first: p->steps.len, count: 1, dynamic: false };
+  made.size = if (s.width == 8) { 1 } else { 0 };
   p->steps.push(s);
   d.form = TYPE_LEAF;
   d.name = p->names.intern(LEAF_NAMES[index]);
@@ -76,8 +85,10 @@ fn add_leaf(p: Program*, index: int32, kinds: int32) {
   d.order = ORDER_NONE;
   d.encoder = -1;
   d.decoder = -1;
+  d.decode_at = -1;
   d.encode_slot = -1;
   d.decode_slot = -1;
+  d.decode_at_slot = -1;
   d.tested = false;
   d.steady = true;
   p->types.push(d);
@@ -142,6 +153,7 @@ fn place_bits(b: Builder*, slot: int32, field: int32, s: Step) -> bool {
     return unfilled(b);
   }
   at.slot = slot;
+  at.field = field;
   at.offset = b->offset;
   at.shift = 8 - b->bits - s.width;
   b->out.push(at);
@@ -163,6 +175,7 @@ fn place_bytes(b: Builder*, slot: int32, field: int32, s: Step, order: int32) ->
     return needs_order(b, field);
   }
   at.slot = slot;
+  at.field = field;
   at.offset = b->offset;
   at.big = order == ORDER_BIG;
   b->out.push(at);
@@ -178,6 +191,69 @@ fn emit_leaf(b: Builder*, slot: int32, field: int32, leaf: TypeDef, order: int32
   return place_bytes(b, slot, field, s, order);
 }
 
+fn items_fault(b: Builder*, field: int32) {
+  if (b->fault->kind == FAULT_NONE) {
+    b->fault->kind = FAULT_ITEMS;
+    b->fault->field = field;
+  }
+}
+
+fn whole_leaf(p: Program*, d: TypeDef) -> bool {
+  return d.form == TYPE_LEAF && p->steps.data[p->layouts.data[d.layout].first].width >= 8;
+}
+
+fn emit_item(e: Builder*, field: int32, base: int32, order: int32) -> bool {
+  var d: TypeDef = e->prog->types.data[base];
+  if (d.form == TYPE_RECORD) {
+    return emit_record(e, -1, base, order);
+  }
+  return whole_leaf(e->prog, d) && emit_leaf(e, -1, field, d, order);
+}
+
+// The layout of one item of an array, which takes the byte order it sits in, or -1.
+fn items_layout(b: Builder*, field: int32, ref: int32, order: int32) -> int32 {
+  var e: Builder;
+  var base: int32 = base_of(b->prog, ref);
+  var ok: bool = false;
+  e.prog = b->prog;
+  e.fault = b->fault;
+  e.min = 0;
+  e.offset = 0;
+  e.bits = 0;
+  e.last = -1;
+  e.depth = b->depth;
+  e.dynamic = false;
+  ok = base >= 0 && emit_item(&e, field, base, order) && !e.dynamic;
+  var made: int32 = if (ok) { keep_layout(&e) } else { -1 };
+  e.out.release();
+  if (!ok) {
+    items_fault(b, field);
+  }
+  return made;
+}
+
+fn emit_sized(b: Builder*, slot: int32, field: int32, base: int32, order: int32) -> bool {
+  var d: TypeDef = b->prog->types.data[base];
+  var s: Step = step_of(if (d.form == TYPE_BYTES) { STEP_BYTES } else { STEP_ITEMS }, slot, -1);
+  if (b->bits != 0) {
+    return unfilled(b);
+  }
+  s.offset = b->offset;
+  s.calc = base;
+  s.field = field;
+  if (d.form == TYPE_ITEMS) {
+    s.sub = items_layout(b, field, d.a, order);
+  }
+  if (d.form == TYPE_ITEMS && s.sub < 0) {
+    return false;
+  }
+  b->out.push(s);
+  b->min = b->min + b->offset;
+  b->offset = 0;
+  b->dynamic = true;
+  return true;
+}
+
 fn emit_field(b: Builder*, slot: int32, field: int32, order: int32) -> bool {
   var f: RecordField = b->prog->fields.data[field];
   var base: int32 = base_of(b->prog, f.guard);
@@ -185,10 +261,14 @@ fn emit_field(b: Builder*, slot: int32, field: int32, order: int32) -> bool {
   if (base < 0) {
     return false;
   }
-  if (b->prog->types.data[base].form == TYPE_LEAF) {
+  var form: int32 = b->prog->types.data[base].form;
+  if (form == TYPE_LEAF) {
     return emit_leaf(b, slot, field, b->prog->types.data[base], own);
   }
-  return emit_record(b, slot, base, own);
+  if (form == TYPE_RECORD) {
+    return emit_record(b, slot, base, own);
+  }
+  return emit_sized(b, slot, field, base, own);
 }
 
 // Adds the steps of the record type `index` that sits in property `slot` of its parent, or
@@ -210,7 +290,12 @@ fn emit_record(b: Builder*, slot: int32, index: int32, order: int32) -> bool {
 
 fn keep_layout(b: Builder*) -> int32 {
   var p: Program* = b->prog;
-  var made: Layout = { size: b->offset, first: p->steps.len, count: b->out.len };
+  var made: Layout = {
+    size: b->min + b->offset,
+    first: p->steps.len,
+    count: b->out.len,
+    dynamic: b->dynamic
+  };
   for i in 0..b->out.len {
     p->steps.push(b->out.data[i]);
   }
@@ -221,10 +306,12 @@ fn record_layout(p: Program*, index: int32, fault: LayoutFault*) -> int32 {
   var b: Builder;
   b.prog = p;
   b.fault = fault;
+  b.min = 0;
   b.offset = 0;
   b.bits = 0;
   b.last = -1;
   b.depth = 0;
+  b.dynamic = false;
   var made: int32 = if (emit_record(&b, -1, index, ORDER_NONE)) { keep_layout(&b) } else { -1 };
   b.out.release();
   return made;

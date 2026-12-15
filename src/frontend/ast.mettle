@@ -254,6 +254,8 @@ export struct Ast {
     none.kind = GUARD_NONE;
     none.name = -1;
     none.ref = GUARD_NONE;
+    none.size = -1;
+    none.elem = -1;
     none.or_nil = false;
     return if (i >= 0) { this.guards.data[i] } else { none };
   }

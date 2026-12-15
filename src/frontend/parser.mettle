@@ -797,6 +797,8 @@ fn parse_record(p: Parser*) -> int32 {
   g.kind = GUARD_USER;
   g.name = name_id(p, name);
   g.ref = GUARD_NONE;
+  g.size = -1;
+  g.elem = -1;
   g.line = name.line;
   g.col = name.col;
   g.or_nil = false;
@@ -825,6 +827,45 @@ fn guard_kind(text: string) -> int32 {
   return GUARD_USER;
 }
 
+// True at `bytes(`, which starts a size of bytes.
+fn at_bytes(p: Parser*) -> bool = at_word(p, "bytes") && peek_kind(p) == Tk.TLParen;
+
+// The size up to the token `close`, which ends the guard.
+fn parse_size(p: Parser*, g: GuardNode*, close: Tk) -> bool {
+  g->size = parse_binary(p, OR_LEVEL);
+  if (g->size < 0) {
+    return false;
+  }
+  if (!accept(p, close)) {
+    report_here(p, "expected the end of this size");
+    return false;
+  }
+  return true;
+}
+
+// `[items; size]`, after its opening bracket.
+fn parse_items(p: Parser*, g: GuardNode*) -> bool {
+  g->elem = parse_guard(p);
+  if (g->elem < 0) {
+    return false;
+  }
+  if (!accept(p, Tk.TSemi)) {
+    report_here(p, "expected ';' and the size of the items, as in [u8; count]");
+    return false;
+  }
+  return parse_size(p, g, Tk.TRBrack);
+}
+
+// `bytes(size)` or `[items; size]`.
+fn parse_sized(p: Parser*, g: GuardNode*) -> bool {
+  if (accept(p, Tk.TLBrack)) {
+    return parse_items(p, g);
+  }
+  bump(p);
+  bump(p);
+  return parse_size(p, g, Tk.TRParen);
+}
+
 // A kind such as `num` or the name of a type, and a `?` after it to let nil through. Returns
 // its place in the guards of the tree, or -1 after an error.
 fn parse_guard(p: Parser*) -> int32 {
@@ -832,9 +873,16 @@ fn parse_guard(p: Parser*) -> int32 {
   var g: GuardNode;
   g.name = -1;
   g.ref = GUARD_NONE;
+  g.size = -1;
+  g.elem = -1;
   g.line = t.line;
   g.col = t.col;
-  if (accept(p, Tk.TKwNil)) {
+  if (at(p, Tk.TLBrack) || at_bytes(p)) {
+    g.kind = GUARD_USER;
+    if (!parse_sized(p, &g)) {
+      return -1;
+    }
+  } else if (accept(p, Tk.TKwNil)) {
     g.kind = GUARD_NIL;
   } else if (accept(p, Tk.TKwFn)) {
     g.kind = GUARD_FUN;
