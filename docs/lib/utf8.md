@@ -1,6 +1,6 @@
 # utf8
 
-`let utf8 = import "utf8"`
+`use utf8`
 
 A string holds bytes. These functions read its bytes as UTF-8 text and count in code points.
 
@@ -23,7 +23,7 @@ a surrogate from 55296 to 57343.
 ## Example
 
 ```assay
-let utf8 = import "utf8"
+use utf8
 
 let word = "na\xC3\xAFve \xE2\x82\xAC5"
 print("{len(word)} bytes, {utf8.count(word)} points")

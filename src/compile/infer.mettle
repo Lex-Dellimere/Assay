@@ -823,7 +823,8 @@ struct Infer {
       bind(s, t.name, MAY_OBJECT);
       kind = kind | walk(s, t.handler);
     }
-    case Import(m): { }
+    case Use(u): { }
+    case Qual(m): { }
     case TypeDecl(t): {
       kind = MAY_NIL;
     }

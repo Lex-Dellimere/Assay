@@ -1,6 +1,6 @@
 # http
 
-`let http = import "http"`
+`use http`
 
 HTTP/1.1 over [net](net.md). Each exchange uses one connection, which closes when the answer ends.
 
@@ -53,7 +53,8 @@ or above 599. It ends without a failure when the client has gone.
 ## Example
 
 ```assay
-let http = import "http", net = import "net"
+use http
+use net
 
 let server = http.listen(0)
 let port = net.port(server)

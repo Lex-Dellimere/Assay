@@ -1,6 +1,6 @@
 # answers requests with hand written responses so that the http client can be tried on them
-
-let net = import "net", os = import "os"
+use net
+use os
 
 let server = net.listen(num(os.args()[0]))
 net.timeout(server, 15)

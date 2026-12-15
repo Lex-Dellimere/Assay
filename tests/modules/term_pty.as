@@ -1,6 +1,6 @@
 # runs the term module on a terminal and ends in the way that its argument names
-
-let term = import "term", os = import "os"
+use term
+use os
 
 fn say(text: str) -> nil { print("{text}\r") }
 

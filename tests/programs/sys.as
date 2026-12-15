@@ -1,6 +1,7 @@
 # the sys module reports facts about the machine and the process
-
-let sys = import "sys", fs = import "fs", os = import "os"
+use sys
+use fs
+use os
 
 fn whole(x: any) -> bool { type(x) == "number" and x == (x | 0) }
 fn first_line(path: str) -> str { fs.read(path).trim() }

@@ -1,6 +1,6 @@
 # runs each file in tests/native as machine code and interpreted, and expects the same result
-
-let fs = import "fs", os = import "os"
+use fs
+use os
 
 let assay = os.args()[0]
 var ran = 0

@@ -1,6 +1,8 @@
 # the fs module reads, writes, lists and removes files
-
-let fs = import "fs", os = import "os", io = import "io"
+use fs
+use os
+use io
+use string
 
 let root = (os.env("MBUILD_TEST_TMP") ?? "/tmp") + "/assay_files"
 let file = root + "/note.txt"
@@ -31,7 +33,7 @@ assert(
 fs.rename(root + "/a.txt", root + "/c.txt")
 assert(fs.exists(root + "/c.txt") and not fs.exists(root + "/a.txt"), "Expected the file to move")
 
-let bytes = (import "string").from_bytes([0, 255, 10, 13])
+let bytes = string.from_bytes([0, 255, 10, 13])
 fs.write(root + "/raw.bin", bytes)
 assert(fs.read(root + "/raw.bin") == bytes, "Expected every byte to come back")
 

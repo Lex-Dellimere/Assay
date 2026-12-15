@@ -1,6 +1,6 @@
 # runs the term module with its input and output piped
-
-let io = import "io", term = import "term"
+use io
+use term
 
 print("tty {term.is_tty()}")
 print("size {try term.size() catch e { e.data }}")

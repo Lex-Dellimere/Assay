@@ -1,4 +1,5 @@
 # strings search, cut, change case and split through their methods
+use string
 
 let s = "hello world"
 assert(s.slice(0, 5) == "hello", "Expected a slice by bytes")
@@ -32,7 +33,6 @@ assert("a-b-c".replace("-", "+") == "a+b+c", "Expected replace of every match")
 assert("aaa".replace("aa", "b") == "ba", "Expected matches not to overlap")
 assert("abc".replace("x", "y") == "abc", "Expected no change without a match")
 
-let string = import "string"
 assert(str("AZ".bytes()) == "[65, 90]", "Expected the bytes of a string")
 assert(string.from_bytes([104, 105]) == "hi", "Expected a string from bytes")
 assert(string.from_bytes("round trip".bytes()) == "round trip", "Expected bytes to round trip")

@@ -1,6 +1,5 @@
 # stock as a typed map, read from json and restocked by a function that keeps a promise
-
-let json = import "json"
+use json
 
 type count = int where it >= 0
 type stock = [str: count]

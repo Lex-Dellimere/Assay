@@ -1,4 +1,5 @@
 # try gives the value of its expression, or of the catch part when error raises a failure
+use fs
 
 assert(try 1 + 1 catch e { 0 } == 2, "Expected the value of the expression")
 assert(try error("no") catch e { 7 } == 7, "Expected the value of the catch part")
@@ -6,13 +7,12 @@ assert(try error("no") catch e { 7 } == 7, "Expected the value of the catch part
 let caught = try error("went wrong", ["code": 3]) catch e { e }
 assert(caught.message == "went wrong", "Expected the message")
 assert(caught.data["code"] == 3, "Expected the data")
-assert(caught.line == 6, "Expected the line of the error")
+assert(caught.line == 7, "Expected the line of the error")
 assert(caught.file.ends("errors.as"), "Expected the file of the error")
 assert(type(caught.trace) == "array" and len(caught.trace) == 1, "Expected one trace entry")
 assert(caught.trace[0].starts("in top level"), "Expected the top level in the trace")
 assert(try error("x") catch e { e.data } == nil, "Expected nil data when none is given")
 
-let fs = import "fs"
 let missing = try fs.read("/no/such/file") catch e { e }
 assert(missing.data == "not_found", "Expected the kind of a library failure as data")
 assert(missing.message.starts("fs.read: "), "Expected the name of the function in the message")

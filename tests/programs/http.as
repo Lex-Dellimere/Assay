@@ -1,7 +1,10 @@
 # the http module: the server with a hand written client, and the client against two servers
-
-let http = import "http", net = import "net", os = import "os", sys = import "sys"
-let time = import "time", json = import "json"
+use http
+use net
+use os
+use sys
+use time
+use json
 
 let server = http.listen(0)
 let port = net.port(server)

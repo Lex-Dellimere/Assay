@@ -1,6 +1,5 @@
 # the bytes module writes bytes as text and packs numbers into bytes
-
-let bytes = import "bytes"
+use bytes
 
 assert(bytes.hex("") == "" and bytes.hex("\x00\xff\x10Az") == "00ff10417a", "Expected hex")
 assert(bytes.unhex("00ff10417a") == "\x00\xff\x10Az", "Expected bytes from hex")

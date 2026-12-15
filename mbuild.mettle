@@ -37,7 +37,7 @@ fn cli_tests() {
   cli("eval", "assay -e 'print(6 * 7)'", "0", "42");
   cli(
     "args",
-    "assay -e 'print((import \"os\").args())' one two",
+    "assay -e 'use os; print(os.args())' one two",
     "0",
     "[\"one\", \"two\"]"
   );
@@ -66,7 +66,7 @@ fn cli_tests() {
     "check_list_arm",
     "assay -c tests/programs/coverage.as",
     "0",
-    "coverage.as:7:9: no call reached this when arm"
+    "coverage.as:8:9: no call reached this when arm"
   );
   cli("check_laws", "assay -c tests/programs/laws.as", "0", "checked 1 functions");
   cli("check_only", "assay -c tests/errors/index_range.as", "0", "checked 0 functions");
@@ -92,7 +92,7 @@ fn cli_tests() {
     "1",
     "stack overflow"
   );
-  cli("exit", "assay -e '(import \"os\").exit(7)'", "7", "");
+  cli("exit", "assay -e 'use os; os.exit(7)'", "7", "");
   cli("usage", "assay", "2", "no program was given");
   cli("help", "assay -h", "0", "assay -f [-w] FILE...");
   cli("bad_option", "assay --nope x", "2", "cannot use the option --nope");
@@ -293,11 +293,11 @@ fn project() {
   failure("assign_call", "cannot assign to this expression");
   failure("bad_argument", "string.repeat: argument 1 must be a number, not string");
   failure("compare_function", "cannot compare function and number");
-  failure(
-    "import_cycle",
-    "cycle_a.as -> tests/modules/cycle_b.as -> tests/modules/cycle_a.as"
-  );
-  failure("import_missing", "cannot read the module '../modules/not_there'");
+  failure("use_cycle", "cycle/a.as -> tests/errors/cycle/b.as -> tests/errors/cycle/a.as");
+  failure("use_missing", "cannot read tests/errors/not_there.as for this use");
+  failure("not_pub", "not_pub.as:5:14: error: secret has no pub 'inner'");
+  failure("pub_var", "pub goes before fn, let or type");
+  failure("method_not_pub", "has no property 'peek'");
   failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
   failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
   failure("index_range", "index 5 is out of range (0 to 1)");
@@ -323,7 +323,7 @@ fn project() {
   failure("type_kind", "'n' of next must be nat, not \"one\"");
   failure("type_loop", "the type 'a' is defined by itself");
   failure("type_inside", "a type must stand at the top level of a file");
-  failure("suggest_member", "object has no property 'flor', did you mean 'floor'?");
+  failure("suggest_member", "math has no pub 'flor', did you mean 'floor'?");
   failure("suggest_method", "array has no property 'psuh', did you mean 'push'?");
   failure("suggest_property", "object has no property 'side', did you mean 'sides'?");
   failure("suggest_set", "object has no property 'nmae', did you mean 'name'?");

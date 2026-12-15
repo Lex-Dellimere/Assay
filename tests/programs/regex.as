@@ -1,6 +1,6 @@
 # the regex module: finding, replacing, splitting and bad patterns
-
-let regex = import "regex", time = import "time"
+use regex
+use time
 
 fn show(m: map?) -> str where m == nil or m.has("groups") {
     when { m == nil -> { return "none" } }

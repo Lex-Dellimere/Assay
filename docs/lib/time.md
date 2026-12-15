@@ -1,6 +1,6 @@
 # time
 
-`let time = import "time"`
+`use time`
 
 A time is a number of seconds since the start of 1970 in UTC, with a fraction.
 
@@ -17,7 +17,7 @@ A time is a number of seconds since the start of 1970 in UTC, with a fraction.
 ## Example
 
 ```assay
-let time = import "time"
+use time
 
 let started = time.clock()
 time.sleep(0.01)

@@ -1,6 +1,5 @@
 # a game packet is a record whose layout, encode and decode follow from its description
-
-let bytes = import "bytes"
+use bytes
 
 type msg_kind = u8 where it < 4
 

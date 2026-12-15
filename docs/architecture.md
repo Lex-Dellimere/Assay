@@ -42,8 +42,8 @@ the return, at each `return` and at the end of the body. The parser records the 
 each function, so that the nodes between it and the function node are the text of its body.
 
 The parser stores every node in one arena. A node refers to its children by index, and a list
-of children is a span of a shared array. The compiler compiles a module the first time an
-`import` names it, so every file of a program is loaded before any line runs.
+of children is a span of a shared array. The compiler compiles a module the first time a
+`use` names it, so every file of a program is loaded before any line runs.
 
 ## Formatter
 

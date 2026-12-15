@@ -1,3 +1,4 @@
 # a name close to a member of a library module gets a hint
+use math
 
-(import "math").flor(2.5)
+math.flor(2.5)

@@ -1,6 +1,5 @@
 # a size taken from an earlier field is checked on encode and decode, and the type has no fixed size
-
-let bytes = import "bytes"
+use bytes
 
 type head = { kind: u8, length: u16 } big
 type frame = { head: head, body: bytes(head.length), tail: u8 }

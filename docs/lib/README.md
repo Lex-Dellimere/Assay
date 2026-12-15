@@ -1,16 +1,16 @@
 # Library
 
 Seven functions are visible in every program. The methods of strings, arrays and maps need no
-import. The other modules load with `import "name"`.
+`use`. The other modules load with `use name` at the top of a file.
 
 ```mermaid
 flowchart LR
   builtins["built in functions<br/>assert print len str num type error"]
   always["always visible"] ==> builtins
   always ==> methods["methods<br/>string, array, map"]
-  import["import \"name\""] ==> math & io & fs & time & os & json & regex
-  import ==> path & url & csv & cli & bytes & hash
-  import ==> utf8 & sys & term & net & http
+  uses["use name"] ==> math & io & fs & time & os & json & regex
+  uses ==> path & url & csv & cli & bytes & hash
+  uses ==> utf8 & sys & term & net & http
 ```
 
 - [Built in functions](builtins.md)

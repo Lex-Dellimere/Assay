@@ -1,6 +1,6 @@
 # os
 
-`let os = import "os"`
+`use os`
 
 - `os.args()` returns the command line arguments after the program name, as an array of strings.
 - `os.env(name)` returns the value of an environment variable, or `nil` when it is not set.
@@ -17,7 +17,7 @@ reads the command, so a space or a quote in an argument needs no care.
 ## Example
 
 ```assay
-let os = import "os"
+use os
 
 let sorted = os.run(["sort"], "pear\napple\nfig\n")
 print(sorted["out"].split())

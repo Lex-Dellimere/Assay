@@ -1,6 +1,6 @@
 # cli
 
-`let cli = import "cli"`
+`use cli`
 
 - `cli.parse(args, spec)` reads an array of strings, such as `os.args()`, and returns a map.
 
@@ -30,7 +30,7 @@ and for a value given to a flag. The message names the option.
 ## Example
 
 ```assay
-let cli = import "cli"
+use cli
 
 let spec = ["verbose": false, "count": 1, "out": "a.txt"]
 fn run(args: [str]) -> any { try cli.parse(args, spec) catch e { e.message } }

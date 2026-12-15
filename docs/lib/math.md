@@ -1,6 +1,6 @@
 # math
 
-`let math = import "math"`
+`use math`
 
 Every function takes numbers and raises a fault for any other value.
 
@@ -45,7 +45,7 @@ A program that never calls `math.seed` gets a different sequence on each run.
 ## Example
 
 ```assay
-let math = import "math"
+use math
 
 fn distance(x: num, y: num) -> num { math.sqrt(x * x + y * y) }
 

@@ -592,9 +592,14 @@ fn lookup_target(vm: Vm*, v: Value) -> int32 {
 
 // The function that a call on a record of the type `record` runs for the name `name`, or nil.
 fn behaviour_of(vm: Vm*, record: int32, name: int32) -> Value {
+  var unit = -1;
+  if (vm->frames.len > 0) {
+    unit = proto_of(vm, &vm->frames.data[vm->frames.len - 1])->unit;
+  }
   for i in 0..vm->prog->behaviours.len {
     var m: Behaviour = vm->prog->behaviours.data[i];
-    if (m.record == record && m.name == name && m.slot >= 0) {
+    var seen: bool = m.pub || m.unit == unit;
+    if (m.record == record && m.name == name && m.slot >= 0 && seen) {
       return vm->globals[m.slot];
     }
   }

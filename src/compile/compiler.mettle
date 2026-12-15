@@ -36,6 +36,7 @@ struct Local {
   watched: bool;
   used: bool;
   changed: bool;
+  pub: bool;
 }
 
 // `closes` are the Close instructions before the jumps out of the loop body, which become
@@ -312,6 +313,8 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
       report_place(c, at, "'{name_text(c, name)}' is the name of a built in function");
     } else if (find_type(c->prog, c->first_type, name) >= 0) {
       report_place(c, at, "'{name_text(c, name)}' is the name of a type");
+    } else if (own_space(c, name) >= 0) {
+      report_place(c, at, "'{name_text(c, name)}' is the name of a use");
     }
   }
   var l: Local;
@@ -319,6 +322,7 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
   l.line = place_line(at);
   l.col = place_col(at);
   l.constant = constant;
+  l.pub = false;
   l.ready = true;
   l.global = fs->top && fs->block == 0 && fs->locals.len > 0;
   if (l.global) {
@@ -455,6 +459,51 @@ fn push_member(c: Compiler*, module: int32, name: int32, at: int32) -> bool {
   return true;
 }
 
+fn own_space(c: Compiler*, name: int32) -> int32 {
+  var unit: int32 = if (c->module == -1 && c->prog->session) { -1 } else { c->unit };
+  return space_find(c->prog, unit, name);
+}
+
+// a pub name of a used file or a member of a library module
+fn compile_qual(c: Compiler*, id: int32, m: MemberNode) {
+  var at: int32 = place_of(c, id);
+  var space: int32 = -1;
+  match (c->ast->nodes.data[m.target]) {
+    case Name(n): {
+      space = n;
+    }
+    default: { }
+  }
+  var module: int32 = own_space(c, space);
+  var slot: int32 = if (module >= 0) { export_find(c->prog, module, m.name) } else { -1 };
+  if (slot >= 0) {
+    emit(c, Op.LoadGlobal, slot, 0, at);
+    return;
+  }
+  if (module >= 0 && push_member(c, module, m.name, at)) {
+    return;
+  }
+  var found: int32 = if (module >= 0) { space_type(c->prog, module, m.name) } else { -1 };
+  if (found >= 0) {
+    emit(c, Op.TypeValue, found, 0, at);
+    return;
+  }
+  var near: Near = near_new(name_text(c, m.name));
+  if (module >= 0) {
+    near_members(&near, c->prog, module);
+    near_exports(&near, c->prog, module);
+  }
+  report(c, id, "{name_text(c, space)} has no pub '{name_text(c, m.name)}'{near_hint(&near)}");
+}
+
+fn near_exports(near: Near*, prog: Program*, module: int32) {
+  for i in 0..prog->exports.len {
+    if (prog->exports.data[i].module == module) {
+      near_try(near, prog->names.text(prog->exports.data[i].name));
+    }
+  }
+}
+
 fn is_builtin(c: Compiler*, name: int32) -> bool {
   return member_find(c->prog, 0, name_text(c, name)) >= 0;
 }
@@ -473,6 +522,8 @@ fn compile_name(c: Compiler*, id: int32, name: int32) {
   var found: int32 = find_type(c->prog, c->first_type, name);
   if (found >= 0) {
     emit(c, Op.TypeValue, found, 0, at);
+  } else if (own_space(c, name) >= 0) {
+    report(c, id, "a use gives no value: write {name_text(c, name)}.name for a pub name of it");
   } else {
     unresolved(c, id, name);
   }
@@ -1827,11 +1878,12 @@ fn compile_module(c: Compiler*, id: int32, module: int32) -> bool {
     return true;
   }
   if (m.proto == -2) {
-    report(c, id, "import cycle: {cycle_text(c, module)}");
+    report(c, id, "files use each other in a cycle: {cycle_text(c, module)}");
     return false;
   }
   c->prog->modules.data[module].proto = -2;
   var unit: int32 = unit_add(c->prog, m.name, m.source);
+  c->prog->modules.data[module].unit = unit;
   var proto: int32 = compile_unit(c->prog, c, unit, module);
   c->prog->modules.data[module].proto = proto;
   if (proto < 0) {
@@ -1877,12 +1929,14 @@ fn tidy_path(path: string) -> string {
   return str_from_bytes((cstring)out.data, (int64)out.len);
 }
 
-// Finds or loads the module a file names. A relative path starts at the importing file.
+// the module a use names  a library module or a file below the folder of the program
 fn file_module(c: Compiler*, id: int32, name: string) -> int32 {
-  var tail: string = if (str_ends_with(name, ".as") != 0) { "" } else { ".as" };
-  var from: string = if (name[0] == '/') { "" } else { dir_of(c->prog->units.data[c->unit].name) };
-  var path: string = tidy_path("{from}{name}{tail}");
-  var known: int32 = module_find(c->prog, path);
+  var known: int32 = module_find(c->prog, name);
+  if (known >= 0) {
+    return known;
+  }
+  var path: string = "{c->prog->root}{name}.as";
+  known = module_find(c->prog, path);
   if (known >= 0) {
     return known;
   }
@@ -1893,7 +1947,7 @@ fn file_module(c: Compiler*, id: int32, name: string) -> int32 {
       return module;
     }
     case Err(code): {
-      report(c, id, "cannot read the module '{name}' from {path}");
+      report(c, id, "cannot read {path} for this use");
       return -1;
     }
   }
@@ -1905,17 +1959,45 @@ fn emit_import(c: Compiler*, module: int32, at: int32) {
   emit(c, Op.CallFn, 0, 0, at);
 }
 
-fn compile_import(c: Compiler*, id: int32, name: string) {
-  var module: int32 = module_find(c->prog, name);
-  if (name.length == 0) {
-    report(c, id, "a module name cannot be empty");
+// loads and compiles each file the unit uses before its types are read
+fn load_uses(c: Compiler*, keep: bool) {
+  for i in 0..c->ast->roots.count {
+    var id: int32 = c->ast->links.data[c->ast->roots.first + i];
+    match (c->ast->nodes.data[id]) {
+      case Use(u): {
+        var module: int32 = file_module(c, id, c->prog->strings.text(u.path));
+        if (module >= 0 && compile_module(c, id, module)) {
+          var unit: int32 = if (keep) { -1 } else { c->unit };
+          var made: Space = { unit: unit, name: u.name, module: module };
+          c->prog->spaces.push(made);
+        }
+      }
+      default: { }
+    }
+  }
+}
+
+fn compile_use(c: Compiler*, id: int32, u: UseNode) {
+  var at: int32 = place_of(c, id);
+  var module: int32 = own_space(c, u.name);
+  if (module < 0 || c->prog->modules.data[module].source.length == 0) {
+    emit(c, Op.PushNil, 0, 0, at);
     return;
   }
-  if (module < 0) {
-    module = file_module(c, id, name);
+  emit_import(c, module, at);
+}
+
+// the pub names of the top level of a module go to the exports of the program
+fn add_exports(c: Compiler*, top: FuncState*) {
+  if (c->module < 0) {
+    return;
   }
-  if (module >= 0 && compile_module(c, id, module)) {
-    emit_import(c, module, place_of(c, id));
+  for i in 0..top->locals.len {
+    var l: Local = top->locals.data[i];
+    if (l.pub && l.global) {
+      var e: Export = { module: c->module, name: l.name, slot: l.slot };
+      c->prog->exports.push(e);
+    }
   }
 }
 
@@ -2081,8 +2163,11 @@ fn expr(c: Compiler*, id: int32) {
     case Try(t): {
       compile_try(c, id, t);
     }
-    case Import(s): {
-      compile_import(c, id, c->prog->strings.text(s));
+    case Use(u): {
+      compile_use(c, id, u);
+    }
+    case Qual(m): {
+      compile_qual(c, id, m);
     }
     case Block(items): {
       compile_block(c, id, items, true);
@@ -2176,6 +2261,9 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
     case Def(bindings): {
       guarded = c->ast->bindings.data[bindings.first].constant;
     }
+    case Use(u): {
+      guarded = true;
+    }
     case Check(claim): {
       compile_check(c, root, claim);
       if (last) {
@@ -2216,7 +2304,7 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
 }
 
 // Defines the names of a pattern of the top level before its statement is compiled.
-@noinline fn declare_root(c: Compiler*, id: int32, constant: bool, keep: bool) {
+@noinline fn declare_root(c: Compiler*, id: int32, constant: bool, keep: bool, pub: bool) {
   var top: FuncState* = cur(c);
   var node: Node = c->ast->nodes.data[id];
   match (node) {
@@ -2228,14 +2316,15 @@ fn compile_root(c: Compiler*, root: int32, last: bool) {
       }
       top->locals.data[li].ready = false;
       top->locals.data[li].constant = constant;
+      top->locals.data[li].pub = pub;
       top->locals.data[li].line = c->ast->lines.data[id];
     }
     case Pattern(pat): {
       for i in 0..pat.fields.count {
-        declare_root(c, c->ast->fields.data[pat.fields.first + i].value, constant, keep);
+        declare_root(c, c->ast->fields.data[pat.fields.first + i].value, constant, keep, pub);
       }
       if (pat.rest >= 0) {
-        declare_root(c, pat.rest, constant, keep);
+        declare_root(c, pat.rest, constant, keep, pub);
       }
     }
     default: { }
@@ -2251,7 +2340,7 @@ fn declare_roots(c: Compiler*, keep: bool) {
       case Def(bindings): {
         for k in 0..bindings.count {
           var b: BindingNode = c->ast->bindings.data[bindings.first + k];
-          declare_root(c, b.pattern, b.constant, keep);
+          declare_root(c, b.pattern, b.constant, keep, b.pub);
         }
       }
       default: { }
@@ -2295,6 +2384,11 @@ fn bind_tests(c: Compiler*, own: int32) {
 fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -> int32 {
   var ast: Ast = ast_new(&prog->names, &prog->strings);
   var u: Unit = prog->units.data[unit];
+  for i in 0..prog->spaces.len {
+    if (module == KEEP_NAMES && prog->spaces.data[i].unit == -1) {
+      ast.uses.push(prog->spaces.data[i].name);
+    }
+  }
   if (!parse(u.name, u.src, &ast)) {
     return -1;
   }
@@ -2309,6 +2403,10 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   c.errors = 0;
   c.nesting = 0;
   var keep: bool = module == KEEP_NAMES;
+  load_uses(&c, keep);
+  if (c.errors > 0) {
+    return -1;
+  }
   var own: int32 = prog->types.len;
   if (keep && !prog->session) {
     prog->session = true;
@@ -2360,6 +2458,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
       prog->kept_slots.push(l.slot * 2 + (if (l.constant) { 1 } else { 0 }));
     }
   }
+  add_exports(&c, top);
   var proto: int32 = finish_function(&c);
   if (c.errors == 0 && !keep) {
     compile_kernels(prog, &ast, &c.tops);
@@ -2374,6 +2473,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
 
 // Compiles source text as a program. Returns its function, or -1 on errors.
 export fn compile(prog: Program*, name: string, src: string) -> int32 {
+  prog->root = dir_of(name);
   return compile_unit(prog, 0, unit_add(prog, name, src), -1);
 }
 

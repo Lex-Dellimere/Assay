@@ -1,6 +1,5 @@
 # the utf8 module counts and cuts text by code points
-
-let utf8 = import "utf8"
+use utf8
 
 let mixed = "h\xC3\xA9llo \xE2\x82\xAC \xF0\x9F\x98\x80"
 let euro = "\xE2\x82\xAC", face = "\xF0\x9F\x98\x80", e_acute = "\xC3\xA9"

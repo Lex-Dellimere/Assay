@@ -34,15 +34,15 @@ The exit status is 0 when the program ends, 1 when it has an error, the number g
 
 ```mermaid
 flowchart LR
-  text["source text"] ==> load["load<br/>syntax, names, imports"]
+  text["source text"] ==> load["load<br/>syntax, names, uses"]
   load ==> check["check pass<br/>functions on small values,<br/>check statements"]
   check ==> run["run"]
   load -. error .-> stop["print the error, status 1"]
   check -. error .-> stop
 ```
 
-Loading reads the file and every module it imports. An unknown name, a name defined twice, a
-name that is never used, an assignment to a constant and an import that leads back to its own
+Loading reads the file and every file it uses. An unknown name, a name defined twice, a
+name that is never used, an assignment to a constant and a use that leads back to its own
 file are errors here, before any line runs.
 
 Loading also works out the kind of each value it can, from literals and types. An operation
@@ -491,7 +491,7 @@ A record whose fields all have a layout has one: the fields in order, with no pa
 items of type `T`. In a record field, `n` is an expression over the fields before it.
 
 ```assay
-let bytes = import "bytes"
+use bytes
 
 type head = { kind: u8, length: u16 } big
 type frame = { head: head, body: bytes(head.length), tail: u8 }
@@ -544,7 +544,7 @@ The name of a type in an expression gives its description, an object with six pr
   position that is no whole number from 0 is a fault. It is the only partial decode.
 
 ```assay
-let bytes = import "bytes"
+use bytes
 
 type kind = u8 where it < 4
 type packet = { kind: kind, seq: u16 } big
@@ -681,7 +681,6 @@ Each of these gives a value and can stand where a value is expected.
 - `{ ... }` runs its statements and gives the value of the last one when that is an
   expression, and `nil` otherwise. A last statement that assigns to a property or an item
   gives `nil`.
-- `import "name"` gives the value of a module.
 
 ```assay
 fn grade(score: num) -> str {
@@ -826,25 +825,29 @@ print(total)
 
 ## Modules
 
-`import "name"` gives a built in module when `name` is one of the [library](lib/README.md).
-Those modules are inside the `assay` binary, so a program needs no other file to use them.
-Any other name is a path to a file, relative to the file that imports it, with `.as` added
-when it is missing. No search path, variable or folder of packages takes part.
+A file is a namespace. `use name` gives a built in module when `name` is one of the
+[library](lib/README.md). Those modules are inside the `assay` binary, so a program needs no
+other file to use them. Any other name is a file: `use a.b` reads `a/b.as` from the folder of
+the main file of the program and binds `b`. No search path, variable or folder of packages takes
+part, so each file has one name.
 
-- A module file runs once, the first time a program reaches an import of it. Each later import
-  gives the same value.
-- The value of a module is the value of its last statement, or of a `return` at its top
-  level.
-- The names a file defines are visible only in that file.
-- Two files that import each other are a load error that names the cycle.
+- Each `use` stands at the top of the file, before any other statement.
+- `pub` before `fn`, `let` or `type` makes the name visible to a file that uses this one. A
+  `var` cannot be `pub`, so only its own file changes it. The alternatives of a `pub` choice
+  are `pub`, and so are the methods of a `pub` record that are `pub` functions.
+- A name from another file is always written with the name of that file in front:
+  `shapes.area(3, 4)`, `p: shapes.point`, `shapes.point { x: 1, y: 2 }`. The name a `use`
+  binds is no value and cannot be defined again in the file.
+- A file runs once, at its first `use`, before the statements after that `use`.
+- Two files that use each other are a load error that names the cycle.
 
 ```text
-# shapes.as
-fn area(w: num, h: num) -> num { w * h }
-new nil { area: area, square: fn (w: num) -> num { area(w, w) } }
+# geo/shapes.as
+pub fn area(w: num, h: num) -> num { w * h }
+pub fn square(w: num) -> num { area(w, w) }
 
 # main.as
-let shapes = import "shapes"
+use geo.shapes
 print(shapes.square(3))
 ```
 

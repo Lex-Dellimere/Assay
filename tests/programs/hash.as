@@ -1,6 +1,6 @@
 # the hash module against published test vectors
-
-let hash = import "hash", bytes = import "bytes"
+use hash
+use bytes
 
 fn want(digest: str, hex: str) -> bool { bytes.hex(digest) == hex }
 let long56 = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"

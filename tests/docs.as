@@ -1,6 +1,6 @@
 # runs every assay example in the documents and expects each to end with status 0
-
-let fs = import "fs", os = import "os"
+use fs
+use os
 
 let assay = os.args()[0]
 let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_docs"

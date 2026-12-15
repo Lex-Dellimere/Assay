@@ -1,6 +1,6 @@
 # fs
 
-`let fs = import "fs"`
+`use fs`
 
 A path is a string. A relative path starts at the directory the program was started in.
 
@@ -28,7 +28,8 @@ path, and its `data` says why:
 ## Example
 
 ```assay
-let fs = import "fs", os = import "os"
+use fs
+use os
 
 let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_fs_example"
 let notes = folder + "/notes.txt"

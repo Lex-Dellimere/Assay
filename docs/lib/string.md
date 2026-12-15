@@ -21,14 +21,14 @@ string as it was. Indexes count bytes from 0.
 - `s.replace(old, new)` replaces each `old` from left to right. `old` cannot be empty.
 - `s.bytes()` returns the bytes as an array of numbers.
 
-`import "string"` gives the object that holds these methods, and one function more:
+`use string` gives these methods as functions, and one function more:
 
 - `string.from_bytes(bytes)` makes a string from an array of numbers from 0 to 255.
 
 ## Example
 
 ```assay
-let string = import "string"
+use string
 
 fn title(line: str) -> str {
     let words = line.trim().split()

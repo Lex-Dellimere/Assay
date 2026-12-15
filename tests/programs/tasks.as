@@ -1,4 +1,6 @@
 # spawn runs a call in a task with its own copy of the definitions, and wait gives its result
+use math
+use mods.shapes
 
 fn square(n: int) -> int { n * n }
 let first = spawn square(7)
@@ -83,8 +85,6 @@ fn helper(n: num) -> num { n + base + table["x"] }
 fn uses(n: int) -> int { helper(n) + len(many) }
 assert(spawn uses(1).wait() == 102, "Expected definitions with their first values")
 
-let math = import "math"
-let shapes = import "../modules/shapes"
 fn with_modules(w: int) -> num { shapes.square(w) + math.floor(2.5) }
 assert(spawn with_modules(3).wait() == 11, "Expected modules inside a task")
 

@@ -52,7 +52,8 @@ fn main() -> int32 {
   kind_is("in", "in", Tk.TKwIn);
   kind_is("try", "try", Tk.TKwTry);
   kind_is("catch", "catch", Tk.TKwCatch);
-  kind_is("import", "import", Tk.TKwImport);
+  kind_is("use", "use", Tk.TKwUse);
+  kind_is("pub", "pub", Tk.TKwPub);
   kind_is("keyword prefix", "letter", Tk.TIdent);
   kind_is("underscore", "_total", Tk.TIdent);
 

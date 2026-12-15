@@ -1,6 +1,6 @@
 # sys
 
-`let sys = import "sys"`
+`use sys`
 
 Each function reads the machine or the process. No function takes an argument except
 `sys.disk`.
@@ -30,7 +30,7 @@ Each function raises a failure when the system will not tell. `sys.disk` uses th
 ## Example
 
 ```assay
-let sys = import "sys"
+use sys
 
 let memory = sys.memory()
 let disk = sys.disk("/")

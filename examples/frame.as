@@ -1,6 +1,5 @@
 # a framed protocol: a sync byte, a header, a body of the length it says and a crc
-
-let bytes = import "bytes"
+use bytes
 
 type sync = mark: 165 as u8
 type kind = ping: 1 | data: 2 | quit: 3 as u8

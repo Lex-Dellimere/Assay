@@ -1,6 +1,6 @@
 # url
 
-`let url = import "url"`
+`use url`
 
 - `url.parse(text)` returns a map with the parts of a URL.
 - `url.text(parts)` returns the URL that a map of parts stands for. It reads the same keys as
@@ -34,7 +34,7 @@ byte, a port that is not a number up to 65535, a host with more than one `@`, a 
 ## Example
 
 ```assay
-let url = import "url"
+use url
 
 let parts = url.parse("http://ann@example.com:8080/search?q=a%20b&page=2#top")
 print(parts["host"], parts["port"], parts["path"])

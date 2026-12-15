@@ -1,6 +1,6 @@
 # hash
 
-`let hash = import "hash"`
+`use hash`
 
 Each function takes a string and hashes its bytes.
 
@@ -16,7 +16,8 @@ Each function takes a string and hashes its bytes.
 ## Example
 
 ```assay
-let hash = import "hash", bytes = import "bytes"
+use hash
+use bytes
 
 print(bytes.hex(hash.sha256("abc")))
 print(bytes.hex(hash.sha1("abc")))

@@ -105,6 +105,7 @@ export struct TypeDef {
   alt_count: int32;
   tested: bool;
   steady: bool;
+  pub: bool;
 }
 
 // An alternative of a choice: its name, the string it holds as `text` or -1, and its number.
@@ -194,6 +195,7 @@ export struct Behaviour {
   wrapper: int32;
   slot: int32;
   unit: int32;
+  pub: bool;
 }
 
 // The steps `first` to `first + count` of the program that lay out a type in `size` bytes. A
@@ -335,6 +337,21 @@ export struct ModuleDef {
   triggers: string;
   is_trait: bool;
   proto: int32;
+  unit: int32;
+}
+
+// a pub name of a file and the global slot that holds it
+export struct Export {
+  module: int32;
+  name: int32;
+  slot: int32;
+}
+
+// the name a use binds in a unit to a module  unit is -1 for a piece of a session
+export struct Space {
+  unit: int32;
+  name: int32;
+  module: int32;
 }
 
 // A function compiled to machine code. `entry` is the address of its code and `enter` of the
@@ -394,6 +411,9 @@ export struct Program {
   fields: Vec<RecordField>;
   behaviours: Vec<Behaviour>;
   alternatives: Vec<Alternative>;
+  exports: Vec<Export>;
+  spaces: Vec<Space>;
+  root: string;
   layouts: Vec<Layout>;
   steps: Vec<Step>;
   calcs: Vec<CalcOp>;
@@ -455,6 +475,7 @@ export fn module_add(p: Program*, name: string) -> int32 {
   m.triggers = "";
   m.is_trait = false;
   m.proto = -1;
+  m.unit = -1;
   return p->modules.push(m);
 }
 
@@ -513,6 +534,39 @@ export fn member_find(p: Program*, module: int32, name: string) -> int32 {
   var m = &p->modules.data[module];
   for i in m->first..m->first + m->count {
     if (p->members.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// the module that name stands for in unit or -1
+export fn space_find(p: Program*, unit: int32, name: int32) -> int32 {
+  for i in 0..p->spaces.len {
+    var s: Space = p->spaces.data[i];
+    if (s.name == name && (s.unit == unit || s.unit == -1)) {
+      return s.module;
+    }
+  }
+  return -1;
+}
+
+export fn export_find(p: Program*, module: int32, name: int32) -> int32 {
+  for i in 0..p->exports.len {
+    var e: Export = p->exports.data[i];
+    if (e.module == module && e.name == name) {
+      return e.slot;
+    }
+  }
+  return -1;
+}
+
+// a pub type that the text of module defines or -1
+export fn space_type(p: Program*, module: int32, name: int32) -> int32 {
+  var unit: int32 = p->modules.data[module].unit;
+  for i in 0..p->types.len {
+    var d: TypeDef = p->types.data[i];
+    if (unit >= 0 && d.unit == unit && d.name == name && d.pub) {
       return i;
     }
   }

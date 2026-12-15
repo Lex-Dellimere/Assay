@@ -1,4 +1,5 @@
 # the check pass tries guarded functions on small values and runs each check before the program
+use fs
 
 type nat = int where it >= 0
 type word = str where len(it) > 0 and not it.has(" ")
@@ -27,6 +28,6 @@ fn counted(n: int) -> int { runs += 1; return n }
 counted(1)
 assert(runs == 1, "Expected the check pass to leave no trace in the program")
 
-fn needs_world(path: str) -> str { (import "fs").read(path) }
+fn needs_world(path: str) -> str { fs.read(path) }
 fn loud(n: int) -> int { print("never printed by a check {n}"); return n }
 check loud(2) == 2

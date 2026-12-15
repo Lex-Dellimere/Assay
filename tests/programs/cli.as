@@ -1,6 +1,5 @@
 # the cli module reads command line arguments by a spec
-
-let cli = import "cli"
+use cli
 
 let spec = ["verbose": false, "count": 1, "name": "x", "tag": nil]
 fn read(args: [str]) -> map { cli.parse(args, spec) }

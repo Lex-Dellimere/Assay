@@ -70,12 +70,14 @@ export struct FieldNode {
 }
 
 // What a value must be. `kind` is a GUARD number and `name` the type for GUARD_USER.
+// space is the name a use bound when the type comes from another file
 // `or_nil` lets nil through as well. `ref` is the type as the machine reads it. `size` is the
 // node of the size in `bytes(size)` or `[items; size]`, which has the guard `elem` for its
 // items, and is -1 for any other guard. `[items]` has `elem` and no size, and `[keys: values]`
 // has the guards `elem` and `value`.
 export struct GuardNode {
   kind: int32;
+  space: int32;
   name: int32;
   ref: int32;
   size: int32;
@@ -123,6 +125,13 @@ export struct TypeNode {
   index: int32;
   line: int32;
   col: int32;
+  pub: bool;
+}
+
+// path holds the parts of a use joined by slashes and name is the last part
+export struct UseNode {
+  name: int32;
+  path: int32;
 }
 
 // An alternative of a choice: its name and the node of its value.
@@ -198,6 +207,7 @@ export struct BindingNode {
   constant: bool;
   open: bool;
   named: bool;
+  pub: bool;
 }
 
 // `[a, b, ...rest]` or `{x, y: py}`, which takes a value apart. Each field holds the pattern
@@ -234,7 +244,8 @@ export enum Node {
   Loop(LoopNode),
   For(ForNode),
   Try(TryNode),
-  Import(int32),
+  Use(UseNode),
+  Qual(MemberNode),
   Check(int32),
   Break(int32),
   Continue(int32),
@@ -263,6 +274,7 @@ export struct Ast {
   alts: Vec<AltNode>;
   names: Interner*;
   strings: Interner*;
+  uses: Vec<int32>;
   roots: Span;
 
   method add(n: Node, line: int32, col: int32) -> int32 {
@@ -275,6 +287,7 @@ export struct Ast {
   method guard(i: int32) -> GuardNode {
     var none: GuardNode;
     none.kind = GUARD_NONE;
+    none.space = -1;
     none.name = -1;
     none.ref = GUARD_NONE;
     none.size = -1;

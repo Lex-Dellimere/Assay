@@ -1,6 +1,5 @@
 # reads the lines of standard input, then the rest
-
-let io = import "io"
+use io
 
 assert(io.read_line() == "first", "Expected the first line")
 assert(io.read_line() == "", "Expected an empty line")

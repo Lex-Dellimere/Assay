@@ -1,6 +1,8 @@
 # the term module with piped input and output, and on a terminal made by script
-
-let term = import "term", sys = import "sys", os = import "os", fs = import "fs"
+use term
+use sys
+use os
+use fs
 
 fn run(file: str, input: str, args: array = []) -> map {
     os.run([sys.exe(), file].concat(args), input)

@@ -43,8 +43,8 @@ assert(method_holder.scale(2) == 6, "Expected guards on a method")
 
 type small = int where it < limit
 let limit = 10
-fn use(n: small) -> small? { when { n + 1 < limit -> n + 1, else -> nil } }
-assert(use(4) == 5 and use(9) == nil, "Expected a test that reads a name of the top level")
+fn step_up(n: small) -> small? { when { n + 1 < limit -> n + 1, else -> nil } }
+assert(step_up(4) == 5 and step_up(9) == nil, "Expected a test that reads a name of the top level")
 
 type whole = int
 type count = whole where it >= 0

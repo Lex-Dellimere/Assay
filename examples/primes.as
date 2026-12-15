@@ -1,4 +1,5 @@
 # prints the primes below 40 by trial division
+use io
 
 fn is_prime(n: int) -> bool {
     var d = 2, prime = n > 1
@@ -11,7 +12,6 @@ fn is_prime(n: int) -> bool {
 
 check is_prime(37) and not is_prime(39)
 
-let io = import "io"
 for n in 0..40 {
     when {
         is_prime(n) -> io.write(n, " ")

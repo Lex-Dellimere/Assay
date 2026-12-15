@@ -1,6 +1,6 @@
 # the net module on the loopback address
-
-let net = import "net", time = import "time"
+use net
+use time
 
 let server = net.listen(0)
 let port = net.port(server)

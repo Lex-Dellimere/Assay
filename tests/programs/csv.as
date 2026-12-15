@@ -1,6 +1,5 @@
 # the csv module reads and writes comma separated values
-
-let csv = import "csv"
+use csv
 
 fn rows(text: str, sep: str = ",") -> array
     where len(sep) == 1 and sep != "\"" and sep != "\n" and sep != "\r"

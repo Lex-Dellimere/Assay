@@ -56,7 +56,7 @@ fn option(args: array, at: int, spec: map, out: map) -> int {
     return last
 }
 
-fn read(args: strings, spec: options) -> map {
+pub fn parse(args: strings, spec: options) -> map {
     let out = spec.copy(), rest = []
     var at = 0
     for at < len(args) and args[at] != "--" {
@@ -69,5 +69,3 @@ fn read(args: strings, spec: options) -> map {
     out["rest"] = rest.concat(args.slice(at + 1))
     return out
 }
-
-new nil { parse: read }

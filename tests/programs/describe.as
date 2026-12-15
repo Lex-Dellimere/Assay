@@ -1,6 +1,5 @@
 # a type name gives its description: size, fields, encode and decode
-
-let bytes = import "bytes"
+use bytes
 
 type header = { version: u4, flags: u4, kind: u8, size: u16, gain: f32 } big
 assert(header.size == 8, "expected the size in bytes")

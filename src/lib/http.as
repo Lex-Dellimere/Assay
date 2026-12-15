@@ -1,6 +1,7 @@
 # makes and answers http/1.1 requests over net
 
-let net = import "net", url = import "url"
+use net
+use url
 
 let body_limit = 268435456
 let reasons = [
@@ -177,7 +178,7 @@ fn split_address(address: str, who: str) -> array {
     return [host, parts["port"] ?? 80, target]
 }
 
-fn ask(options: map) -> map {
+pub fn request(options: map) -> map {
     let who = "http.request"
     let address = options["url"]
     let method = options["method"] ?? "GET"
@@ -207,7 +208,7 @@ fn ask(options: map) -> map {
     return result
 }
 
-fn listen(port: int, host: str = "127.0.0.1") -> int { net.listen(port, host) }
+pub fn listen(port: int, host: str = "127.0.0.1") -> int { net.listen(port, host) }
 
 fn read_request(conn: int) -> map {
     let who = "http.accept"
@@ -233,7 +234,7 @@ fn read_request(conn: int) -> map {
     ]
 }
 
-fn accept(server: int) -> map {
+pub fn accept(server: int) -> map {
     for {
         let conn = net.accept(server)
         net.timeout(conn, 10)
@@ -252,9 +253,9 @@ type is_pending = map where pending.has(it)
 
 type status_code = int where it >= 100 and it <= 599
 
-fn reply(request: is_pending, status: status_code, headers: is_headers, body: str = "") -> nil {
-    let conn = pending[request]
-    pending.remove(request)
+pub fn reply(asked: is_pending, status: status_code, headers: is_headers, body: str = "") -> nil {
+    let conn = pending[asked]
+    pending.remove(asked)
     let out = [:]
     for k, v in headers ?? [:] { out[k.lower()] = v }
     let bodiless = status < 200 or status == 204 or status == 304
@@ -267,21 +268,16 @@ fn reply(request: is_pending, status: status_code, headers: is_headers, body: st
     let lines = ["HTTP/1.1 " + str(status) + " " + (reasons[status] ?? "Status")]
     for k, v in out { lines.push(k + ": " + v) }
     let head = lines.join("\r\n") + "\r\n\r\n"
-    let sent = when { bodiless or request["method"] == "HEAD" -> head, else -> head + body }
+    let sent = when { bodiless or asked["method"] == "HEAD" -> head, else -> head + body }
     net.timeout(conn, 10)
     try net.write(conn, sent) catch e { nil }
     net.close(conn)
 }
 
-new nil {
-    get: fn (address: str, headers: is_headers? = nil) {
-        return ask(["method": "GET", "url": address, "headers": headers])
-    },
-    post: fn (address: str, body: str, headers: is_headers? = nil) {
-        return ask(["method": "POST", "url": address, "body": body, "headers": headers])
-    },
-    request: ask,
-    listen: listen,
-    accept: accept,
-    reply: reply
+pub fn get(address: str, headers: is_headers? = nil) -> map {
+    request(["method": "GET", "url": address, "headers": headers])
+}
+
+pub fn post(address: str, body: str, headers: is_headers? = nil) -> map {
+    request(["method": "POST", "url": address, "body": body, "headers": headers])
 }

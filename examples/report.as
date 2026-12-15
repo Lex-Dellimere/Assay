@@ -1,6 +1,6 @@
 # reads sales as csv text, keeps the rows whose code fits a pattern and prints a total a region
-
-let csv = import "csv", regex = import "regex"
+use csv
+use regex
 
 let sales = "region,code,amount\nnorth,A-104,120.5\nsouth,B-220,80\nnorth,A-311,40\neast,X9,15\n"
 

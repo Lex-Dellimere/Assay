@@ -1,6 +1,6 @@
 # path
 
-`let path = import "path"`
+`use path`
 
 A path is a string. The separator is `/`. No function reads the file system.
 
@@ -22,7 +22,7 @@ A path is a string. The separator is `/`. No function reads the file system.
 ## Example
 
 ```assay
-let path = import "path"
+use path
 
 let file = path.join("/srv", "site/", "../logs", "app.tar.gz")
 print(file)

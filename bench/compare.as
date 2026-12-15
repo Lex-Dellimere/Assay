@@ -1,6 +1,8 @@
 # runs each benchmark in every language that is installed and prints the results as a page
-
-let os = import "os", time = import "time", fs = import "fs", math = import "math"
+use os
+use time
+use fs
+use math
 
 let tasks = [
     "start",

@@ -1,6 +1,7 @@
 # the math, time and os modules
-
-let math = import "math", time = import "time", os = import "os"
+use math
+use time
+use os
 
 fn near(a: num, b: num) -> bool { math.abs(a - b) < 0.000000001 }
 

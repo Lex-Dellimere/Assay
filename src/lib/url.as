@@ -1,6 +1,6 @@
 # reads and writes the parts of a url
 
-let string = import "string"
+use string
 
 let hex_digits = "0123456789ABCDEF"
 
@@ -18,9 +18,9 @@ fn is_plain(b: int) -> bool {
     return letter or b >= '0' and b <= '9' or b == '-' or b == '.' or b == '_' or b == '~'
 }
 
-fn escape(text: str) -> str {
+pub fn escape(source: str) -> str {
     let out = []
-    for b in text {
+    for b in source {
         when {
             is_plain(b) -> { out.push(b) }
             else -> { out.push('%', hex_digits[b >> 4], hex_digits[b & 15]) }
@@ -29,42 +29,42 @@ fn escape(text: str) -> str {
     return string.from_bytes(out)
 }
 
-fn decode(text: str, who: str) -> str {
-    let n = len(text)
+fn decode(source: str, who: str) -> str {
+    let n = len(source)
     let out = []
     var i = 0
     for i < n {
         when {
-            text[i] == '%' -> {
-                let hi = when { i + 2 < n -> hex_value(text[i + 1]), else -> nil }
-                let lo = when { i + 2 < n -> hex_value(text[i + 2]), else -> nil }
+            source[i] == '%' -> {
+                let hi = when { i + 2 < n -> hex_value(source[i + 1]), else -> nil }
+                let lo = when { i + 2 < n -> hex_value(source[i + 2]), else -> nil }
                 when { hi == nil or lo == nil -> {
                     error("{who}: bad % escape at byte {i}", "syntax")
                 } }
                 out.push(hi * 16 + lo)
                 i += 3
             }
-            else -> { out.push(text[i]); i += 1 }
+            else -> { out.push(source[i]); i += 1 }
         }
     }
     return string.from_bytes(out)
 }
 
-fn unescape(text: str) -> str { decode(text, "url.unescape") }
+pub fn unescape(source: str) -> str { decode(source, "url.unescape") }
 
-fn cut(text: str, mark: str) -> array {
-    let at = text.find(mark)
-    return when { at == nil -> [text, nil], else -> [
-        text.slice(0, at),
-        text.slice(at + len(mark))
+fn cut(source: str, mark: str) -> array {
+    let at = source.find(mark)
+    return when { at == nil -> [source, nil], else -> [
+        source.slice(0, at),
+        source.slice(at + len(mark))
     ] }
 }
 
 fn fail(why: str) -> nil { error("url.parse: " + why, "syntax") }
 
-fn parse_query(text: str) -> map {
+fn parse_query(source: str) -> map {
     let out = [:]
-    for pair in text.split("&") {
+    for pair in source.split("&") {
         when {
             len(pair) > 0 -> {
                 let [key, value] = cut(pair, "=")
@@ -76,8 +76,8 @@ fn parse_query(text: str) -> map {
     return out
 }
 
-fn scheme_end(text: str) -> int? {
-    for i, b in text {
+fn scheme_end(source: str) -> int? {
+    for i, b in source {
         let letter = b >= 'a' and b <= 'z' or b >= 'A' and b <= 'Z'
         let more = b >= '0' and b <= '9' or b == '+' or b == '-' or b == '.'
         when {
@@ -116,17 +116,17 @@ fn split_authority(auth: str) -> array {
     return [user, host, port_number(port ?? "")]
 }
 
-fn scan(text: str) -> nil {
-    for i, b in text {
+fn scan(source: str) -> nil {
+    for i, b in source {
         when {
             b <= 32 or b == 127 -> { fail("a space or control byte at byte {i}") }
         }
     }
 }
 
-fn parse(text: str) -> map {
-    scan(text)
-    let [rest, fragment] = cut(text, "#")
+pub fn parse(source: str) -> map {
+    scan(source)
+    let [rest, fragment] = cut(source, "#")
     let [body, query] = cut(rest, "?")
     let colon = scheme_end(body)
     let scheme = when { colon == nil -> nil, else -> body.slice(0, colon) }
@@ -171,7 +171,7 @@ fn is_valid(parts: map) -> bool {
         maybe(parts["fragment"], "string") and whole_port(parts["port"]) and pairs
 }
 
-fn write(parts: valid) -> str {
+pub fn text(parts: valid) -> str {
     let scheme = parts["scheme"], user = parts["user"], host = parts["host"]
     let port = parts["port"], query = parts["query"], fragment = parts["fragment"]
     let head = when { scheme == nil -> "", else -> scheme + ":" }
@@ -184,5 +184,3 @@ fn write(parts: valid) -> str {
     let hash = when { fragment == nil -> "", else -> "#" + fragment }
     return head + auth + (parts["path"] ?? "") + search + hash
 }
-
-new nil { parse: parse, text: write, escape: escape, unescape: unescape }

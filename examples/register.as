@@ -1,6 +1,5 @@
 # a status register is one byte of bit fields, read from a device and written back
-
-let bytes = import "bytes"
+use bytes
 
 type status = { ready: u1, error: u1, mode: u2, count: u4 }
 

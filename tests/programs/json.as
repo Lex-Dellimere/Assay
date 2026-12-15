@@ -1,6 +1,5 @@
 # the json module reads and writes json text
-
-let json = import "json"
+use json
 
 let v = json.parse(
     " \{\"name\": \"assay\", \"tags\": [1, 2.5, -3e2, true, false, null], \"in\": \{}} "

@@ -1,6 +1,6 @@
 # formats the files of the project and expects each one back as it is
-
-let fs = import "fs", os = import "os"
+use fs
+use os
 
 let assay = os.args()[0]
 let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_format"

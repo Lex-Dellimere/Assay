@@ -1,6 +1,6 @@
 # term
 
-`let term = import "term"`
+`use term`
 
 These functions use standard input and standard output as a terminal.
 
@@ -49,7 +49,7 @@ that has no name here is skipped.
 ## Example
 
 ```assay
-let term = import "term"
+use term
 
 print("terminal: {term.is_tty()}")
 print(term.style("done", "bold green"))

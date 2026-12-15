@@ -1,6 +1,6 @@
 # csv
 
-`let csv = import "csv"`
+`use csv`
 
 - `csv.parse(text, sep)` returns the rows of the text as an array of arrays of strings.
 - `csv.text(rows, sep)` returns the text of an array of arrays of strings, with each row ended
@@ -26,7 +26,7 @@ that is never closed it is the line where the field started.
 ## Example
 
 ```assay
-let csv = import "csv"
+use csv
 
 let rows = csv.parse("name,note\nann,\"likes tea, milk\"\nbob,\"says \"\"hi\"\"\"\n")
 print("{len(rows)} rows, the second note is {rows[1][1]}")

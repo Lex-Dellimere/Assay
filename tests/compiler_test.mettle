@@ -60,7 +60,7 @@ fn main() -> int32 {
   compiles("pattern names in a later function", "fn f() -> int {{ a + b }; let [a, b] = [1, 2]");
   compiles("two loops define one name", "for x in [1] {{ }; for x in [2] {{ }");
   compiles("caught error name", "let r = try 1 catch e {{ e.message }");
-  compiles("built in module", "let m = import \"array\"");
+  compiles("built in module", "use math\nlet r = math.sqrt(4)");
   compiles("function sees its own name", "fn f(n: int) -> any {{ f(n) }");
   compiles("type from a later line", "fn f(n: nat) -> nat {{ n }; type nat = int where it >= 0");
   compiles("name read by a closure", "{{ let x = 1; fn f() {{ x }; f() }");

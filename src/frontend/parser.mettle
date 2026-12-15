@@ -31,6 +31,7 @@ struct Parser {
   depth: int32;
   soft: int32;
   in_arm: bool;
+  past_uses: bool;
   word: Token;
   returns: Vec<int32>;
 }
@@ -274,6 +275,12 @@ fn parse_statement(p: Parser*) -> int32 {
     }
     case Tk.TKwReturn: {
       return parse_return(p);
+    }
+    case Tk.TKwUse: {
+      return parse_use(p);
+    }
+    case Tk.TKwPub: {
+      return parse_pub(p);
     }
     case Tk.TLBrace: {
       return parse_block(p);
@@ -602,9 +609,6 @@ fn parse_literal(p: Parser*) -> int32 {
     case Tk.TKwTry: {
       return parse_try(p, true);
     }
-    case Tk.TKwImport: {
-      return parse_import(p);
-    }
     case Tk.TKwNew: {
       return parse_new_table(p);
     }
@@ -767,6 +771,13 @@ fn at_record(p: Parser*) -> bool {
   }
   var ahead: Lexer = p->lx;
   var open: Token = lex_next(&ahead);
+  if (open.kind == Tk.TDot && is_use(p, name_id(p, p->cur))) {
+    var inner: Token = lex_next(&ahead);
+    open = lex_next(&ahead);
+    if (inner.kind != Tk.TIdent) {
+      return false;
+    }
+  }
   var key: Token = lex_next(&ahead);
   return open.kind == Tk.TLBrace && !open.nl && key.kind == Tk.TIdent
     && lex_next(&ahead).kind == Tk.TColon;
@@ -796,6 +807,7 @@ fn parse_record(p: Parser*) -> int32 {
   var node: RecordNode;
   var g: GuardNode;
   g.kind = GUARD_USER;
+  g.space = -1;
   g.name = name_id(p, name);
   g.ref = GUARD_NONE;
   g.size = -1;
@@ -804,8 +816,11 @@ fn parse_record(p: Parser*) -> int32 {
   g.line = name.line;
   g.col = name.col;
   g.or_nil = false;
-  node.guard = p->ast->guards.push(g);
   bump(p);
+  if (!qualify(p, &g)) {
+    return -1;
+  }
+  node.guard = p->ast->guards.push(g);
   bump(p);
   var items: Vec<FieldNode>;
   p->soft = p->soft + 1;
@@ -887,11 +902,26 @@ fn parse_sized(p: Parser*, g: GuardNode*) -> bool {
   return parse_size(p, g, Tk.TRParen);
 }
 
+fn qualify(p: Parser*, g: GuardNode*) -> bool {
+  if (!is_use(p, g->name) || !at(p, Tk.TDot)) {
+    return true;
+  }
+  bump(p);
+  if (!accept(p, Tk.TIdent)) {
+    report_here(p, "expected the name of a type after '.'");
+    return false;
+  }
+  g->space = g->name;
+  g->name = name_id(p, p->prev);
+  return true;
+}
+
 // A kind such as `num` or the name of a type, and a `?` after it to let nil through. Returns
 // its place in the guards of the tree, or -1 after an error.
 fn parse_guard(p: Parser*) -> int32 {
   var t: Token = p->cur;
   var g: GuardNode;
+  g.space = -1;
   g.name = -1;
   g.ref = GUARD_NONE;
   g.size = -1;
@@ -911,6 +941,9 @@ fn parse_guard(p: Parser*) -> int32 {
   } else if (accept(p, Tk.TIdent)) {
     g.kind = guard_kind(lexeme(p->src, t));
     g.name = if (g.kind == GUARD_USER) { name_id(p, t) } else { -1 };
+    if (g.kind == GUARD_USER && !qualify(p, &g)) {
+      return -1;
+    }
   } else {
     report_here(p, "expected a type: a kind such as num, or the name of a type");
     return -1;
@@ -1186,6 +1219,7 @@ fn parse_fn_statement(p: Parser*) -> int32 {
   b.constant = true;
   b.open = false;
   b.named = true;
+  b.pub = false;
   b.init = parse_function(p, open);
   if (b.init < 0) {
     return -1;
@@ -1245,6 +1279,17 @@ fn parse_args(p: Parser*, callee: int32, open: Token) -> int32 {
   return add(p, Node.Call(node), open.line, open.col);
 }
 
+fn space_of(p: Parser*, target: int32) -> int32 {
+  match (p->ast->nodes.data[target]) {
+    case Name(n): {
+      return if (is_use(p, n)) { n } else { -1 };
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
 fn parse_member(p: Parser*, target: int32) -> int32 {
   var key: Token = p->cur;
   if (!accept(p, Tk.TIdent)) {
@@ -1254,6 +1299,9 @@ fn parse_member(p: Parser*, target: int32) -> int32 {
   var m: MemberNode;
   m.target = target;
   m.name = name_id(p, key);
+  if (space_of(p, target) >= 0) {
+    return add(p, Node.Qual(m), key.line, key.col);
+  }
   return add(p, Node.Member(m), key.line, key.col);
 }
 
@@ -1898,15 +1946,90 @@ fn parse_check(p: Parser*) -> int32 {
   return add(p, Node.Check(claim), open.line, open.col);
 }
 
-fn parse_import(p: Parser*) -> int32 {
+fn is_use(p: Parser*, name: int32) -> bool {
+  for i in 0..p->ast->uses.len {
+    if (p->ast->uses.data[i] == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn use_path(p: Parser*, node: UseNode*) -> bool {
+  var path: string = "";
+  var more = true;
+  while (more) {
+    if (!accept(p, Tk.TIdent)) {
+      report_here(p, "expected the name of a file or a module after 'use'");
+      return false;
+    }
+    node->name = name_id(p, p->prev);
+    path = "{path}{lexeme(p->src, p->prev)}";
+    more = at(p, Tk.TDot) && !p->cur.nl;
+    if (more) {
+      bump(p);
+      path = "{path}/";
+    }
+  }
+  node->path = p->ast->strings->intern(path);
+  return true;
+}
+
+fn parse_use(p: Parser*) -> int32 {
   var open: Token = p->cur;
   bump(p);
-  var path: Token = p->cur;
-  if (!accept(p, Tk.TStr)) {
-    report_here(p, "expected the module name as a string after 'import'");
+  if (p->depth != 1 || p->past_uses) {
+    report(p, open.line, open.col, "a use stands at the top of the file before other statements");
     return -1;
   }
-  return add(p, Node.Import(decode_string(p, path)), open.line, open.col);
+  var node: UseNode;
+  if (!use_path(p, &node) || !end_statement(p, "this use")) {
+    return -1;
+  }
+  if (is_use(p, node.name)) {
+    report(p, open.line, open.col, "'{p->ast->names->text(node.name)}' is used twice");
+    return -1;
+  }
+  p->ast->uses.push(node.name);
+  return add(p, Node.Use(node), open.line, open.col);
+}
+
+fn mark_pub(p: Parser*, made: int32) {
+  match (p->ast->nodes.data[made]) {
+    case Def(bindings): {
+      for i in 0..bindings.count {
+        p->ast->bindings.data[bindings.first + i].pub = true;
+      }
+    }
+    case TypeDecl(t): {
+      p->ast->types.data[t].pub = true;
+    }
+    default: { }
+  }
+}
+
+fn parse_pub(p: Parser*) -> int32 {
+  var open: Token = p->cur;
+  bump(p);
+  if (p->depth != 1) {
+    report(p, open.line, open.col, "pub stands only at the top level of a file");
+    return -1;
+  }
+  var made: int32 = -1;
+  if (at_type(p)) {
+    made = parse_type(p, true);
+  } else if (at(p, Tk.TKwFn) && peek_kind(p) == Tk.TIdent) {
+    made = parse_fn_statement(p);
+  } else if (at(p, Tk.TKwLet)) {
+    made = parse_def(p);
+  } else {
+    report_here(p, "pub goes before fn, let or type, since another file reads a pub name");
+    return -1;
+  }
+  if (made >= 0) {
+    mark_pub(p, made);
+  }
+  return made;
 }
 
 // The name after `...`, which the lexer gives as `..` and `.` side by side.
@@ -2194,6 +2317,7 @@ fn parse_word_choice(p: Parser*, node: TypeNode*) -> bool {
   var open: Token = p->cur;
   var g: GuardNode;
   g.kind = GUARD_STR;
+  g.space = -1;
   g.name = -1;
   g.ref = GUARD_NONE;
   g.size = -1;
@@ -2273,6 +2397,7 @@ fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
 fn parse_type(p: Parser*, top: bool) -> int32 {
   var open: Token = p->cur;
   var node: TypeNode;
+  node.pub = false;
   bump(p);
   node.name = name_id(p, p->cur);
   node.line = p->cur.line;
@@ -2312,6 +2437,7 @@ fn parse_binding(p: Parser*, constant: bool, out: Vec<BindingNode>*) -> bool {
   b.constant = constant;
   b.open = false;
   b.named = false;
+  b.pub = false;
   b.init = value(p);
   if (b.init < 0) {
     return false;
@@ -2412,6 +2538,18 @@ fn parse_root(p: Parser*, roots: Vec<int32>*) {
   } else {
     resync(p);
   }
+  p->past_uses = made < 0 || !is_use_node(p, made);
+}
+
+fn is_use_node(p: Parser*, id: int32) -> bool {
+  match (p->ast->nodes.data[id]) {
+    case Use(u): {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
 }
 
 export fn parse(file: string, src: string, ast: Ast*) -> bool {
@@ -2424,6 +2562,7 @@ export fn parse(file: string, src: string, ast: Ast*) -> bool {
   p.depth = 0;
   p.soft = 0;
   p.in_arm = false;
+  p.past_uses = false;
   p.word.len = 0;
   bump(&p);
   var roots: Vec<int32>;

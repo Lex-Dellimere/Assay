@@ -1,6 +1,6 @@
 # bytes
 
-`let bytes = import "bytes"`
+`use bytes`
 
 A string holds bytes, and these functions turn bytes into text and into numbers.
 
@@ -36,7 +36,7 @@ length.
 ## Example
 
 ```assay
-let bytes = import "bytes"
+use bytes
 
 print(bytes.hex("hi!"), bytes.base64("hi!"))
 print(bytes.unhex("686921"), bytes.unbase64("aGkh"))

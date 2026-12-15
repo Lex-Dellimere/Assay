@@ -1,6 +1,6 @@
 # io
 
-`let io = import "io"`
+`use io`
 
 - `io.write(...)` writes the text of each argument to standard output, with nothing between
   them and no line break at the end.
@@ -12,7 +12,7 @@
 ## Example
 
 ```assay
-let io = import "io"
+use io
 
 var count = 0, longest = ""
 for {

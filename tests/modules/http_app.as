@@ -1,6 +1,8 @@
 # serves a few routes with the http module so that the http client can be tried on it
-
-let http = import "http", net = import "net", os = import "os", json = import "json"
+use http
+use net
+use os
+use json
 
 let server = http.listen(num(os.args()[0]))
 net.timeout(server, 15)

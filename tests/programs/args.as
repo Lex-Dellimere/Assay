@@ -1,3 +1,4 @@
 # prints the arguments after the program name
+use os
 
-print((import "os").args())
+print(os.args())

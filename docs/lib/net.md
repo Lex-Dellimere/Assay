@@ -1,6 +1,6 @@
 # net
 
-`let net = import "net"`
+`use net`
 
 A connection is what `net.connect` and `net.accept` return, and a listener is what `net.listen`
 returns. Both are numbers that name an open socket. Each function that takes one raises a fault
@@ -41,7 +41,7 @@ A failure carries one of these as its data:
 ## Example
 
 ```assay
-let net = import "net"
+use net
 
 let server = net.listen(0)
 let client = net.connect("127.0.0.1", net.port(server))

@@ -130,6 +130,7 @@ fn declare_types(t: Typing*) {
     } else {
       var form: int32 = if (node->guard < 0) { TYPE_RECORD } else { TYPE_NAMED };
       node->index = add_type(t, form, node->name, at, node->test);
+      t->prog->types.data[node->index].pub = node->pub;
     }
   }
 }
@@ -188,10 +189,24 @@ fn resolve(t: Typing*, gi: int32) {
     g->ref = g->kind + (if (g->or_nil) { GUARD_OR_NIL } else { 0 });
     return;
   }
+  if (g->space >= 0) {
+    resolve_qualified(t, g);
+    return;
+  }
   var index: int32 = find_type(t->prog, t->first, g->name);
   g->ref = if (index >= 0) { type_ref(index, g->or_nil) } else { GUARD_ANY };
   if (index < 0) {
     unknown_type(t, g);
+  }
+}
+
+fn resolve_qualified(t: Typing*, g: GuardNode*) {
+  var module: int32 = space_find(t->prog, t->unit, g->space);
+  var index: int32 = if (module >= 0) { space_type(t->prog, module, g->name) } else { -1 };
+  g->ref = if (index >= 0) { type_ref(index, g->or_nil) } else { GUARD_ANY };
+  if (index < 0 && module >= 0) {
+    var space: string = text_of(t, g->space);
+    complain(t, place(g->line, g->col), "{space} has no pub type '{text_of(t, g->name)}'");
   }
 }
 
@@ -713,6 +728,7 @@ fn make_encoder(t: Typing*, index: int32) -> int32 {
   var value: int32 = hidden(t, "#v");
   var args: Vec<int32>;
   guard.kind = GUARD_USER;
+  guard.space = -1;
   guard.name = d.name;
   guard.ref = type_ref(index, false);
   guard.size = -1;
@@ -875,6 +891,7 @@ fn make_method(t: Typing*, b: BindingNode, f: FunNode, record: int32) -> int32 {
   made.wrapper = hidden(t, "#{text_of(t, b.name)}.{record_name}");
   made.slot = -1;
   made.unit = t->unit;
+  made.pub = b.pub;
   t->prog->behaviours.push(made);
   return define_hidden(t, at, made.wrapper, method_fun(t, at, b.name, f));
 }
@@ -919,9 +936,14 @@ fn make_methods(t: Typing*, roots: Vec<int32>*) {
 
 // The constant of each alternative of a choice.
 fn make_alternatives(t: Typing*, roots: Vec<int32>*) {
-  for k in 0..t->ast->alts.len {
-    var alt: AltNode = t->ast->alts.data[k];
-    roots->push(define_value(t, place(alt.line, alt.col), alt.name, alt.value));
+  for i in 0..t->ast->types.len {
+    var node: TypeNode = t->ast->types.data[i];
+    for k in node.alts.first..node.alts.first + node.alts.count {
+      var alt: AltNode = t->ast->alts.data[k];
+      var made: int32 = define_value(t, place(alt.line, alt.col), alt.name, alt.value);
+      t->ast->bindings.data[t->ast->bindings.len - 1].pub = node.pub;
+      roots->push(made);
+    }
   }
 }
 

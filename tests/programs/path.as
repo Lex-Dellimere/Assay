@@ -1,6 +1,5 @@
 # the path module cuts, joins and cleans paths
-
-let path = import "path"
+use path
 
 assert(path.join("a", "b") == "a/b", "Expected two names to join")
 assert(path.join("a", "b", "c.txt") == "a/b/c.txt", "Expected three names to join")

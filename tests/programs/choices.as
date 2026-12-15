@@ -1,6 +1,5 @@
 # a choice gives values to its alternatives and lies in bytes as the type it says
-
-let bytes = import "bytes"
+use bytes
 
 type kind = ping: 1 | pong: 2 | data: 3 as u8
 type head = { kind: kind, n: u16 } big

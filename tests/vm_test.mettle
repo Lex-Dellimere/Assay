@@ -64,7 +64,7 @@ fn main() -> int32 {
 
   t_ok("program with no guards is sound", sound("fn f(a: any) -> any {{ a[0] }"));
   t_ok("guarded function that holds", sound("fn f(n: int) -> int {{ n + 1 }"));
-  t_ok("function that reads a file", sound("fn f(p: str) -> str {{ (import \"fs\").read(p) }"));
+  t_ok("function that reads a file", sound("use fs\nfn f(p: str) -> str {{ fs.read(p) }"));
   t_ok("function that never ends", sound("fn f(n: int) -> nil {{ for {{ } }"));
   t_ok("check that holds", sound("check 2 + 2 == 4"));
   t_ok("property that holds", sound("check all n: int -> n + 0 == n"));

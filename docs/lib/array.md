@@ -30,14 +30,14 @@ An array holds values in order. Indexes are whole numbers from 0. `[]` is the em
 - `a.each(f)` calls `f(x)` for each item and returns the array.
 - `a.any(f)` is `true` when `f(x)` is `true` for some item, and `a.all(f)` when it is for each.
 
-`import "array"` gives the object that holds these methods, and one function more:
+`use array` gives these methods as functions, and one function more:
 
 - `array.fill(n, v)` returns an array of `n` copies of `v`.
 
 ## Example
 
 ```assay
-let array = import "array"
+use array
 
 type numbers = array where it.all(fn (x) { type(x) == "number" })
 

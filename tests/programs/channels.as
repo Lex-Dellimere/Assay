@@ -1,4 +1,6 @@
 # a channel carries copies of values between tasks, and a send waits while it is full
+use channel
+use task
 
 let pipe = channel(8)
 assert(type(pipe) == "channel" and str(pipe) == "channel", "Expected a channel value")
@@ -118,6 +120,6 @@ let kept = channel(1)
 spawn leave(kept).wait()
 assert(kept.receive() == "left", "Expected the value after its sender ended")
 
-# import gives the traits
-assert((import "channel").send == kept.send, "Expected the channel trait")
-assert((import "task").wait == relayer.wait, "Expected the task trait")
+# use gives the methods of channels and tasks
+assert(channel.send == kept.send, "Expected the channel trait")
+assert(task.wait == relayer.wait, "Expected the task trait")

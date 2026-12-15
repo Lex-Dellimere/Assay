@@ -273,7 +273,7 @@ lies in bytes. A record of such types has a layout, and the word `big` or `littl
 braces says the byte order.
 
 ```assay
-let bytes = import "bytes"
+use bytes
 
 type kind = u8 where it < 4
 type header = { version: u4, flags: u4, kind: kind, length: u16 } big
@@ -294,7 +294,7 @@ may be a field too. It lies in bytes as the type after `as`, and a number that i
 fails to decode with the data `"range"`.
 
 ```assay
-let bytes = import "bytes"
+use bytes
 
 type kind = ping: 1 | pong: 2 | data: 3 as u8
 type head = { kind: kind, length: u16 }
@@ -351,7 +351,7 @@ An error is one of two kinds.
   catches it.
 
 ```assay
-let fs = import "fs"
+use fs
 
 let text = try fs.read("/no/such/file") catch e { "" }
 print(len(text))
@@ -424,10 +424,13 @@ takes values until it is closed.
 
 ## The library
 
-`import "name"` gives a module that is inside the binary. Nothing else has to be installed.
+`use name` at the top of a file gives a module that is inside the binary. Nothing else has to
+be installed. The names of the module are read with its name in front.
 
 ```assay
-let math = import "math", json = import "json", regex = import "regex"
+use math
+use json
+use regex
 
 print(math.sqrt(16), math.max(3, 7))
 print(json.parse("[1, \{\"a\": true}]")[1]["a"])
@@ -437,17 +440,19 @@ print(regex.replace("\\d+", "room 12, floor 3", "N"))
 The [library page](lib/README.md) lists every module. Files, the clock, the terminal, the
 network and other programs are there, with `csv`, `url`, `hash` and more.
 
-Any other name is a file of your own, relative to the file that imports it. The value of an
-import is the value of the last line of that file.
+Any other name is a file of your own. `use geo.shapes` reads `geo/shapes.as` from the folder of
+the program's main file and gives the name `shapes`. Only the names that the file marks `pub`
+can be read from outside it, and no other file can change them.
 
 ```text
-# shapes.as
-fn area(w: num, h: num) -> num { w * h }
-new nil { area: area }
+# geo/shapes.as
+pub type point = { x: num, y: num }
+pub fn area(w: num, h: num) -> num { w * h }
 
 # main.as
-let shapes = import "shapes"
-print(shapes.area(3, 4))
+use geo.shapes
+let corner = shapes.point { x: 3, y: 4 }
+print(shapes.area(corner.x, corner.y))
 ```
 
 ## Speed

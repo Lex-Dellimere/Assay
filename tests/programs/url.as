@@ -1,6 +1,5 @@
 # the url module cuts a url into parts and puts it back together
-
-let url = import "url"
+use url
 
 let full = url.parse("http://ann:pw@example.com:8080/a/b%20c?x=1&y=a%20b+c&z#top")
 assert(full["scheme"] == "http" and full["user"] == "ann:pw", "Expected a scheme and a user")
