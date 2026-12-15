@@ -1103,8 +1103,8 @@ fn compile_jump(c: Compiler*, id: int32, value: int32, is_break: bool) {
   }
 }
 
-// Emits the call of the hidden function `maker` on a value and the test of its answer. nil
-// passes a type that takes it. A `field` above 0 is 1 plus the record field the value is for, and -1 stands for a whole record.
+// nil passes a type that takes it. `field` is 1 plus the record field the value is for, 0 for
+// a plain value and -1 for a whole record.
 fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, field: int32, at: int32) {
   var value: int32 = slot;
   var skip = -1;
