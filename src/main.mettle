@@ -8,6 +8,7 @@ import "common/vec";
 import "compile/bytecode";
 import "compile/compiler";
 import "compile/disasm";
+import "frontend/format";
 import "lib/all";
 import "runtime/check";
 import "runtime/heap";
@@ -26,6 +27,8 @@ struct Options {
   dump: bool;
   run: bool;
   prompt: bool;
+  format: bool;
+  write: bool;
   fuel: int64;
   megabytes: int64;
   depth: int64;
@@ -35,12 +38,15 @@ fn show_help() {
   println("usage: assay [options] FILE [arguments]");
   println("       assay [options] -e CODE [arguments]");
   println("       assay -i");
+  println("       assay -f [-w] FILE...");
   println("  -c          check the program and do not run it");
   println("  -u          run the program without the check pass");
   println("  -d          print the bytecode and do not run it");
   println("  -r          run the program, also after -c or -d");
   println("  -e CODE     run CODE");
   println("  -i          read lines and run each one");
+  println("  -f          print each FILE formatted and do not run it");
+  println("  -w          with -f, write each changed FILE back and print its name");
   println("  --fuel N    stop after N calls and loop passes");
   println("  --memory N  stop when the values held pass N megabytes");
   println("  --depth N   stop when calls nest deeper than N");
@@ -171,6 +177,32 @@ fn run_prompt(prog: Program*, o: Options*) -> int32 {
   return 0;
 }
 
+// Formats one file to standard output, or back to the file when `write` is set. Returns the
+// exit status.
+fn format_file(path: string, write: bool) -> int32 {
+  match (read_file(path)) {
+    case Ok(src): {
+      var text = "";
+      if (!format_text(path, src, &text)) {
+        return 1;
+      }
+      if (!write) {
+        fwrite((cstring)text.chars, 1, (int64)text.length, get_stdout());
+        fflush(get_stdout());
+      } else if (text != src) {
+        if (!write_file(path, text)) {
+          return usage_error("cannot write {path}");
+        }
+        println(path);
+      }
+      return 0;
+    }
+    case Err(code): {
+      return usage_error("cannot read {path}");
+    }
+  }
+}
+
 // Reads the number after a limit option. Returns false when it is not a whole number above 0.
 fn limit_value(text: string, out: int64*) -> bool {
   *out = str_to_i64_or(text, 0);
@@ -202,6 +234,10 @@ fn main() -> int32 {
       o.run = true;
     } else if (a == "-i") {
       o.prompt = true;
+    } else if (a == "-f") {
+      o.format = true;
+    } else if (a == "-w") {
+      o.write = true;
     } else if (a == "-e" && i < n) {
       o.code = value;
       o.has_code = true;
@@ -216,6 +252,20 @@ fn main() -> int32 {
     } else {
       return usage_error("cannot use the option {a} this way");
     }
+  }
+  if (o.write && !o.format) {
+    return usage_error("cannot use the option -w without -f");
+  }
+  if (o.format && (o.has_code || i >= n)) {
+    return usage_error("no file was given to -f");
+  }
+  if (o.format) {
+    var status = 0;
+    for k in i..n {
+      var one: int32 = format_file(args[k], o.write);
+      status = if (one > status) { one } else { status };
+    }
+    return status;
   }
   var prog: Program;
   natives_all(&prog);

@@ -52,12 +52,21 @@ fn main() -> int32 {
   compiles("captured var can change", "def f = fun () -> {{ var n = 0; ret fun () -> n += 1; };");
   compiles("compound assign to a property", "def o = new nil {{ n: 1 }; o.n += 1;");
   compiles("compound assign to an item", "def a = [1]; a[0] *= 2;");
-  compiles("two blocks define one name", "{{ def x = 1; } {{ def x = 2; }");
+  compiles("two blocks define one name", "{{ def x = 1; x; } {{ def x = 2; x; }");
   compiles("two loops define one name", "for (x in [1]) {{ } for (x in [2]) {{ }");
   compiles("caught error name", "def r = try 1 catch (e) e.message;");
   compiles("built in module", "def m = import \"array\";");
   compiles("function sees its own name", "def f = fun (n) -> f(n);");
   compiles("guard by a later name", "def f = fun (n: nat) -> n; def nat = fun (n: int) -> n >= 0;");
+  compiles("name read by a closure", "{{ def x = 1; def f = fun () -> x; f(); }");
+  compiles("var changed by a closure", "{{ var x = 1; def f = fun () -> {{ x = 2; }; f(); x; }");
+  compiles("compound assignment reads its name", "{{ var x = 1; x += 1; }");
+  compiles("name used as a trait", "{{ def T = new nil {{ }; new T {{ }; }");
+  compiles("name used as a guard", "{{ def g = fun (n) -> true; fun (n: g) -> n; }");
+  compiles("top level names may stay unused", "def x = 1; var y = 2;");
+  compiles("parameter may stay unused", "def f = fun (a) -> 1;");
+  compiles("loop names may stay unused", "for (k, v in [:]) {{ }");
+  compiles("catch name may stay unused", "def r = try 1 catch (e) 2;");
 
   rejects("unknown name", "x;");
   rejects("unknown name in function", "def f = fun () -> y;");
@@ -73,10 +82,15 @@ fn main() -> int32 {
   rejects("parameter hides a name", "def x = 1; def f = fun (x) -> x;");
   rejects("name hides a built in", "def printf = 3;");
   rejects("name defined twice", "def x = 1; def x = 2;");
-  rejects("name used after its block", "{{ def x = 1; } x;");
+  rejects("name used after its block", "{{ def x = 1; x; } x;");
   rejects("loop name used after the loop", "for (x in [1]) {{ } x;");
   rejects("name used before its definition", "def y = x; def x = 1;");
   rejects("value that reads its own name", "def f = fun () -> {{ def x = x; };");
+  rejects("name never used", "{{ def x = 1; }");
+  rejects("name never used in a function", "def f = fun () -> {{ def x = 1; ret 2; };");
+  rejects("name assigned and never read", "{{ var x = 1; x = 2; }");
+  rejects("var that never changes", "{{ var x = 1; x; }");
+  rejects("function that only calls itself", "{{ def f = fun () -> f(); }");
   rejects("syntax error", "def = ;");
   rejects("break outside a loop", "break;");
   rejects("check inside a function", "def f = fun () -> {{ check true; };");
@@ -151,7 +165,7 @@ fn main() -> int32 {
   t_eq("global count", (int64)shared.global_count, 2);
 
   var blocks: Program;
-  build("{{ def n = 1; def f = fun () -> n; }", &blocks);
+  build("{{ def n = 1; def f = fun () -> n; f(); }", &blocks);
   t_eq("a name in a block is not global", (int64)blocks.global_count, 0);
   t_eq("a name in a block is captured", count_op(&blocks, Op.LoadUp), 1);
   t_eq("a block closes what was captured", count_op(&blocks, Op.Close), 1);

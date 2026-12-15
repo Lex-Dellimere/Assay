@@ -5,7 +5,7 @@ var n = 10;
 var a1 = 0;
 
 assert(
-    (loop (nil ; n > 0 ; n -= 1) {
+    (loop (nil; n > 0; n -= 1) {
         a1 += n;
     }) ?? a1 == 55,
     "Expected 55"

@@ -1,0 +1,28 @@
+// The closest known name and the hint a message ends with.
+import "std/io";
+import "assay/common/near";
+import "tutil";
+
+fn hint(want: string, known: string) -> string {
+  var n: Near = near_new(want);
+  near_words(&n, known);
+  return near_hint(&n);
+}
+
+fn main() -> int32 {
+  t_str("letter left out", hint("totl", "count total"), ", did you mean 'total'?");
+  t_str("letter added", hint("printff", "print printf"), ", did you mean 'printf'?");
+  t_str("letter replaced", hint("flaor", "ceil floor"), ", did you mean 'floor'?");
+  t_str("letters swapped", hint("widht", "width"), ", did you mean 'width'?");
+  t_str("closer name wins", hint("lenght", "lengths length"), ", did you mean 'length'?");
+  t_str("first of two equals wins", hint("sides", "side sized"), ", did you mean 'side'?");
+  t_str("two edits in a long name", hint("decsribed", "describe"), ", did you mean 'describe'?");
+  t_str("two edits in a short name", hint("abcd", "abxy"), "");
+  t_str("three edits in a long name", hint("describe", "inscribes"), "");
+  t_str("far name", hint("total", "count"), "");
+  t_str("nothing known", hint("total", ""), "");
+  t_str("name of one letter", hint("x", "y xs"), "");
+  t_str("name a macro made", hint("counters", "counter#"), "");
+  t_str("name too long to compare", hint("a234567890123456789012345678901234567890", "a23"), "");
+  return t_done("near");
+}

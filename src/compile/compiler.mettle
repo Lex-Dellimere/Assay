@@ -6,6 +6,7 @@ import "bytecode";
 import "../common/diag";
 import "../common/files";
 import "../common/interner";
+import "../common/near";
 import "../frontend/parser";
 import "../runtime/shape";
 import "../runtime/value";
@@ -18,14 +19,19 @@ const MAX_SLOTS: int32 = 60000;
 const KEEP_NAMES: int32 = -2;
 
 // A visible name. `global` marks a name of the top level outside any block, and `ready` is
-// false until the statement that defines such a name has been compiled.
+// false until the statement that defines such a name has been compiled. `watched` marks a
+// `def` or `var` of a function or a block: it must be read, and a `var` must change.
 struct Local {
   name: int32;
   slot: int32;
   line: int32;
+  col: int32;
   constant: bool;
   global: bool;
   ready: bool;
+  watched: bool;
+  used: bool;
+  changed: bool;
 }
 
 // `closes` are the Close instructions before the jumps out of the loop body, which become
@@ -99,65 +105,35 @@ fn report(c: Compiler*, id: int32, msg: string) {
   report_place(c, place_of(c, id), msg);
 }
 
-// Edits that turn `a` into `b`, or 9 when either is too long to compare.
-fn distance(a: string, b: string) -> int32 {
-  var row: int32[40];
-  if (a.length >= 39 || b.length >= 39) {
-    return 9;
+fn near_members(near: Near*, prog: Program*, module: int32) {
+  var m = &prog->modules.data[module];
+  for i in m->first..m->first + m->count {
+    near_try(near, prog->members.data[i].name);
   }
-  var n: int32 = (int32)b.length;
-  for j in 0..n + 1 {
-    row[j] = j;
-  }
-  for i in 0..(int32)a.length {
-    var corner: int32 = row[0];
-    row[0] = i + 1;
-    for j in 0..n {
-      var swap: int32 = if (a[i] == b[j]) { corner } else { corner + 1 };
-      corner = row[j + 1];
-      var best: int32 = if (row[j] < corner) { row[j] + 1 } else { corner + 1 };
-      row[j + 1] = if (swap < best) { swap } else { best };
-    }
-  }
-  return row[n];
 }
 
-// The visible name closest to `name`, or the empty string when none is close.
-fn nearest(c: Compiler*, name: int32) -> string {
-  var want: string = name_text(c, name);
-  var best = "";
-  var best_cost: int32 = if (want.length < 6) { 2 } else { 3 };
+// The end of a message that names the visible name closest to `name`. `words` holds more
+// names that count, with one space between them.
+fn nearest(c: Compiler*, name: int32, words: string) -> string {
+  var near: Near = near_new(name_text(c, name));
   for level in 0..c->funcs.len {
     var fs: FuncState* = c->funcs.data[level];
     for i in 0..fs->locals.len {
       if (fs->locals.data[i].name >= 0) {
-        var seen: string = name_text(c, fs->locals.data[i].name);
-        var cost: int32 = distance(want, seen);
-        if (cost < best_cost) {
-          best = seen;
-          best_cost = cost;
-        }
+        near_try(&near, name_text(c, fs->locals.data[i].name));
       }
     }
   }
-  var core = &c->prog->modules.data[0];
-  for i in core->first..core->first + core->count {
-    var cost: int32 = distance(want, c->prog->members.data[i].name);
-    if (cost < best_cost) {
-      best = c->prog->members.data[i].name;
-      best_cost = cost;
-    }
+  near_members(&near, c->prog, 0);
+  if (c->module > 0) {
+    near_members(&near, c->prog, c->module);
   }
-  return best;
+  near_words(&near, words);
+  return near_hint(&near);
 }
 
 @noinline fn unresolved(c: Compiler*, id: int32, name: int32) {
-  var near: string = nearest(c, name);
-  if (near.length > 0) {
-    report(c, id, "unknown name '{name_text(c, name)}', did you mean '{near}'?");
-  } else {
-    report(c, id, "unknown name '{name_text(c, name)}'");
-  }
+  report(c, id, "unknown name '{name_text(c, name)}'{nearest(c, name, "")}");
 }
 
 fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
@@ -308,6 +284,7 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
   var l: Local;
   l.name = name;
   l.line = place_line(at);
+  l.col = place_col(at);
   l.constant = constant;
   l.ready = true;
   l.global = fs->top && fs->block == 0 && fs->locals.len > 0;
@@ -387,6 +364,7 @@ struct Place {
   if (owner == 0) {
     return p;
   }
+  owner->used = true;
   p.slot = owner->slot;
   p.constant = owner->constant;
   if (owner->global) {
@@ -583,7 +561,14 @@ fn is_calm(c: Compiler*, id: int32) -> bool {
 fn assign_name(c: Compiler*, id: int32, a: AssignNode, name: int32) {
   var at: int32 = place_of(c, id);
   var compound: bool = a.op != AssignOp.AsSet;
+  var level = 0;
+  var owner: Local* = find_owner(c, name, &level);
+  var read: bool = compound || (owner != 0 && owner->used);
   var p: Place = find_place(c, at, name);
+  if (owner != 0) {
+    owner->used = read;
+    owner->changed = true;
+  }
   if (p.slot < 0 && is_builtin(c, name)) {
     report(c, a.dest, "cannot assign to the built in '{name_text(c, name)}'");
     return;
@@ -739,12 +724,32 @@ fn open_scope(fs: FuncState*) -> int32 {
   return fs->locals.len;
 }
 
+// Reports each watched name from `mark` on that nothing read, and each `var` among them that
+// nothing assigned. After an error the code that uses a name may be missing, so it reports
+// nothing then.
+@noinline fn check_names(c: Compiler*, mark: int32) {
+  var fs: FuncState* = cur(c);
+  if (c->abort) {
+    return;
+  }
+  for i in mark..fs->locals.len {
+    var l: Local = fs->locals.data[i];
+    var what: string = if (l.used) { "never changes, use def" } else { "is never used" };
+    var fine: bool = !l.watched || (l.used && (l.constant || l.changed));
+    if (!fine && str_contains(name_text(c, l.name), "#") == 0) {
+      report_place(c, place(l.line, l.col), "'{name_text(c, l.name)}' {what}");
+    }
+  }
+  c->abort = false;
+}
+
 // Ends a block: its names go out of sight, and closures made in it keep the values they saw.
 fn close_scope(c: Compiler*, mark: int32, first: int32, at: int32) {
   var fs: FuncState* = cur(c);
   if (any_captured(fs, first)) {
     emit(c, Op.Close, first, 0, at);
   }
+  check_names(c, mark);
   fs->locals.len = mark;
   fs->block = fs->block - 1;
 }
@@ -919,7 +924,8 @@ fn emit_guard(c: Compiler*, g: GuardNode, slot: int32, at: int32) {
   }
   var p: Place = find_place(c, at, g.name);
   if (p.slot < 0) {
-    report_place(c, at, "unknown guard '{name_text(c, g.name)}'");
+    var hint: string = nearest(c, g.name, "any bool num int str array map object fun nil");
+    report_place(c, at, "unknown guard '{name_text(c, g.name)}'{hint}");
     return;
   }
   var skip = -1;
@@ -1018,6 +1024,12 @@ fn is_function(c: Compiler*, id: int32) -> bool {
   }
 }
 
+fn declare_watched(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
+  var slot: int32 = declare(c, at, name, constant);
+  cur(c)->locals.data[cur(c)->locals.len - 1].watched = true;
+  return slot;
+}
+
 // A name is visible inside its own value only when that value is inert, so a function can
 // call itself. A name of the top level was defined before the unit was compiled.
 fn compile_def(c: Compiler*, id: int32, bindings: Span) {
@@ -1037,12 +1049,16 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
         c->prog->checked.push({ slot: slot, unit: c->unit, at: at });
       }
     } else if (early) {
-      slot = declare(c, at, b.name, b.constant);
+      slot = declare_watched(c, at, b.name, b.constant);
     }
+    var mine: int32 = fs->locals.len - 1;
     name_function(c, b.init, b.name);
     expr(c, b.init);
     if (slot < 0) {
-      slot = declare(c, at, b.name, b.constant);
+      slot = declare_watched(c, at, b.name, b.constant);
+    } else if (!outer) {
+      // A value that reads its own name does not use it.
+      fs->locals.data[mine].used = false;
     }
     if (outer) {
       fs->locals.data[find_local(fs, b.name)].ready = true;

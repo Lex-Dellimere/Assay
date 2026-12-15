@@ -1,0 +1,163 @@
+// The spaces, indents and line breaks the formatter gives.
+import "std/io";
+import "assay/frontend/format";
+import "tutil";
+
+// Formats `src`, expects `want`, and expects `want` to format to itself.
+fn gives(name: string, src: string, want: string) {
+  var got = "";
+  var again = "";
+  if (!format_text("test", src, &got) || !format_text("test", got, &again)) {
+    got = "an error";
+  }
+  t_str(name, got, want);
+  t_str("{name}, twice", again, got);
+}
+
+fn spaces() {
+  gives("binary operators", "def a=1+2*3<<4;", "def a = 1 + 2 * 3 << 4;\n");
+  gives("wide operators", "a   ==   b  &&  c ?? d;", "a == b && c ?? d;\n");
+  gives("assignments", "a=1; a+=2; a.b%=3;", "a = 1; a += 2; a.b %= 3;\n");
+  gives("arrow", "def f = fun (a)->a;", "def f = fun (a) -> a;\n");
+  gives("commas", "f(1,2 ,3);", "f(1, 2, 3);\n");
+  gives("semicolons", "loop(nil ;true ;nil){{break ;}", "loop (nil; true; nil) {{ break; }\n");
+  gives("colons", "def m = [ \"a\" :1 ], e = [ : ];", "def m = [\"a\": 1], e = [:];\n");
+  gives(
+    "guards",
+    "def f = fun (a:int,b : ?str=nil) :num->1;",
+    "def f = fun (a: int, b: ?str = nil): num -> 1;\n"
+  );
+  gives("parentheses", "def a = ( 1 + ( 2 ) );", "def a = (1 + (2));\n");
+  gives("brackets", "def a = [ 1, [ ] ];", "def a = [1, []];\n");
+  gives(
+    "braces",
+    "def o = new nil {{a:1}; {{f();} {{}",
+    "def o = new nil {{ a: 1 }; {{ f(); } {{ }\n"
+  );
+  gives("cond", "x = cond{{a:1,else:2};", "x = cond {{ a: 1, else: 2 };\n");
+  gives("dots", "a . b . c ( ) ; for (i in 0 .. n) {{ }", "a.b.c(); for (i in 0..n) {{ }\n");
+  gives("words", "def   a = new   nil {{ }; ret  a;", "def a = new nil {{ }; ret a;\n");
+  gives("strings stay", "def s = \"a  b\\\"{{ (\" ;", "def s = \"a  b\\\"{{ (\";\n");
+  gives("characters stay", "def c = ' ' ;", "def c = ' ';\n");
+}
+
+fn operators() {
+  gives("prefix operators", "a = - 1 + ! b + # c + ~ d + ? e;", "a = -1 + !b + #c + ~d + ?e;\n");
+  gives("prefix after a bracket", "f( - 1, [ - 2 ], {{ - 3; });", "f(-1, [-2], {{ -3; });\n");
+  gives("prefix after a word", "ret - 1;", "ret -1;\n");
+  gives("minus after a name", "a = b -1;", "a = b - 1;\n");
+  gives("minus after a call", "a = f() -1;", "a = f() - 1;\n");
+  gives("minus after an index", "a = b[0] -1;", "a = b[0] - 1;\n");
+  gives("minus after a block", "a = {{ 1; } -1;", "a = {{ 1; } - 1;\n");
+  gives("minus on the line after a block", "{{ }\n- 1;", "{{ }\n-1;\n");
+  gives("two minus signs", "a = - - 1 - -2;", "a = - -1 - -2;\n");
+  gives("two question marks", "a = ? ?b;", "a = ? ?b;\n");
+  gives("prefix chain", "a = ! ! b && ! ? c && - # d;", "a = !!b && !?c && -#d;\n");
+  gives("prefix and parenthesis", "a = ! (b) - - (c);", "a = !(b) - -(c);\n");
+}
+
+fn calls() {
+  gives("call", "f (1) (2) ;", "f(1)(2);\n");
+  gives("method", "a . b (1) [2] (3);", "a.b(1)[2](3);\n");
+  gives("index", "a [0] [1] = \"s\" [2];", "a[0][1] = \"s\"[2];\n");
+  gives(
+    "keywords",
+    "for(x in[1]){{ } def f = fun(a)->a;",
+    "for (x in [1]) {{ } def f = fun (a) -> a;\n"
+  );
+  gives("parenthesis after a word", "ret(1);", "ret (1);\n");
+  gives("array after catch", "def r = try f()catch(e)[e];", "def r = try f() catch (e) [e];\n");
+  gives("parenthesis after catch", "def r = try 1 catch(e)(2);", "def r = try 1 catch (e) (2);\n");
+  gives("call after a parenthesis", "(f)(1);", "(f)(1);\n");
+  gives("array after a block", "{{ } [1];", "{{ } [1];\n");
+}
+
+fn indents() {
+  gives(
+    "block",
+    "def f = fun () -> {{\nret 1;\n        };",
+    "def f = fun () -> {{\n    ret 1;\n};\n"
+  );
+  gives("nested blocks", "{{\n{{\na;\n}\n}", "{{\n    {{\n        a;\n    }\n}\n");
+  gives("arguments", "f(\n1,\n2\n);", "f(\n    1,\n    2\n);\n");
+  gives(
+    "two brackets on a line",
+    "f(fun () -> {{\nret 1;\n});",
+    "f(fun () -> {{\n    ret 1;\n});\n"
+  );
+  gives("closing and opening", "f({{\na;\n}, {{\nb;\n});", "f({{\n    a;\n}, {{\n    b;\n});\n");
+  gives("bracket closed inside a line", "f(a,\nb); c;\nd;", "f(a,\n    b); c;\nd;\n");
+  gives("tabs", "{{\n\t\ta;\n\t}", "{{\n    a;\n}\n");
+  gives("statement that goes on", "def a = 1\n+ 2\n+ 3;\nb;", "def a = 1\n    + 2\n    + 3;\nb;\n");
+  gives(
+    "definition that goes on",
+    "{{\ndef a = 1,\nb = 2;\n}",
+    "{{\n    def a = 1,\n        b = 2;\n}\n"
+  );
+  gives("item that goes on", "f(\na\n+ b,\nc\n);", "f(\n    a\n        + b,\n    c\n);\n");
+  gives(
+    "arm that goes on",
+    "x = cond {{\na:\nb,\nelse: c\n};",
+    "x = cond {{\n    a:\n        b,\n    else: c\n};\n"
+  );
+  gives(
+    "field after a comma",
+    "new nil {{\na: 1,\nb: 2\n};",
+    "new nil {{\n    a: 1,\n    b: 2\n};\n"
+  );
+  gives("bracket on a line that goes on", "a =\nf(\nb\n);", "a =\n    f(\n        b\n    );\n");
+  gives(
+    "value that goes on after a block",
+    "a = cond {{ b: 1 }\n?? 2;",
+    "a = cond {{ b: 1 }\n    ?? 2;\n"
+  );
+  gives("statement after a block", "for (x in y) {{ }\n    z;", "for (x in y) {{ }\nz;\n");
+  gives(
+    "catch after a block",
+    "try {{\na;\n}\ncatch (e) {{ }",
+    "try {{\n    a;\n}\ncatch (e) {{ }\n"
+  );
+  gives("catch that goes on", "a = try f()\ncatch (e) 0;", "a = try f()\n    catch (e) 0;\n");
+  gives("brace on its own line", "for (x in y)\n{{\na;\n}", "for (x in y)\n{{\n    a;\n}\n");
+  gives(
+    "definition inside a definition",
+    "def f = fun () -> {{\ndef a = 1;\n},\ng = 2;",
+    "def f = fun () -> {{\n    def a = 1;\n},\n    g = 2;\n"
+  );
+}
+
+fn lines() {
+  gives("blank lines", "\n\na;\n\n\n\nb;\n\n", "a;\n\nb;\n");
+  gives("blank line in a block", "{{\n\n\na;\n\n}", "{{\n\n    a;\n\n}\n");
+  gives("trailing blanks", "a;  \r\n  b;\t\r\n", "a;\nb;\n");
+  gives("no line break at the end", "a;", "a;\n");
+  gives("empty text", "", "");
+  gives("only blanks", "  \n\t\n", "");
+  gives("lines stay apart", "a\n=\n1\n;", "a\n    =\n    1\n    ;\n");
+  gives("lines stay joined", "a; b; c;", "a; b; c;\n");
+}
+
+fn comments() {
+  gives("comment on its own line", "  `c`\na;", "`c`\na;\n");
+  gives("comments in a line", "`c`a;`d`b;", "`c` a; `d` b;\n");
+  gives("comment after a line", "a;      `c`", "a; `c`\n");
+  gives("comment in a block", "{{\n`c`\na;\n}", "{{\n    `c`\n    a;\n}\n");
+  gives("comment of two lines", "a; `c  \n  d`\nb;", "a; `c\n  d`\nb;\n");
+  gives("comment with code in it", "`a=1;  {{`", "`a=1;  {{`\n");
+  gives("comment with no end", "a; `c  \n\n", "a; `c\n");
+  gives("only a comment", "`c`", "`c`\n");
+  gives("comment inside a statement", "a =\n`c`\n1;", "a =\n    `c`\n    1;\n");
+}
+
+fn main() -> int32 {
+  spaces();
+  operators();
+  calls();
+  indents();
+  lines();
+  comments();
+  var out = "";
+  println("the next lines show the error the formatter must report");
+  t_ok("syntax error", !format_text("test", "def a = (1;", &out));
+  return t_done("format");
+}

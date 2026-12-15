@@ -34,3 +34,18 @@ export fn read_file(path: string) -> Result<string, int64> {
   block[len] = 0;
   return Ok(str_from_bytes((cstring)block, len));
 }
+
+// Replaces the bytes of a file, which it makes when it is missing. Returns false on failure.
+export fn write_file(path: string, text: string) -> bool {
+  var fd: int64 = file_open(path, FILE_WRITE | FILE_CREATE | FILE_TRUNCATE);
+  var done: int64 = 0;
+  var n: int64 = 1;
+  while (fd >= 0 && n > 0 && done < text.length) {
+    n = file_write_at(fd, text.chars + done, text.length - done, done);
+    done = done + n;
+  }
+  if (fd >= 0) {
+    file_close(fd);
+  }
+  return fd >= 0 && n > 0;
+}

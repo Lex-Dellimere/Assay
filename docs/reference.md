@@ -6,6 +6,8 @@
 assay FILE ARGUMENTS
 assay -e CODE ARGUMENTS
 assay -i
+assay -f FILE
+assay -f -w FILES
 ```
 
 `assay FILE` checks the program, then runs it. The arguments after the file reach the
@@ -16,6 +18,8 @@ program through [`os.args`](lib/os.md).
 - `-c` runs the check pass, prints what it checked and does not run the program.
 - `-u` runs the program without the check pass.
 - `-d` prints the bytecode and does not run the program. `-r` runs it as well.
+- `-f` prints each file in the [format](#format) of the examples and does not run it. With
+  `-w` it writes each file back and prints the names of the files it changed.
 - `--fuel N` ends the program after N calls and loop passes.
 - `--memory N` ends the program when its values hold more than N megabytes.
 - `--depth N` ends the program when calls nest deeper than N.
@@ -35,9 +39,14 @@ flowchart LR
   check -. error .-> stop
 ```
 
-Loading reads the file and every module it imports. An unknown name, a name defined twice, an
-assignment to a constant and an import that leads back to its own file are errors here, before
-any line runs.
+Loading reads the file and every module it imports. An unknown name, a name defined twice, a
+name that is never used, an assignment to a constant and an import that leads back to its own
+file are errors here, before any line runs.
+
+The error for an unknown name or guard ends with the closest visible name, as in
+`unknown name 'totl', did you mean 'total'?`. The fault for a missing property, method or
+member of a module ends the same way. A name is close when one letter is wrong, missing, added
+or swapped with its neighbour. A name of six letters or more may differ in two such places.
 
 ## Values
 
@@ -79,6 +88,13 @@ printf("? of ?\n", count, limit);
   before that definition has run is a fault.
 - Each pass of a loop body has its own names. A function made in the body keeps the names of
   the pass that made it.
+- A `def` or `var` inside a function or a `{ }` block must be read, by the code of its block
+  or by a function made there. `'held' is never used` is the load error for a name that is
+  only defined, only assigned, or read only by its own value.
+- A `var` inside a function or a `{ }` block must be assigned after its definition.
+  `'count' never changes, use def` is the load error. `+= -= *= /= %=` read and assign.
+- A name of the top level of a file, a parameter, a name of a `for` loop and the name of a
+  `catch` may stay unused.
 
 ## Functions
 
@@ -330,6 +346,38 @@ new nil { area: area, square: fun (w: num): num -> area(w, w) };
 def shapes = import "shapes";
 printf("?\n", shapes.square(3));
 ```
+
+## Format
+
+`assay -f FILE` prints the file with its spaces set by the rules below. It keeps every token,
+every comment and every line break, so each line holds what its author put on it.
+
+- A line inside a bracket stands four spaces deeper than the line that opened the bracket. A
+  line that starts with the closing bracket stands level with that line.
+- A line that goes on with the statement or the item of the line before stands four spaces
+  deeper, unless it starts with `{`.
+- One space follows `,`, `;` and `:` and stands on each side of a binary operator, `=` and
+  `->`. One space stands inside `{ }`, also when the braces are empty.
+- No space stands inside `( )` and `[ ]`, around `.` and `..`, between a function and the
+  `(` of its call, between a value and the `[` of its index, or after a unary operator.
+  `- -a` and `? ?a` keep their space.
+- No line ends with a space, no two blank lines follow each other, no blank line starts or
+  ends the file, and the file ends with one line break.
+- A comment keeps its text. One space parts it from the code on its line.
+
+```text
+def   add=fun(a,b)->a+b ;
+for(i in 0 .. 3){total+=add(i,- 1);}
+```
+
+`assay -f` prints these two lines as:
+
+```text
+def add = fun (a, b) -> a + b;
+for (i in 0..3) { total += add(i, -1); }
+```
+
+A file with a syntax error is reported and stays as it is, and the exit status is 1.
 
 ## Limits
 

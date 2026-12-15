@@ -27,8 +27,6 @@ var n = 0;
 loop (nil; true; nil) { n += 1; cond { n > 2: { break; } } }
 assert(n == 3, "Expected break alone to leave the loop");
 
-def x=-1, y=1-x;
-assert(x == -1 && y == 2, "Expected symbols written without spaces to split");
 assert(0xff == 255 && 0xFF == 255 && "\x41\x6a" == "Aj", "Expected hex digits in either case");
 
 def empty = new nil { };

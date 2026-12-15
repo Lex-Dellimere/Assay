@@ -34,7 +34,7 @@ assert(inc2(5) == 7, "Expected nested closures to compose");
 
 def make_pair = fun () -> {
     var v = 0;
-    var set = fun (x) -> { v = x; };
+    def set = fun (x) -> { v = x; };
     def get = fun () -> v;
     ret [set, get];
 };

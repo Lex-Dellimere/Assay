@@ -10,9 +10,9 @@ flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
   lib["lib/<br/>string, array, map, math,<br/>io, fs, time, os, json"] ==> runtime
   compile["compile/<br/>bytecode, compiler, disasm"] ==> frontend & runtime
-  frontend["frontend/<br/>token, lexer, ast, parser"] ==> common
+  frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common
   runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common
-  common["common/<br/>vec, interner, diag,<br/>files, numtext"]
+  common["common/<br/>vec, interner, diag,<br/>files, numtext, near"]
 ```
 
 `lib/array.as` and `lib/json.as` are Assay text that the build embeds in the binary.
@@ -29,6 +29,15 @@ flowchart LR
 The parser stores every node in one arena. A node refers to its children by index, and a list
 of children is a span of a shared array. The compiler compiles a module the first time an
 `import` names it, so every file of a program is loaded before any line runs.
+
+## Formatter
+
+`frontend/format` walks the tokens of a file and the comments in the gaps between them. It
+copies each one as it is written and decides only what stands in front of it: nothing, one
+space, or a line break with an indent. It sorts a token by its first byte and its length, so a
+token it does not know takes a space on each side. The indent comes from a stack of the open
+brackets, each with the indent of the line that opened it. Before the text goes out, the lexer
+reads it again, and its tokens must equal the tokens of the source.
 
 ## Compiler
 
@@ -120,11 +129,13 @@ other cells pass 20000 or held bytes pass 1 MB, and then waits until the live am
 
 ```mermaid
 flowchart LR
-  unit["tests/*_test.mettle<br/>lexer, parser, compiler, runtime, vm"]
+  unit["tests/*_test.mettle<br/>lexer, parser, format, near,<br/>compiler, runtime, vm"]
   programs["tests/programs/*.as<br/>assertions"]
   examples["examples/*.as<br/>expected output"]
   errors["tests/errors/*.as<br/>status and message"]
   cli["command line runs"]
   docs["tests/docs.as<br/>every example in the documents"]
-  unit & programs & examples & errors & cli & docs ==> mbuild["mbuild test<br/>debug and release"]
+  format["tests/format.as<br/>every file keeps its format"]
+  unit & programs & examples & errors ==> mbuild["mbuild test<br/>debug and release"]
+  cli & docs & format ==> mbuild
 ```

@@ -2,5 +2,6 @@
 
 {
     def inner = 1;
+    inner;
 }
 inner;

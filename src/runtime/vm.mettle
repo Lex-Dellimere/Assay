@@ -7,6 +7,7 @@ import "../common/diag";
 import "heap";
 import "maps";
 import "../common/interner";
+import "../common/near";
 import "natives";
 import "shape";
 import "value";
@@ -434,6 +435,31 @@ fn lookup_target(vm: Vm*, v: Value) -> int32 {
   return if (is_map(v)) { vm->heap.map_trait } else { -1 };
 }
 
+// Fails the use of a property that `oid` and its traits do not have, and names the closest
+// one they have. The text of a trait that is not loaded counts through its triggers.
+@noinline fn prop_fail(vm: Vm*, inst: Inst*, recv: Value, oid: int32) -> bool {
+  var name: string = vm->prog->names.text(inst->a);
+  var near: Near = near_new(name);
+  var at: int32 = oid;
+  var last: int32 = oid;
+  while (at >= 0) {
+    var o = &vm->heap.objs.data[at];
+    var shape = &vm->prog->shapes.shapes.data[o->shape];
+    for i in 0..shape->count {
+      near_try(&near, vm->prog->names.text(shape->keys[i]));
+    }
+    last = at;
+    at = o->proto;
+  }
+  for k in 0..vm->prog->builtin_count {
+    var m = &vm->prog->modules.data[k];
+    if (m->is_trait && id_of(trait_value(vm, m->name)) == last) {
+      near_words(&near, m->triggers);
+    }
+  }
+  return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'{near_hint(&near)}");
+}
+
 fn get_prop(vm: Vm*, inst: Inst*) -> bool {
   var recv: Value = vm->stack[vm->sp - 1];
   var name: string = vm->prog->names.text(inst->a);
@@ -444,7 +470,7 @@ fn get_prop(vm: Vm*, inst: Inst*) -> bool {
     return fail(vm, inst, "cannot read '{name}' of {type_of(&vm->heap, recv)}");
   }
   if (!find_property(vm, oid, inst->a, inst->b, &holder, &slot)) {
-    return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'");
+    return prop_fail(vm, inst, recv, oid);
   }
   vm->stack[vm->sp - 1] = vm->heap.objs.data[holder].props[slot];
   return true;
@@ -459,7 +485,7 @@ fn set_prop(vm: Vm*, inst: Inst*) -> bool {
     return fail(vm, inst, "cannot set '{name}' of {type_of(&vm->heap, recv)}");
   }
   if (!find_property(vm, id_of(recv), inst->a, inst->b, &holder, &slot)) {
-    return fail(vm, inst, "{type_of(&vm->heap, recv)} has no property '{name}'");
+    return prop_fail(vm, inst, recv, id_of(recv));
   }
   if (vm->heap.objs.data[holder].frozen) {
     return fail(vm, inst, "cannot change the built in '{name}'");

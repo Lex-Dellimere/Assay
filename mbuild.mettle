@@ -15,6 +15,12 @@ fn failure(name: string, text: string) {
   mb_test_set("error_{name}", "expect-output", text);
 }
 
+// Prints a file formatted. The text must match tests/golden/format_NAME/stdout.
+fn formatted(name: string) {
+  mb_test_cmd("format_{name}", "assay -f tests/format/{name}.as");
+  mb_test_set("format_{name}", "golden", "files,stdout");
+}
+
 // A run of the command line that must end with `status` and print `text`.
 fn cli(name: string, cmd: string, status: string, text: string) {
   mb_test_cmd("cli_{name}", cmd);
@@ -57,11 +63,18 @@ fn cli_tests() {
   cli("depth", "assay --depth 50 -e 'def f = fun (n) -> f(n + 1); f(0);'", "1", "stack overflow");
   cli("exit", "assay -e '(import \"os\").exit(7);'", "7", "");
   cli("usage", "assay", "2", "no program was given");
+  cli("help", "assay -h", "0", "assay -f [-w] FILE...");
   cli("bad_option", "assay --nope x", "2", "cannot use the option --nope");
   cli("missing_file", "assay tests/none.as", "2", "cannot read tests/none.as");
   cli("version", "assay -v", "0", "assay 0.3.0");
   cli("prompt", "sh -c 'printf \"def x = 20;\\nx + 1\\n\" | {piped} -i'", "0", "21");
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
+  cli("format", "sh -c '{piped} tests/format.as {piped}'", "0", "files keep their format");
+  cli("format_runs", "assay tests/format/messy.as", "0", "");
+  cli("format_syntax", "assay -f tests/errors/syntax.as", "1", "syntax.as:3:10: error:");
+  cli("format_no_file", "assay -f", "2", "no file was given to -f");
+  cli("format_missing", "assay -f tests/no_such.as", "2", "cannot read tests/no_such.as");
+  cli("write_alone", "assay -w examples/fib.as", "2", "cannot use the option -w without -f");
   cli(
     "stdin",
     "sh -c 'printf \"first\\n\\nrest\\nof it\" | {piped} tests/programs/stdin.as'",
@@ -116,6 +129,7 @@ fn project() {
   program("strings");
   program("syntax");
   program("text");
+  program("used_names");
 
   example("counter");
   example("fib");
@@ -124,6 +138,8 @@ fn project() {
   example("sort");
   example("words");
   example("average");
+
+  formatted("messy");
 
   failure("add_nil", "add_nil.as:4:7: error: cannot add nil and number");
   failure("arity", "add takes 2 arguments but got 1");
@@ -158,12 +174,22 @@ fn project() {
   failure("stack_overflow", "stack overflow");
   failure("string_index", "index 3 is out of range (0 to 2)");
   failure("suggest", "unknown name 'totl', did you mean 'total'?");
+  failure("suggest_builtin", "unknown name 'prntf', did you mean 'printf'?");
+  failure("suggest_guard", "unknown guard 'nmu', did you mean 'num'?");
+  failure("suggest_member", "object has no property 'flor', did you mean 'floor'?");
+  failure("suggest_method", "array has no property 'psuh', did you mean 'push'?");
+  failure("suggest_property", "object has no property 'side', did you mean 'sides'?");
+  failure("suggest_set", "object has no property 'nmae', did you mean 'name'?");
+  failure("suggest_sort", "array has no property 'sotr', did you mean 'sort'?");
   failure("syntax", "syntax.as:3:10: error: expected ',' or ';' after this definition");
   failure("trait_property", "cannot set 'sides': it belongs to a trait of this object");
   failure("trace", "in boom (tests/errors/trace.as:3)");
   failure("unclosed_string", "this string has no closing quote or a bad escape");
   failure("uncaught", "uncaught.as:3:45: error: negative input");
   failure("unknown_name", "unknown name 'total'");
+  failure("unused_assigned", "unused_assigned.as:4:9: error: 'latest' is never used");
+  failure("unused_name", "unused_name.as:4:9: error: 'held' is never used");
+  failure("var_unchanged", "var_unchanged.as:4:9: error: 'count' never changes, use def");
   cli_tests();
 }
 
