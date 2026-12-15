@@ -75,6 +75,9 @@ export struct Heap {
   bytes: int64;
   byte_limit: int64;
   objs: Vec<HObj>;
+  pages: Vec<int64>;
+  page_data: Vec<uint8*>;
+  attached: Vec<int64>;
   clos: Vec<HClo>;
   ups: Vec<HUp>;
   free_objs: Vec<int32>;
@@ -100,6 +103,7 @@ export const KIND_PLAIN: int32 = 0;
 export const KIND_ARRAY: int32 = 1;
 export const KIND_TASK: int32 = 2;
 export const KIND_CHANNEL: int32 = 3;
+export const KIND_POINTER: int32 = 4;
 const OBJ_LIMIT: int32 = 10922;
 const OTHER_LIMIT: int32 = 20000;
 const CLOSURE_REUSE_FROM: int32 = 8192;
@@ -404,7 +408,9 @@ export fn kind_holds(h: Heap*, v: Value, mask: int32) -> bool {
   };
 }
 
-const OBJECT_KINDS: string[4] = ["record", "array", "task", "channel"];
+const OBJECT_KINDS: string[5] = ["record", "array", "task", "channel", "pointer"];
+
+export fn is_shared(kind: int32) -> bool = kind == KIND_TASK || kind == KIND_CHANNEL;
 
 export fn type_of(h: Heap*, v: Value) -> string {
   return if (is_obj(v)) { OBJECT_KINDS[h->objs.data[id_of(v)].kind] } else { type_name(v) };
@@ -427,7 +433,12 @@ export fn shared_of(h: Heap*, v: Value, kind: int32) -> rawptr {
   }
   if (is_obj(a) && is_obj(b)) {
     var left = &h->objs.data[id_of(a)];
-    return left->kind >= KIND_TASK && left->items == h->objs.data[id_of(b)].items;
+    var right = &h->objs.data[id_of(b)];
+    if (left->kind == KIND_POINTER && right->kind == KIND_POINTER) {
+      return as_num(left->props[0]) == as_num(right->props[0])
+        && as_num(left->props[1]) == as_num(right->props[1]);
+    }
+    return is_shared(left->kind) && left->items == right->items;
   }
   if (!is_str(a) || !is_str(b)) {
     return false;
@@ -542,7 +553,7 @@ export fn sweep(h: Heap*, drop: fn(rawptr) -> void) -> int32 {
       if (o->props != 0) {
         free(o->props);
       }
-      if (o->items != 0 && o->kind >= KIND_TASK) {
+      if (o->items != 0 && is_shared(o->kind)) {
         drop((rawptr)o->items);
       } else if (o->items != 0) {
         free(o->items);

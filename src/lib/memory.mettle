@@ -1,0 +1,256 @@
+// the simulated memory of a machine and the pointers that read and write records in it
+import "std/conv";
+import "std/mem";
+import "../compile/bytecode";
+import "../runtime/heap";
+import "../runtime/holds";
+import "../runtime/natives";
+import "../runtime/shape";
+import "../runtime/value";
+import "../runtime/wire";
+import "describe";
+
+const PAGE: int64 = 4096;
+const ADDRESS_LIMIT: float64 = 281474976710656.0;
+
+export const ACCESS_RW: int32 = 0;
+export const ACCESS_RO: int32 = 1;
+export const ACCESS_WO: int32 = 2;
+export const ACCESS_W1C: int32 = 3;
+
+fn page(h: Heap*, at: int64, make: bool) -> uint8* {
+  var key: int64 = at / PAGE;
+  for i in 0..h->pages.len {
+    if (h->pages.data[i] == key) {
+      return h->page_data.data[i];
+    }
+  }
+  if (!make) {
+    return 0;
+  }
+  var block: uint8* = (uint8*)malloc(PAGE);
+  for i in 0..PAGE {
+    block[i] = 0;
+  }
+  h->pages.push(key);
+  h->page_data.push(block);
+  return block;
+}
+
+fn mem_read(h: Heap*, at: int64, out: uint8*, n: int32) {
+  for i in 0..n {
+    var p: uint8* = page(h, at + (int64)i, false);
+    out[i] = if (p == 0) { 0 } else { p[(at + (int64)i) % PAGE] };
+  }
+}
+
+fn mem_write(h: Heap*, at: int64, data: uint8*, n: int32) {
+  for i in 0..n {
+    page(h, at + (int64)i, true)[(at + (int64)i) % PAGE] = data[i];
+  }
+}
+
+// gives every page back so that the run starts from the memory the check pass found
+export fn memory_forget(h: Heap*) {
+  for i in 0..h->page_data.len {
+    free((cstring)h->page_data.data[i]);
+  }
+  h->pages.len = 0;
+  h->page_data.len = 0;
+  h->attached.len = 0;
+}
+
+fn address_arg(c: NativeCall*, i: int32, out: int64*) -> bool {
+  var v: Value = c->args[i];
+  var x: float64 = if (is_num(v)) { as_num(v) } else { -1.0 };
+  if (!is_whole(x) || x < 0.0 || x >= ADDRESS_LIMIT) {
+    return bad(c, "an address is a whole number from 0 below 2 to the power of 48");
+  }
+  *out = (int64)x;
+  return true;
+}
+
+fn field_of(p: Program*, t: TypeDef, name: int32) -> int32 {
+  for k in 0..t.count {
+    if (p->fields.data[t.first + k].name == name) {
+      return k;
+    }
+  }
+  return -1;
+}
+
+fn bits_only(p: Program*, t: TypeDef) -> bool {
+  for k in 0..t.count {
+    var ref: int32 = p->fields.data[t.first + k].guard;
+    if (!is_type(ref) || takes_nil(ref)) {
+      return false;
+    }
+    var d: TypeDef = p->types.data[type_at(ref)];
+    var named: bool = d.form == TYPE_NAMED && is_type(d.a);
+    if (d.form != TYPE_LEAF && !(named && p->types.data[type_at(d.a)].form == TYPE_LEAF)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn record_bytes(c: NativeCall*, index: int32, v: Value, at: int64) {
+  var lay: Layout = c->prog->layouts.data[c->prog->types.data[index].layout];
+  var len: int32 = 0;
+  var buf: uint8* = wire_encode(c->prog, c->heap, lay, v, &len, 0);
+  mem_write(c->heap, at, buf, len);
+  free((cstring)buf);
+}
+
+// the first pointer to a record at an address writes the reset value of each field
+fn attach(c: NativeCall*, index: int32, at: int64) {
+  var h: Heap* = c->heap;
+  for i in 0..h->attached.len / 2 {
+    if (h->attached.data[i * 2] == (int64)index && h->attached.data[i * 2 + 1] == at) {
+      return;
+    }
+  }
+  h->attached.push((int64)index);
+  h->attached.push(at);
+  var t: TypeDef = c->prog->types.data[index];
+  var props: Value* = props_for(t.count);
+  for k in 0..t.count {
+    props[k] = v_num(c->prog->fields.data[t.first + k].reset);
+  }
+  record_bytes(c, index, v_obj(new_obj(h, t.shape, -1, props)), at);
+}
+
+fn memory_at(c: NativeCall*) -> bool {
+  var index: int32 = if (c->argc == 2) { type_index(c->prog, c->heap, c->args[0]) } else { -1 };
+  if (index < 0) {
+    return bad(c, "memory.at takes a record type and an address");
+  }
+  var t: TypeDef = c->prog->types.data[index];
+  var name: string = c->prog->names.text(t.name);
+  var fixed: bool = t.form == TYPE_RECORD && t.layout >= 0;
+  if (fixed) {
+    var lay: Layout = c->prog->layouts.data[t.layout];
+    fixed = lay_bytes(lay) && !lay.dynamic;
+  }
+  if (!fixed || !bits_only(c->prog, t)) {
+    return bad(c, "{name} is not a record of types of bits with a layout of a fixed size");
+  }
+  var at: int64 = 0;
+  if (!address_arg(c, 1, &at)) {
+    return false;
+  }
+  attach(c, index, at);
+  var props: Value* = props_for(3);
+  props[0] = v_num((float64)index);
+  props[1] = v_num((float64)at);
+  props[2] = v_num((float64)t.name);
+  var shape: int32 = shape_extend(c->heap->shapes, 0, c->prog->names.intern("#pointer"));
+  var id: int32 = new_obj(c->heap, shape, -1, props);
+  c->heap->objs.data[id].kind = KIND_POINTER;
+  c->out = v_obj(id);
+  return true;
+}
+
+fn memory_read(c: NativeCall*) -> bool {
+  var at: int64 = 0;
+  var v: Value = if (c->argc == 2) { c->args[1] } else { v_nil() };
+  var n: float64 = if (is_num(v)) { as_num(v) } else { -1.0 };
+  if (c->argc != 2 || !address_arg(c, 0, &at)) {
+    return c->error.length > 0 || bad(c, "memory.read takes an address and a count of bytes");
+  }
+  if (!is_whole(n) || n < 0.0 || n > 1048576.0) {
+    return bad(c, "memory.read reads 0 to 1048576 bytes");
+  }
+  var buf: uint8* = (uint8*)malloc((int64)n + 1);
+  mem_read(c->heap, at, buf, (int32)n);
+  c->out = adopt_str(c->heap, buf, (int32)n);
+  return true;
+}
+
+fn memory_write(c: NativeCall*) -> bool {
+  var at: int64 = 0;
+  if (c->argc != 2 || !is_str(c->args[1])) {
+    return bad(c, "memory.write takes an address and a string of bytes");
+  }
+  if (!address_arg(c, 0, &at)) {
+    return false;
+  }
+  var data: string = str_view(c->heap, c->args[1]);
+  mem_write(c->heap, at, (uint8*)data.chars, (int32)data.length);
+  return true;
+}
+
+fn record_at(c: NativeCall*, index: int32, at: int64, out: Value*) -> bool {
+  var lay: Layout = c->prog->layouts.data[c->prog->types.data[index].layout];
+  var buf: uint8* = (uint8*)malloc((int64)lay.size + 1);
+  mem_read(c->heap, at, buf, lay.size);
+  var next: int32 = 0;
+  var status: int32 = wire_decode(c->prog, c->heap, lay, buf, lay.size, 0, out, &next);
+  free((cstring)buf);
+  return status == WIRE_OK || bad(c, "the bytes at {at} are no record of this type");
+}
+
+// reads a field of the record a pointer points to and follows its rule of access
+export fn pointer_get(c: NativeCall*, ptr: Value, name: int32) -> bool {
+  var props: Value* = c->heap->objs.data[id_of(ptr)].props;
+  var index: int32 = (int32)as_num(props[0]);
+  var t: TypeDef = c->prog->types.data[index];
+  var k: int32 = field_of(c->prog, t, name);
+  var shown: string = "{c->prog->names.text(t.name)}.{c->prog->names.text(name)}";
+  if (k < 0) {
+    return bad(c, "{c->prog->names.text(t.name)} has no field '{c->prog->names.text(name)}'");
+  }
+  if (c->prog->fields.data[t.first + k].access == ACCESS_WO) {
+    return bad(c, "{shown} is write only");
+  }
+  var made: Value = v_nil();
+  if (!record_at(c, index, (int64)as_num(props[1]), &made)) {
+    return false;
+  }
+  c->out = c->heap->objs.data[id_of(made)].props[k];
+  return true;
+}
+
+// writes a field of the record a pointer points to and follows its rule of access
+export fn pointer_set(c: NativeCall*, ptr: Value, name: int32, v: Value) -> bool {
+  var props: Value* = c->heap->objs.data[id_of(ptr)].props;
+  var index: int32 = (int32)as_num(props[0]);
+  var at: int64 = (int64)as_num(props[1]);
+  var t: TypeDef = c->prog->types.data[index];
+  var k: int32 = field_of(c->prog, t, name);
+  var shown: string = "{c->prog->names.text(t.name)}.{c->prog->names.text(name)}";
+  if (k < 0) {
+    return bad(c, "{c->prog->names.text(t.name)} has no field '{c->prog->names.text(name)}'");
+  }
+  var field: RecordField = c->prog->fields.data[t.first + k];
+  if (field.access == ACCESS_RO) {
+    return bad(c, "{shown} is read only");
+  }
+  if (!type_holds(c->prog, c->heap, v, field.guard, 0)) {
+    return bad(c, "{shown} holds {c->prog->names.text(field_type_name(c->prog, field))}");
+  }
+  var made: Value = v_nil();
+  if (!record_at(c, index, at, &made)) {
+    return false;
+  }
+  var slot: Value* = &c->heap->objs.data[id_of(made)].props[k];
+  if (field.access == ACCESS_W1C) {
+    var kept: int64 = (int64)as_num(*slot) & ~(int64)as_num(v);
+    *slot = v_num((float64)kept);
+  } else {
+    *slot = v;
+  }
+  record_bytes(c, index, made, at);
+  return true;
+}
+
+fn field_type_name(p: Program*, field: RecordField) -> int32 {
+  return p->types.data[type_at(field.guard)].name;
+}
+
+export fn natives_memory(p: Program*) {
+  module_add(p, "memory");
+  member_fn(p, "at", &memory_at);
+  member_fn(p, "read", &memory_read);
+  member_fn(p, "write", &memory_write);
+}

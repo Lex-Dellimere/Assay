@@ -128,6 +128,8 @@ export struct RecordField {
   guard: int32;
   owner: int32;
   order: int32;
+  access: int32;
+  reset: float64;
 }
 
 // One step of a layout. A LEAF reads or writes the bits `width` wide at bit `shift` of byte

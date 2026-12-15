@@ -89,6 +89,7 @@ export struct GuardNode {
 // `guard` is the guard of the parameter in `Ast.guards` or -1, and `init` its default value
 // or -1. `order` is the byte order a field of a record says after its type: 0, 1 or 2 as in
 // the ORDER numbers.
+// access and reset are the rules of a field of a device read through a pointer
 export struct ParamNode {
   name: int32;
   guard: int32;
@@ -96,6 +97,8 @@ export struct ParamNode {
   order: int32;
   line: int32;
   col: int32;
+  access: int32;
+  reset: float64;
 }
 
 // `result` is the guard of the result in `Ast.guards`, or -1. `tests` is 0, or 1 plus the

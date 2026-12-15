@@ -247,7 +247,10 @@ fn define_record(t: Typing*, node: TypeNode) {
   for k in 0..node.fields.count {
     var f: ParamNode = t->ast->params.data[node.fields.first + k];
     keys[k] = f.name;
-    prog->fields.push({ name: f.name, guard: field_ref(t, f), owner: node.index, order: f.order });
+    var made: RecordField = { name: f.name, guard: field_ref(t, f), owner: node.index, order: f.order };
+    made.access = f.access;
+    made.reset = f.reset;
+    prog->fields.push(made);
     if (k > 0 && has_name(keys.data, k, f.name)) {
       complain(t, place(f.line, f.col), "the field '{text_of(t, f.name)}' is defined twice");
     }

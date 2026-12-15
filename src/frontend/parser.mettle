@@ -2297,8 +2297,32 @@ fn parse_field_type(p: Parser*, out: Vec<ParamNode>*) -> bool {
   field.init = -1;
   field.guard = parse_guard(p);
   field.order = if (field.guard >= 0) { take_order(p) } else { ORDER_NONE };
+  field.access = 0;
+  field.reset = 0.0;
+  if (field.guard >= 0 && !take_access(p, &field)) {
+    return false;
+  }
   out->push(field);
   return field.guard >= 0;
+}
+
+// ro wo or w1c and reset with a number say how a device holds a field
+fn take_access(p: Parser*, field: ParamNode*) -> bool {
+  if (at_word(p, "ro") || at_word(p, "wo") || at_word(p, "w1c")) {
+    var word: string = lexeme(p->src, p->cur);
+    field->access = if (word == "ro") { 1 } else if (word == "wo") { 2 } else { 3 };
+    bump(p);
+  }
+  if (at_word(p, "reset")) {
+    bump(p);
+    var t: Token = p->cur;
+    if (!accept(p, Tk.TInt)) {
+      report(p, t.line, t.col, "reset takes the whole number the field holds at the start");
+      return false;
+    }
+    field->reset = (float64)t.value;
+  }
+  return true;
 }
 
 // The fields of a record type, after its opening brace.

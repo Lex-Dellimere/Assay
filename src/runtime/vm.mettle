@@ -7,6 +7,7 @@ import "../common/diag";
 import "heap";
 import "holds";
 import "../lib/describe";
+import "../lib/memory";
 import "maps";
 import "../common/interner";
 import "../common/near";
@@ -678,6 +679,12 @@ fn method_of(vm: Vm*, inst: Inst*, recv: Value) -> int32 {
   return if (is_array(&vm->heap, recv)) { behaviour_slot(vm, BEHAVE_ARRAY, inst->a) } else { -1 };
 }
 
+@noinline fn device_fail(vm: Vm*, inst: Inst*) -> bool {
+  var msg: string = vm->call.error;
+  vm->call.error = "";
+  return fail(vm, inst, msg);
+}
+
 fn get_prop(vm: Vm*, inst: Inst*) -> bool {
   var recv: Value = vm->stack[vm->sp - 1];
   var name: string = vm->prog->names.text(inst->a);
@@ -686,6 +693,13 @@ fn get_prop(vm: Vm*, inst: Inst*) -> bool {
   var slot = 0;
   if (oid < 0) {
     return fail(vm, inst, "cannot read '{name}' of {type_of(&vm->heap, recv)}");
+  }
+  if (vm->heap.objs.data[oid].kind == KIND_POINTER) {
+    if (!pointer_get(&vm->call, recv, inst->a)) {
+      return device_fail(vm, inst);
+    }
+    vm->stack[vm->sp - 1] = vm->call.out;
+    return true;
   }
   if (!find_property(vm, oid, inst->a, inst->b, &holder, &slot)) {
     var found: int32 = method_of(vm, inst, recv);
@@ -706,6 +720,14 @@ fn set_prop(vm: Vm*, inst: Inst*) -> bool {
   var slot = 0;
   if (!is_obj(recv)) {
     return fail(vm, inst, "cannot set '{name}' of {type_of(&vm->heap, recv)}");
+  }
+  if (vm->heap.objs.data[id_of(recv)].kind == KIND_POINTER) {
+    if (!pointer_set(&vm->call, recv, inst->a, vm->stack[vm->sp - 1])) {
+      return device_fail(vm, inst);
+    }
+    vm->stack[vm->sp - 2] = vm->stack[vm->sp - 1];
+    vm->sp = vm->sp - 1;
+    return true;
   }
   if (!find_property(vm, id_of(recv), inst->a, inst->b, &holder, &slot)) {
     return prop_fail(vm, inst, recv, id_of(recv));
@@ -2147,6 +2169,7 @@ export fn vm_resume(vm: Vm*) -> bool {
 
 // Takes the value from every top level name, as before the program first ran.
 export fn vm_forget(vm: Vm*) {
+  memory_forget(&vm->heap);
   for i in 0..vm->globals_cap {
     var kept: bool = i < vm->prog->global_static.len && vm->prog->global_static.data[i];
     if (!kept) {

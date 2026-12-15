@@ -217,7 +217,10 @@ export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
   if (o->kind == KIND_PLAIN && record_of(h, v) == 0) {
     return "a description of a type";
   }
-  if (o->kind >= KIND_TASK) {
+  if (o->kind == KIND_POINTER) {
+    return "a pointer, which points into the memory of its own task";
+  }
+  if (is_shared(o->kind)) {
     put_count(m, TAG_SHARED, m->shared.len);
     shared_keep((rawptr)o->items);
     m->shared.push((rawptr)o->items);

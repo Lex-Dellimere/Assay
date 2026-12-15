@@ -10,7 +10,7 @@ flowchart LR
   always ==> methods["methods<br/>string, array, map"]
   uses["use name"] ==> math & io & fs & time & os & json & regex
   uses ==> path & url & csv & cli & bytes & hash
-  uses ==> utf8 & sys & term & net & http & gc
+  uses ==> utf8 & sys & term & net & http & gc & memory
 ```
 
 - [Built in functions](builtins.md)
@@ -36,6 +36,7 @@ flowchart LR
 - [net](net.md)
 - [http](http.md)
 - [gc](gc.md)
+- [memory](memory.md)
 
 A library function that gets an argument of the wrong kind raises a fault, which ends the
 program. A function that depends on the world outside the program raises a failure when that

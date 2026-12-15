@@ -567,6 +567,8 @@ A record whose fields all have a layout has one: the fields in order, with no pa
 - A field whose type lets nil through, or that has no layout, gives its record no layout.
 - A type wider than a byte has no layout by itself, since it has no byte order. `u8`, `i8`
   and any record with a layout have one.
+- After the type and the byte order of a field, `ro`, `wo` or `w1c` and `reset n` say how a
+  device holds it. A pointer of the [memory](lib/memory.md) module follows them.
 
 ## Sizes from fields
 

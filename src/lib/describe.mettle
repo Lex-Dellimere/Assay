@@ -137,6 +137,21 @@ fn decode_at_value(c: NativeCall*, index: int32, text: Value, at: Value) -> bool
   return true;
 }
 
+// the index of the type a type value stands for or -1 for any other value
+export fn type_index(p: Program*, h: Heap*, v: Value) -> int32 {
+  if (!is_obj(v) || !h->objs.data[id_of(v)].frozen || h->objs.data[id_of(v)].kind != KIND_PLAIN) {
+    return -1;
+  }
+  var shape = 0;
+  for i in 0..PROPS.length {
+    shape = shape_extend(&p->shapes, shape, p->names.intern(PROPS[i]));
+  }
+  if (h->objs.data[id_of(v)].shape != shape) {
+    return -1;
+  }
+  return (int32)as_num(h->objs.data[id_of(v)].props[PROP_TYPE]);
+}
+
 fn type_of_self(c: NativeCall*) -> int32 {
   if (!is_obj(c->self)) {
     return -1;
