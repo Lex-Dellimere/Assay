@@ -46,9 +46,12 @@ export struct MemberNode {
   name: int32;
 }
 
+// cuts is 1 plus the index in Ast.cuts of the byte span of the first argument or 0
 export struct CallNode {
   callee: int32;
   args: Span;
+  cuts: int32;
+  source: int32;
 }
 
 // `point { x: 1 }`: `guard` is the guard in `Ast.guards` that names the record type.
@@ -210,6 +213,7 @@ export struct BindingNode {
 export const BIND_LET: int32 = 0;
 export const BIND_STATIC: int32 = 1;
 export const BIND_LAZY: int32 = 2;
+export const BIND_MACRO: int32 = 3;
 
 // `[a, b, ...rest]` or `{x, y: py}`, which takes a value apart. Each field holds the pattern
 // of one part in `value`, and in `name` the property of a part in braces. `rest` is the Name
@@ -276,6 +280,8 @@ export struct Ast {
   strings: Interner*;
   uses: Vec<int32>;
   roots: Span;
+  sources: Vec<string>;
+  cuts: Vec<int32>;
 
   method add(n: Node, line: int32, col: int32) -> int32 {
     this.lines.push(line);

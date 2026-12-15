@@ -839,7 +839,8 @@ the main file of the program and binds `b`. No search path, variable or folder o
 part, so each file has one name.
 
 - Each `use` stands at the top of the file, before any other statement.
-- `pub` before `fn`, `let` or `type` makes the name visible to a file that uses this one. A
+- `pub` before `fn`, `let`, `static`, `lazy`, `macro` or `type` makes the name visible to a
+  file that uses this one. A
   `var` cannot be `pub`, so only its own file changes it. The alternatives of a `pub` choice
   are `pub`, and so are the methods of a `pub` record that are `pub` functions.
 - A name from another file is always written with the name of that file in front:
@@ -857,6 +858,44 @@ pub fn square(w: num) -> num { area(w, w) }
 use geo.shapes
 print(shapes.square(3))
 ```
+
+## Macros
+
+`macro name(a, b) { body }` defines a function that runs while the program loads. A call of it
+gets the source text of each of its arguments as a `str`, and gives a `str` of Assay code. That
+code takes the place of the call before the types of the file are read, so it can define
+functions and types that the rest of the file uses.
+
+```assay
+macro shown(e) { "[\"{e}\", {e}]" }
+
+macro getters(kind, names) {
+    var out = ""
+    for name in names.split(" ") {
+        out = out + "fn {kind}_{name}(v: {kind}) -> num \{ v.{name} }\n"
+    }
+    return out
+}
+
+type point = { x: num, y: num }
+getters(point, "x y")
+
+print(shown(1 + 2), point_y(point { x: 3, y: 4 }))
+```
+
+- A macro stands at the top level of a file. Its parameters and its result are `str`, written
+  or left out.
+- A macro touches nothing, as a `static` does, and neither does anything it calls. It may read
+  the types of its file, so `T.fields` and `T.size` work at load.
+- A call of a macro that stands as a statement may give several statements, and they join the
+  block around the call. A call inside an expression gives one expression, or a block whose
+  last expression is its value.
+- The code a macro gives may call macros, and those run in turn, 16 rounds at most. It may not
+  define a macro.
+- A fault while a macro runs, and an error in the code it gave, stop the program before it
+  starts. An error in the code a macro gave points at the call.
+- Inside a macro and the functions it calls, a call of a macro is a call of a plain function
+  that gives text. The check pass does not try macros.
 
 ## Format
 

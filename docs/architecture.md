@@ -10,7 +10,7 @@ flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
   lib["lib/<br/>core modules, which need no system,<br/>and world modules, which reach it"]
   lib ==> runtime
-  compile["compile/<br/>typing, layout, sizes, infer, cover,<br/>bytecode, compiler, disasm"] ==> frontend & runtime
+  compile["compile/<br/>typing, layout, sizes, infer, cover, touch,<br/>bytecode, compiler, disasm"] ==> frontend & runtime
   frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common
   runtime["runtime/<br/>value, shape, heap, maps,<br/>natives, vm, check"] ==> common
   common["common/<br/>vec, interner, diag,<br/>files, numtext, near"]
@@ -24,8 +24,10 @@ text that the build embeds in the binary.
 ```mermaid
 flowchart LR
   source[".as text"] ==> lexer ==> parser ==> ast["node arena"]
-  ast ==> typing["typing<br/>types, tests, layouts"] ==> infer["infer<br/>kinds, cases"]
-  infer ==> compiler ==> program["functions, constants,<br/>shapes, modules"]
+  ast ==> uses["uses<br/>other files"] ==> macros["macros<br/>run at load"]
+  macros ==> typing["typing<br/>types, tests, layouts"] ==> infer["infer<br/>kinds, cases"]
+  infer ==> touch["touch<br/>var and world"] ==> compiler
+  compiler ==> program["functions, constants,<br/>shapes, modules"]
   program ==> check["check pass"] ==> vm["run"]
 ```
 
@@ -78,6 +80,22 @@ operands and the source line and column.
 - Each top level statement is compiled for both the check pass and the run. A `let` runs in
   both, under a handler that sets it aside when a check cannot finish it. Any other statement
   is jumped over in the check pass, and a `check` is jumped over in the run.
+
+## Macros
+
+The parser keeps the byte span of each argument of a call. When a unit defines a macro or uses
+a file that gives one, the compiler parses the file a second time and keeps only its `use`
+statements, its types, its macros and the definitions they read, which `touch` finds. It
+compiles that as a unit of its own, runs it in a machine of its own with a limit of fuel, and
+calls a macro for each call outside the macros with the text of the arguments. The parser reads
+the text it gives into the same node arena, every node of it at the place of the call, and the
+nodes take the place of the call. A call that stood as a statement and gave several statements
+becomes a block whose items join the list around it. The calls in the new nodes run in the next
+round.
+
+`touch` finds what each definition of the top level reads: a `var`, a function of the library
+that reaches the world, or a `spawn`, directly or through other definitions. A `static`, a
+`lazy` and a macro that touch any of them are load errors.
 
 ## Types
 

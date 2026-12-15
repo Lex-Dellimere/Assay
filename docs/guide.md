@@ -465,6 +465,17 @@ let corner = shapes.point { x: 3, y: 4 }
 print(shapes.area(corner.x, corner.y))
 ```
 
+A file can also give `pub macro`. A macro runs while the program loads: it gets the text of
+the arguments of a call and gives code, which takes the place of the call.
+
+```assay
+macro twice(body) { "{body}\n{body}" }
+
+var count = 0
+twice(count += 1)
+print(count)
+```
+
 ## Speed
 
 A function whose parameters are all `num` or `int`, and whose body only computes with

@@ -349,6 +349,7 @@ export struct Export {
   slot: int32;
   touch: int32;
   thunk: int32;
+  macro: bool;
 }
 
 // the name a use binds in a unit to a module  unit is -1 for a piece of a session

@@ -11,7 +11,9 @@ import "../common/near";
 import "../native/codegen";
 import "../native/kernel";
 import "../frontend/parser";
+import "../runtime/heap";
 import "../runtime/shape";
+import "../runtime/vm";
 import "touch";
 import "typing";
 import "../runtime/value";
@@ -40,6 +42,7 @@ struct Local {
   pub: bool;
   thunk: int32;
   touch: int32;
+  macro: bool;
 }
 
 // `closes` are the Close instructions before the jumps out of the loop body, which become
@@ -328,6 +331,7 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
   l.pub = false;
   l.thunk = -1;
   l.touch = 0;
+  l.macro = false;
   l.ready = true;
   l.global = fs->top && fs->block == 0 && fs->locals.len > 0;
   if (l.global) {
@@ -1439,7 +1443,8 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
       fs->locals.data[li].ready = early;
       var own: bool = c->module < 0 || c->module >= c->prog->builtin_count;
       var shown: bool = name_text(c, b.name)[0] != '#';
-      if (own && shown && b.constant && is_function(c, b.init)) {
+      var tried: bool = shown && b.constant && b.timing != BIND_MACRO;
+      if (own && tried && is_function(c, b.init)) {
         c->prog->checked.push({ slot: slot, unit: c->unit, at: at });
         c->owner = c->prog->checked.len - 1;
       }
@@ -2036,6 +2041,7 @@ fn add_exports(c: Compiler*, top: FuncState*) {
       var e: Export = { module: c->module, name: l.name, slot: l.slot, touch: 0, thunk: 0 };
       e.touch = l.touch;
       e.thunk = l.thunk;
+      e.macro = l.macro;
       c->prog->exports.push(e);
     }
   }
@@ -2445,6 +2451,9 @@ fn declare_roots(c: Compiler*, keep: bool) {
           var b: BindingNode = c->ast->bindings.data[bindings.first + k];
           declare_root(c, b.pattern, b.constant, keep, b.pub);
           declare_thunk(c, b);
+          if (b.timing == BIND_MACRO) {
+            cur(c)->locals.data[find_local(cur(c), b.name)].macro = true;
+          }
         }
       }
       default: { }
@@ -2496,6 +2505,18 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   if (!parse(u.name, u.src, &ast)) {
     return -1;
   }
+  return compile_parsed(prog, parent, unit, module, &ast, true);
+}
+
+fn compile_parsed(
+  prog: Program*,
+  parent: Compiler*,
+  unit: int32,
+  module: int32,
+  tree: Ast*,
+  expand: bool
+) -> int32 {
+  var ast: Ast = *tree;
   var c: Compiler;
   c.ast = &ast;
   c.prog = prog;
@@ -2508,7 +2529,7 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
   c.nesting = 0;
   var keep: bool = module == KEEP_NAMES;
   load_uses(&c, keep);
-  if (c.errors > 0) {
+  if (c.errors > 0 || (expand && !expand_macros(&c))) {
     return -1;
   }
   var own: int32 = prog->types.len;
@@ -2580,6 +2601,454 @@ fn compile_unit(prog: Program*, parent: Compiler*, unit: int32, module: int32) -
     forget_types(prog, unit, own);
   }
   return if (c.errors == 0) { proto } else { -1 };
+}
+
+const MACRO_ROUNDS: int32 = 16;
+const MACRO_FUEL: int64 = 50000000;
+
+struct Macros {
+  names: Vec<int32>;
+  slots: Vec<int32>;
+  low: Vec<int32>;
+  high: Vec<int32>;
+  splices: Vec<int32>;
+  vm: Vm*;
+}
+
+fn macro_binding(ast: Ast*, id: int32) -> int32 {
+  match (ast->nodes.data[id]) {
+    case Def(bindings): {
+      var b: BindingNode = ast->bindings.data[bindings.first];
+      return if (b.timing == BIND_MACRO) { b.name } else { -1 };
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+// the slot of the macro a call names or -1  a local macro has its slot once the macros run
+fn macro_slot(c: Compiler*, m: Macros*, callee: int32) -> int32 {
+  match (c->ast->nodes.data[callee]) {
+    case Name(name): {
+      for i in 0..m->names.len {
+        if (m->names.data[i] == name) {
+          return if (m->slots.len > i) { m->slots.data[i] } else { 0 };
+        }
+      }
+      return -1;
+    }
+    case Qual(q): {
+      var module: int32 = space_find(c->prog, c->unit, name_at(c->ast, q.target));
+      var e: int32 = if (module >= 0) { export_at(c->prog, module, q.name) } else { -1 };
+      return if (e >= 0 && c->prog->exports.data[e].macro) { c->prog->exports.data[e].slot }
+        else { -1 };
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+fn name_at(ast: Ast*, id: int32) -> int32 {
+  match (ast->nodes.data[id]) {
+    case Name(name): {
+      return name;
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+fn in_macro(m: Macros*, id: int32) -> bool {
+  for i in 0..m->low.len {
+    if (id > m->low.data[i] && id <= m->high.data[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn macro_calls(c: Compiler*, m: Macros*) -> Vec<int32> {
+  var out: Vec<int32>;
+  for id in 0..c->ast->nodes.len {
+    match (c->ast->nodes.data[id]) {
+      case Call(call): {
+        if (!in_macro(m, id) && macro_slot(c, m, call.callee) >= 0) {
+          out.push(id);
+        }
+      }
+      default: { }
+    }
+  }
+  return out;
+}
+
+fn uses_macros(c: Compiler*) -> bool {
+  for i in 0..c->prog->exports.len {
+    var e: Export = c->prog->exports.data[i];
+    for k in 0..c->prog->spaces.len {
+      var s: Space = c->prog->spaces.data[k];
+      if (e.macro && s.unit == c->unit && s.module == e.module) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+fn keeps_root(ast: Ast*, id: int32, reach: Vec<int32>*) -> bool {
+  match (ast->nodes.data[id]) {
+    case Use(u): {
+      return true;
+    }
+    case TypeDecl(t): {
+      return true;
+    }
+    case Def(bindings): {
+      for i in 0..bindings.count {
+        var name: int32 = ast->bindings.data[bindings.first + i].name;
+        for k in 0..reach->len {
+          if (reach->data[k] == name) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// compiles the macros of the file and what they read as a program of their own and runs it
+fn start_macros(c: Compiler*, m: Macros*) -> bool {
+  var prog: Program* = c->prog;
+  var u: Unit = prog->units.data[c->unit];
+  var mini: Ast = ast_new(&prog->names, &prog->strings);
+  parse(u.name, u.src, &mini);
+  var reach: Vec<int32> = macro_reach(&mini, prog, c->unit);
+  var kept: Vec<int32>;
+  for i in 0..mini.roots.count {
+    var id: int32 = mini.links.data[mini.roots.first + i];
+    if (keeps_root(&mini, id, &reach)) {
+      kept.push(id);
+    }
+  }
+  var tree: Ast* = &mini;
+  mini.roots = tree->link(&kept);
+  kept.release();
+  reach.release();
+  var checked: int32 = prog->checked.len;
+  var first: int32 = prog->global_names.len;
+  var proto: int32 = compile_parsed(prog, c, unit_add(prog, u.name, u.src), -1, &mini, false);
+  prog->checked.len = checked;
+  if (proto < 0) {
+    c->errors = c->errors + 1;
+    return false;
+  }
+  m->vm = vm_new(prog);
+  m->vm->fuel = MACRO_FUEL;
+  m->vm->halt = "the macros ran too long at load";
+  if (!vm_run(m->vm, proto)) {
+    c->errors = c->errors + 1;
+    return false;
+  }
+  for i in 0..m->names.len {
+    var slot = 0;
+    for s in first..prog->global_names.len {
+      if (prog->global_names.data[s] == m->names.data[i]) {
+        slot = s;
+      }
+    }
+    m->slots.push(slot);
+  }
+  return true;
+}
+
+fn statement_of(c: Compiler*, call: int32) -> int32 {
+  for id in 0..c->ast->nodes.len {
+    match (c->ast->nodes.data[id]) {
+      case ExprStmt(e): {
+        if (e == call) {
+          return id;
+        }
+      }
+      default: { }
+    }
+  }
+  return -1;
+}
+
+fn is_root(ast: Ast*, id: int32) -> bool {
+  for i in 0..ast->roots.count {
+    if (ast->links.data[ast->roots.first + i] == id) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn macro_name(c: Compiler*, callee: int32) -> string {
+  match (c->ast->nodes.data[callee]) {
+    case Name(name): {
+      return c->prog->names.text(name);
+    }
+    case Qual(q): {
+      return "{c->prog->names.text(name_at(c->ast, q.target))}.{c->prog->names.text(q.name)}";
+    }
+    default: {
+      return "";
+    }
+  }
+}
+
+// runs one macro on the text of the arguments and puts the code it gives in place of the call
+fn expand_call(c: Compiler*, m: Macros*, id: int32, call: CallNode) -> bool {
+  var ast: Ast* = c->ast;
+  var at: int32 = place_of(c, id);
+  var vm: Vm* = m->vm;
+  var name: string = macro_name(c, call.callee);
+  var src: string = ast->sources.data[call.source];
+  var args: Vec<Value>;
+  for i in 0..call.args.count {
+    var cut: int32 = (call.cuts - 1) * 2 + i * 2;
+    var from: int32 = ast->cuts.data[cut];
+    var text: string = str_slice(src, (int64)from, (int64)(ast->cuts.data[cut + 1] - from));
+    args.push(str_new_text(&vm->heap, text));
+  }
+  var fun: Value = vm->globals[macro_slot(c, m, call.callee)];
+  var ran: bool = vm_call(vm, fun, args.data, call.args.count);
+  args.release();
+  if (!ran) {
+    vm_report(vm);
+    vm->error = v_nil();
+    c->errors = c->errors + 1;
+    return false;
+  }
+  if (!is_str(vm->result)) {
+    var kind: string = type_name(vm->result);
+    report_place(c, at, "the macro {name} gave a {kind} and a macro gives the text of code");
+    return false;
+  }
+  var code: string = "{str_view(&vm->heap, vm->result)}";
+  var stmt: int32 = statement_of(c, id);
+  var first: int32 = ast->nodes.len;
+  var marks: Tables = tables_of(ast);
+  var made: Vec<int32>;
+  var label: string = "{c->prog->units.data[c->unit].name}:{place_line(at)}: the macro {name}";
+  if (!parse_more(label, code, ast, stmt >= 0 && is_root(ast, stmt), &made)) {
+    c->errors = c->errors + 1;
+    return false;
+  }
+  var line: int32 = ast->lines.data[call.callee];
+  var col: int32 = ast->cols.data[call.callee];
+  for k in first..ast->nodes.len {
+    ast->lines.data[k] = line;
+    ast->cols.data[k] = col;
+  }
+  move_tables(ast, &marks, line, col);
+  for k in 0..made.len {
+    if (macro_binding(ast, made.data[k]) >= 0) {
+      report_place(c, at, "the macro {name} wrote a macro and a macro writes no macro");
+      return false;
+    }
+  }
+  place_code(c, m, if (stmt >= 0) { stmt } else { id }, stmt >= 0, &made);
+  if (stmt >= 0) {
+    ast->nodes.data[id] = Node.NilLit;
+  }
+  made.release();
+  return true;
+}
+
+struct Tables {
+  fields: int32;
+  guards: int32;
+  params: int32;
+  types: int32;
+  alts: int32;
+  bindings: int32;
+}
+
+fn tables_of(ast: Ast*) -> Tables {
+  return {
+    fields: ast->fields.len,
+    guards: ast->guards.len,
+    params: ast->params.len,
+    types: ast->types.len,
+    alts: ast->alts.len,
+    bindings: ast->bindings.len
+  };
+}
+
+// the parts of the code a macro gave stand at the call in every message
+fn move_tables(ast: Ast*, t: Tables*, line: int32, col: int32) {
+  for i in t->fields..ast->fields.len {
+    ast->fields.data[i].line = line;
+    ast->fields.data[i].col = col;
+  }
+  for i in t->guards..ast->guards.len {
+    ast->guards.data[i].line = line;
+    ast->guards.data[i].col = col;
+  }
+  for i in t->params..ast->params.len {
+    ast->params.data[i].line = line;
+    ast->params.data[i].col = col;
+  }
+  for i in t->types..ast->types.len {
+    ast->types.data[i].line = line;
+    ast->types.data[i].col = col;
+  }
+  for i in t->alts..ast->alts.len {
+    ast->alts.data[i].line = line;
+    ast->alts.data[i].col = col;
+  }
+  for i in t->bindings..ast->bindings.len {
+    ast->bindings.data[i].line = line;
+    ast->bindings.data[i].col = col;
+  }
+}
+
+fn place_code(c: Compiler*, m: Macros*, target: int32, statement: bool, made: Vec<int32>*) {
+  var ast: Ast* = c->ast;
+  if (made->len == 0) {
+    ast->nodes.data[target] = Node.NilLit;
+    return;
+  }
+  if (made->len == 1) {
+    var only: Node = ast->nodes.data[made->data[0]];
+    match (only) {
+      case ExprStmt(e): {
+        ast->nodes.data[target] = if (statement) { only } else { ast->nodes.data[e] };
+        ast->nodes.data[if (statement) { made->data[0] } else { e }] = Node.NilLit;
+        return;
+      }
+      default: { }
+    }
+    if (statement) {
+      ast->nodes.data[target] = only;
+      ast->nodes.data[made->data[0]] = Node.NilLit;
+      return;
+    }
+  }
+  ast->nodes.data[target] = Node.Block(ast->link(made));
+  if (statement) {
+    m->splices.push(target);
+  }
+}
+
+fn spliced(m: Macros*, id: int32) -> bool {
+  for i in 0..m->splices.len {
+    if (m->splices.data[i] == id) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// the statements of a block a macro gave go into the list around them
+fn flatten(ast: Ast*, m: Macros*, items: Span) -> Span {
+  var any = false;
+  for i in 0..items.count {
+    any = any || spliced(m, ast->links.data[items.first + i]);
+  }
+  if (!any) {
+    return items;
+  }
+  var out: Vec<int32>;
+  for i in 0..items.count {
+    var id: int32 = ast->links.data[items.first + i];
+    var inner: Span = { first: 0, count: 0 };
+    var open: bool = false;
+    if (spliced(m, id)) {
+      match (ast->nodes.data[id]) {
+        case Block(span): {
+          inner = span;
+          open = true;
+        }
+        default: { }
+      }
+    }
+    if (open) {
+      for k in 0..inner.count {
+        out.push(ast->links.data[inner.first + k]);
+      }
+    } else {
+      out.push(id);
+    }
+  }
+  var made: Span = ast->link(&out);
+  out.release();
+  return made;
+}
+
+fn flatten_all(ast: Ast*, m: Macros*) {
+  if (m->splices.len == 0) {
+    return;
+  }
+  ast->roots = flatten(ast, m, ast->roots);
+  for id in 0..ast->nodes.len {
+    match (ast->nodes.data[id]) {
+      case Block(items): {
+        if (!spliced(m, id)) {
+          ast->nodes.data[id] = Node.Block(flatten(ast, m, items));
+        }
+      }
+      default: { }
+    }
+  }
+}
+
+// runs the macro calls of a unit at load until the code they give calls no macro
+fn expand_macros(c: Compiler*) -> bool {
+  var m: Macros;
+  m.vm = 0;
+  var ast: Ast* = c->ast;
+  var last = -1;
+  for i in 0..ast->roots.count {
+    var id: int32 = ast->links.data[ast->roots.first + i];
+    var name: int32 = macro_binding(ast, id);
+    if (name >= 0) {
+      m.names.push(name);
+      m.low.push(last);
+      m.high.push(id);
+    }
+    last = id;
+  }
+  if (m.names.len == 0 && !uses_macros(c)) {
+    return true;
+  }
+  for round in 0..MACRO_ROUNDS {
+    var calls: Vec<int32> = macro_calls(c, &m);
+    if (calls.len == 0) {
+      return true;
+    }
+    if (m.vm == 0 && !start_macros(c, &m)) {
+      return false;
+    }
+    for i in 0..calls.len {
+      var ok = true;
+      match (ast->nodes.data[calls.data[i]]) {
+        case Call(call): {
+          ok = expand_call(c, &m, calls.data[i], call);
+        }
+        default: { }
+      }
+      if (!ok) {
+        return false;
+      }
+    }
+    flatten_all(ast, &m);
+  }
+  var left: Vec<int32> = macro_calls(c, &m);
+  if (left.len > 0) {
+    report_place(c, place_of(c, left.data[0]), "macros still call macros after 16 rounds");
+    return false;
+  }
+  return true;
 }
 
 // Compiles source text as a program. Returns its function, or -1 on errors.
