@@ -3,6 +3,7 @@
 import "std/conv";
 import "../frontend/ast";
 import "bytecode";
+import "layout";
 import "../common/interner";
 import "../common/near";
 import "../runtime/value";
@@ -60,6 +61,11 @@ export fn find_type(p: Program*, first: int32, name: int32) -> int32 {
       return i;
     }
   }
+  for i in 0..p->builtin_types {
+    if (p->types.data[i].name == name) {
+      return i;
+    }
+  }
   return -1;
 }
 
@@ -74,6 +80,7 @@ fn add_type(t: Typing*, form: int32, name: int32, at: int32, test: int32) -> int
   d.first = 0;
   d.count = 0;
   d.shape = -1;
+  d.layout = LAYOUT_PENDING;
   d.kinds = ALL_KINDS;
   d.at = at;
   d.unit = t->unit;
@@ -187,6 +194,35 @@ fn has_name(keys: int32*, count: int32, name: int32) -> bool {
     }
   }
   return false;
+}
+
+fn field_place(t: Typing*, field: int32) -> int32 {
+  var owner: int32 = t->prog->fields.data[field].owner;
+  var k: int32 = field - t->prog->types.data[owner].first;
+  for i in 0..t->ast->types.len {
+    if (t->ast->types.data[i].index == owner) {
+      var f: ParamNode = t->ast->params.data[t->ast->types.data[i].fields.first + k];
+      return place(f.line, f.col);
+    }
+  }
+  return t->prog->types.data[owner].at;
+}
+
+// Works out the layout of each type of the unit. A byte that bit fields leave unfilled is an
+// error at the field after which it ends.
+fn define_layouts(t: Typing*) {
+  for i in t->own..t->prog->types.len {
+    var fault: LayoutFault;
+    fault.field = -1;
+    fault.bits = 0;
+    layout_of(t->prog, i, &fault);
+    if (fault.field >= 0) {
+      var f: RecordField = t->prog->fields.data[fault.field];
+      var owner: string = text_of(t, t->prog->types.data[f.owner].name);
+      complain(t, field_place(t, fault.field), "the byte that ends at the field "
+        + "'{text_of(t, f.name)}' of {owner} leaves {fault.bits} of its 8 bits unfilled");
+    }
+  }
 }
 
 // Gives each type of the unit what its statement says. A type that names itself becomes
@@ -441,6 +477,7 @@ export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) ->
   }
   define_types(t);
   settle(t);
+  define_layouts(t);
   make_tests(t);
   t->wheres.release();
   return state;

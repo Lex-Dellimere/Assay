@@ -61,7 +61,8 @@ export const GUARD_TYPE: int32 = 65536;
 // itself. `kinds` is what a value of the type can be, in the bits of the kind pass. A value
 // of a `steady` type stays of that type for good. `at` is where its unit `unit` wrote it.
 // A record has `count` fields from `first` in the fields of the program and the objects of
-// its own `shape`.
+// its own `shape`. `layout` is the entry in the layouts of the program for a type that lies
+// in bytes, or one of the LAYOUT numbers.
 export const TYPE_NAMED: int32 = 0;
 export const TYPE_RECORD: int32 = 1;
 export const TYPE_LEAF: int32 = 2;
@@ -79,9 +80,14 @@ export struct TypeDef {
   first: int32;
   count: int32;
   shape: int32;
+  layout: int32;
   tested: bool;
   steady: bool;
 }
+
+export const LAYOUT_NONE: int32 = -1;
+export const LAYOUT_BUSY: int32 = -2;
+export const LAYOUT_PENDING: int32 = -3;
 
 // A field of a record type: its name, the guard of its type and the type that owns it.
 export struct RecordField {

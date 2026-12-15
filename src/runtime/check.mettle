@@ -6,6 +6,7 @@ import "../compile/bytecode";
 import "../common/diag";
 import "../common/vec";
 import "heap";
+import "holds";
 import "maps";
 import "natives";
 import "value";
@@ -136,22 +137,48 @@ fn record_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
   return true;
 }
 
+// Adds the least and the greatest value of an integer leaf type to the array `out`.
+fn leaf_ends(ck: Checker*, t: TypeDef, out: int32) {
+  var s: Step = ck->vm->prog->steps.data[ck->vm->prog->layouts.data[t.layout].first];
+  if (!s.float) {
+    array_push(&ck->vm->heap, out, v_num(leaf_min(s)));
+    array_push(&ck->vm->heap, out, v_num(leaf_max(s)));
+  }
+}
+
+fn base_values(ck: Checker*, t: TypeDef, base: int32, depth: int32) -> bool {
+  if (t.form == TYPE_RECORD) {
+    return record_values(ck, t, base, depth);
+  }
+  if (!candidates(ck, t.a, base, depth + 1)) {
+    return false;
+  }
+  if (t.form == TYPE_LEAF) {
+    leaf_ends(ck, t, base);
+  }
+  return true;
+}
+
+fn is_small(ck: Checker*, t: TypeDef, index: int32, v: Value) -> bool {
+  var vm: Vm* = ck->vm;
+  if (t.form == TYPE_LEAF) {
+    return type_holds(vm->prog, &vm->heap, v, type_ref(index, false), 0);
+  }
+  return t.test < 0 || passes(ck, t.test, v);
+}
+
 // Adds to `out` the small values of the type under a name that pass its test.
-fn narrowed(ck: Checker*, t: TypeDef, out: int32, depth: int32) -> bool {
+fn narrowed(ck: Checker*, index: int32, out: int32, depth: int32) -> bool {
   var h = &ck->vm->heap;
+  var t: TypeDef = ck->vm->prog->types.data[index];
   var base: int32 = new_array(h, 0);
   array_push(h, ck->pool, v_obj(base));
-  var found: bool = if (t.form == TYPE_RECORD) {
-    record_values(ck, t, base, depth)
-  } else {
-    candidates(ck, t.a, base, depth + 1)
-  };
-  if (!found) {
+  if (!base_values(ck, t, base, depth)) {
     return false;
   }
   for i in 0..h->objs.data[base].item_len {
     var v: Value = h->objs.data[base].items[i];
-    if (t.test < 0 || passes(ck, t.test, v)) {
+    if (is_small(ck, t, index, v)) {
       array_push(h, out, v);
     }
   }
@@ -170,7 +197,7 @@ fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
   if (!is_type(ref)) {
     return small_values(h, ref & 15, out);
   }
-  return narrowed(ck, ck->vm->prog->types.data[type_at(ref)], out, depth);
+  return narrowed(ck, type_at(ref), out, depth);
 }
 
 fn fresh_record(h: Heap*, v: Value) -> Value {

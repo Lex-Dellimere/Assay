@@ -121,6 +121,7 @@ fn project() {
   program("http");
   program("interp");
   program("json");
+  program("layouts");
   program("library");
   program("lines");
   program("lists");
@@ -186,6 +187,16 @@ fn project() {
   failure("record_assign", "the field 'y' of point must be num, not \"two\"");
   failure("record_narrowed", "the field 'w' of box must be size, not 0");
   failure("record_double", "the field 'x' is defined twice");
+  failure("layout_range", "'n' of top must be u8, not 256");
+  failure("layout_float", "the field 'gain' of sample must be f32, not 0.1");
+  failure(
+    "layout_bits",
+    "the byte that ends at the field 'flags' of header leaves 1 of its 8 bits"
+  );
+  failure(
+    "layout_straddle",
+    "the byte that ends at the field 'a' of header leaves 3 of its 8 bits"
+  );
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");
