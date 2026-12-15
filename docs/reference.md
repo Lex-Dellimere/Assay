@@ -482,10 +482,27 @@ print(try head.decode("\x04\x00\x09") catch e { e.data })
 
 ## Types that have a layout
 
-The built in types `u8 u16 u32 i8 i16 i32` hold whole numbers in the range of their width. `f32`
-and `f64` hold numbers that their width keeps exactly, and no NaN. `u1` to `u7` are bit fields
-that hold 0 up to 2 to the power of the width, less 1. Each carries a byte layout. A type that
-narrows another keeps its layout, as `kind` does.
+`type name = bits(n) reading` defines a type of `n` bits. The reading is `unsigned`, for the
+whole numbers from 0 to 2 to the power of `n`, less 1, `signed`, for those from minus 2 to the
+power of `n - 1` to that power less 1, or `ieee`, for the numbers a float of 32 or 64 bits
+keeps exactly, with no NaN. A whole number takes 1 to 53 bits, the most a number of the
+interpreter holds exactly. Each carries a byte layout. A type that narrows another keeps its
+layout, as `kind` does.
+
+The built in types are defined this way in
+[prelude.as](../src/compile/prelude.as): `u8 u16 u32 i8 i16 i32` for whole numbers, `f32`
+and `f64` for floats, and `u1` to `u7` for bit fields.
+
+```assay
+type u24 = bits(24) unsigned
+type i12 = bits(12) signed
+print(u8.wrap(300), i12.wrap(2048), u24.wrap(-1))
+```
+
+A number that leaves the range of its type where a guard tests it is a fault, as for any
+other type, so the check pass finds `fn grow(a: u8, b: u8) -> u8 { a + b }` with `grow(255,
+1)`. `T.wrap(x)` gives the number of `T` that equals `x` modulo 2 to the power of the width,
+for a whole number of a type of bits, and `x` rounded to the width for `ieee`.
 
 ```assay
 type kind = u8 where it < 4
@@ -563,6 +580,8 @@ cannot change.
 - `T.min_size` is the bytes of the fixed parts of the layout. It equals `T.size` when that is
   not `nil`.
 - `T.fields` is an array of the names of the fields of a record. It is empty for other types.
+- `T.wrap(x)` is described under [types that have a layout](#types-that-have-a-layout). It is a
+  fault for a type not made of bits.
 - `T.encode(v)` gives the bytes of `v` as a string. A value that is not of `T` is a fault.
 - `T.decode(text)` gives the value that the bytes in `text` stand for. Text that is not as
   long as the layout says fails with the data `"size"`. A field that breaks its type, including

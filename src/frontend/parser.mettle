@@ -2445,6 +2445,11 @@ fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
   node->alts.first = 0;
   node->alts.count = 0;
   node->order = ORDER_NONE;
+  node->bits = 0;
+  node->reading = READ_UNSIGNED;
+  if (at_word(p, "bits") && peek_kind(p) == Tk.TLParen) {
+    return parse_bits(p, node);
+  }
   if (at_choice(p)) {
     return parse_choice(p, node);
   }
@@ -2462,6 +2467,44 @@ fn parse_type_body(p: Parser*, node: TypeNode*) -> bool {
     bump(p);
     node->test = parse_binary(p, OR_LEVEL);
     return node->test >= 0;
+  }
+  return true;
+}
+
+// bits(n) unsigned  signed or ieee is a type of n bits and the way they read as a number
+fn parse_bits(p: Parser*, node: TypeNode*) -> bool {
+  bump(p);
+  bump(p);
+  var width: Token = p->cur;
+  if (!accept(p, Tk.TInt) || !accept(p, Tk.TRParen)) {
+    report(p, width.line, width.col, "bits takes a whole number of bits, as in bits(12)");
+    return false;
+  }
+  var word: Token = p->cur;
+  var text: string = if (at(p, Tk.TIdent)) { lexeme(p->src, word) } else { "" };
+  if (text == "unsigned") {
+    node->reading = READ_UNSIGNED;
+  } else if (text == "signed") {
+    node->reading = READ_SIGNED;
+  } else if (text == "ieee") {
+    node->reading = READ_IEEE;
+  } else {
+    report(p, word.line, word.col, "say how the bits read: unsigned, signed or ieee");
+    return false;
+  }
+  bump(p);
+  var n: int64 = width.value;
+  var whole: bool = node->reading != READ_IEEE && n >= 1 && n <= 53;
+  if (!whole && !(node->reading == READ_IEEE && (n == 32 || n == 64))) {
+    var why: string = if (node->reading == READ_IEEE) { "ieee bits are 32 or 64 wide" }
+      else { "a whole number takes 1 to 53 bits" };
+    report(p, width.line, width.col, why);
+    return false;
+  }
+  node->bits = (int32)n;
+  if (at_word(p, "where")) {
+    report_here(p, "a type of bits has no where: narrow it in a type of its own");
+    return false;
   }
   return true;
 }

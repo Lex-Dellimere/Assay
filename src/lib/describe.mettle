@@ -1,5 +1,6 @@
 // The description of a type: its size, its fields and the encode and decode of its layout.
 import "std/conv";
+import "std/math";
 import "std/mem";
 import "../compile/bytecode";
 import "../runtime/heap";
@@ -10,10 +11,10 @@ import "../runtime/value";
 import "../runtime/wire";
 import "../common/vec";
 
-const PROPS: string[7] = [
-  "size", "min_size", "fields", "encode", "decode", "decode_at", "#type"
+const PROPS: string[8] = [
+  "size", "min_size", "fields", "encode", "decode", "decode_at", "wrap", "#type"
 ];
-const PROP_TYPE: int32 = 6;
+const PROP_TYPE: int32 = 7;
 
 fn show_text(h: Heap*, v: Value) -> string {
   var out: Vec<uint8>;
@@ -168,6 +169,35 @@ fn raw_decode_at(c: NativeCall*) -> bool {
   return decode_at_value(c, (int32)as_num(c->args[0]), c->args[1], c->args[2]);
 }
 
+// the number of the type that equals x modulo 2 to the width of the type
+fn describe_wrap(c: NativeCall*) -> bool {
+  var index: int32 = type_of_self(c);
+  if (c->argc != 1 || index < 0) {
+    return bad(c, "call it on a type of bits, as in u8.wrap(300)");
+  }
+  var d: TypeDef = c->prog->types.data[index];
+  var name: string = c->prog->names.text(d.name);
+  if (d.form != TYPE_LEAF) {
+    c->plain = true;
+    return bad(c, "{name}.wrap: {name} is not a type of bits");
+  }
+  var s: Step = c->prog->steps.data[c->prog->layouts.data[d.layout].first];
+  var v: Value = c->args[0];
+  var x: float64 = if (is_num(v)) { as_num(v) } else { 0.5 };
+  if (s.float) {
+    c->out = v_num(if (s.width == 32) { (float64)(float32)x } else { x });
+    return is_num(v) || bad(c, "{name}.wrap: {show_text(c->heap, v)} is not a number");
+  }
+  if (!is_whole(x)) {
+    c->plain = true;
+    return bad(c, "{name}.wrap: {show_text(c->heap, v)} is not a whole number");
+  }
+  var span: float64 = leaf_max(s) - leaf_min(s) + 1.0;
+  var moved: float64 = (x - leaf_min(s)) - span * floor((x - leaf_min(s)) / span);
+  c->out = v_num(moved + leaf_min(s));
+  return true;
+}
+
 fn raw_encode(c: NativeCall*) -> bool {
   return encode_value(c, (int32)as_num(c->args[0]), c->args[1]);
 }
@@ -185,6 +215,7 @@ export fn natives_describe(p: Program*) {
   member_fn(p, "#type_decode", &describe_decode);
   member_fn(p, "#decode_at", &raw_decode_at);
   member_fn(p, "#type_decode_at", &describe_decode_at);
+  member_fn(p, "#type_wrap", &describe_wrap);
 }
 
 fn field_names(p: Program*, h: Heap*, t: TypeDef) -> Value {
@@ -227,6 +258,7 @@ export fn describe_value(
   props[3] = if (is_nil(encode)) { member_value(p, "#type_encode") } else { encode };
   props[4] = if (is_nil(decode)) { member_value(p, "#type_decode") } else { decode };
   props[5] = if (is_nil(decode_at)) { member_value(p, "#type_decode_at") } else { decode_at };
+  props[6] = member_value(p, "#type_wrap");
   props[PROP_TYPE] = v_num((float64)index);
   for i in 0..PROPS.length {
     shape = shape_extend(&p->shapes, shape, p->names.intern(PROPS[i]));

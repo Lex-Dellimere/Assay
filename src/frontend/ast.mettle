@@ -113,6 +113,7 @@ export struct FunNode {
 // record has no guard: `fields` is a span of `Ast.params`, each with the guard of its type.
 // `index` is its entry in the types of the program, or -1 before it has one. A choice has
 // the alternatives `alts` of `Ast.alts`, and the test that its value is one of them.
+// bits is the width of a type made of bits or 0 and reading says how its bits read
 export struct TypeNode {
   name: int32;
   guard: int32;
@@ -124,7 +125,13 @@ export struct TypeNode {
   line: int32;
   col: int32;
   pub: bool;
+  bits: int32;
+  reading: int32;
 }
+
+export const READ_UNSIGNED: int32 = 0;
+export const READ_SIGNED: int32 = 1;
+export const READ_IEEE: int32 = 2;
 
 // path holds the parts of a use joined by slashes and name is the last part
 export struct UseNode {

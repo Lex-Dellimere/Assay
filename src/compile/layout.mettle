@@ -1,5 +1,7 @@
 // The built in types that lie in bytes, and the layouts a record gets from its fields and its
 // byte order.
+import "../frontend/ast";
+import "../frontend/parser";
 import "bytecode";
 import "../common/vec";
 import "../runtime/shape";
@@ -11,11 +13,8 @@ const MAX_CHAIN: int32 = 64;
 const SIGNED: int32 = 1;
 const FLOAT: int32 = 2;
 
-const LEAF_NAMES: string[15] = [
-  "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "u1", "u2", "u3", "u4", "u5", "u6", "u7"
-];
-const LEAF_BITS: int32[15] = [8, 16, 32, 8, 16, 32, 32, 64, 1, 2, 3, 4, 5, 6, 7];
-const LEAF_KIND: int32[15] = [0, 0, 0, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0];
+// the prelude defines the built in types of bits in Assay
+const PRELUDE: string = import_str "prelude.as";
 
 // What went wrong with a layout. UNFILLED: `field` is the entry in the fields of the program
 // of the bit field after which a byte ends with `bits` unfilled. NEEDS_ORDER: `field` is a
@@ -46,32 +45,32 @@ struct Builder {
   dynamic: bool;
 }
 
-fn leaf_step(index: int32) -> Step {
+fn leaf_step(width: int32, reading: int32) -> Step {
   var s: Step;
   s.op = STEP_LEAF;
   s.slot = -1;
   s.offset = 0;
   s.shift = 0;
-  s.width = LEAF_BITS[index];
+  s.width = width;
   s.shape = -1;
   s.field = -1;
   s.calc = -1;
   s.sub = -1;
-  s.signed = LEAF_KIND[index] == SIGNED;
+  s.signed = reading == READ_SIGNED;
   s.big = false;
-  s.float = LEAF_KIND[index] == FLOAT;
+  s.float = reading == READ_IEEE;
   return s;
 }
 
-// A leaf type lies in bytes by itself only when it is one byte wide.
-fn add_leaf(p: Program*, index: int32, kinds: int32) {
+// a type of bits lies in bytes by itself only when it is one byte wide
+export fn add_bits(p: Program*, name: int32, width: int32, reading: int32, kinds: int32) -> int32 {
   var d: TypeDef;
-  var s: Step = leaf_step(index);
+  var s: Step = leaf_step(width, reading);
   var made: Layout = { size: 0, first: p->steps.len, count: 1, dynamic: false };
   made.size = if (s.width == 8) { 1 } else { 0 };
   p->steps.push(s);
   d.form = TYPE_LEAF;
-  d.name = p->names.intern(LEAF_NAMES[index]);
+  d.name = name;
   d.a = if (s.float) { GUARD_NUM } else { GUARD_INT };
   d.b = GUARD_ANY;
   d.maker = -1;
@@ -96,7 +95,7 @@ fn add_leaf(p: Program*, index: int32, kinds: int32) {
   d.alt_count = 0;
   d.tested = false;
   d.steady = true;
-  p->types.push(d);
+  return p->types.push(d);
 }
 
 // Adds the types `u8`, `i16`, `f32`, `u3` and the rest that every program can name. The kinds
@@ -141,15 +140,19 @@ fn add_error_record(p: Program*, kinds: int32) {
 
 export fn layout_builtins(p: Program*, int_kinds: int32, num_kinds: int32) {
   add_error_record(p, 128);
-  for i in 0..LEAF_NAMES.length {
-    add_leaf(p, (int32)i, if (LEAF_KIND[i] == FLOAT) { num_kinds } else { int_kinds });
+  var ast: Ast = ast_new(&p->names, &p->strings);
+  parse("prelude.as", PRELUDE, &ast);
+  for i in 0..ast.types.len {
+    var t: TypeNode = ast.types.data[i];
+    var kinds: int32 = if (t.reading == READ_IEEE) { num_kinds } else { int_kinds };
+    add_bits(p, t.name, t.bits, t.reading, kinds);
   }
   p->builtin_types = p->types.len;
   p->laws_from = p->builtin_types;
 }
 
 fn step_of(op: int32, slot: int32, shape: int32) -> Step {
-  var s: Step = leaf_step(0);
+  var s: Step = leaf_step(8, READ_UNSIGNED);
   s.op = op;
   s.slot = slot;
   s.width = 0;

@@ -127,6 +127,16 @@ fn declare_types(t: Typing*) {
     node->index = -1;
     if (fault.length > 0) {
       complain(t, at, fault);
+    } else if (node->bits > 0) {
+      var like: int32 = find_type(t->prog, 0, t->prog->names.intern(
+        if (node->reading == READ_IEEE) { "f64" } else { "u8" }
+      ));
+      var kinds: int32 = t->prog->types.data[like].kinds;
+      node->index = add_bits(t->prog, node->name, node->bits, node->reading, kinds);
+      t->wheres.push(-1);
+      t->prog->types.data[node->index].unit = t->unit;
+      t->prog->types.data[node->index].at = at;
+      t->prog->types.data[node->index].pub = node->pub;
     } else {
       var form: int32 = if (node->guard < 0) { TYPE_RECORD } else { TYPE_NAMED };
       node->index = add_type(t, form, node->name, at, node->test);
@@ -356,9 +366,9 @@ fn define_alternatives(t: Typing*, node: TypeNode) {
 fn define_types(t: Typing*) {
   for i in 0..t->ast->types.len {
     var node: TypeNode = t->ast->types.data[i];
-    if (node.index >= 0 && node.guard < 0) {
+    if (node.index >= 0 && node.guard < 0 && node.bits == 0) {
       define_record(t, node);
-    } else if (node.index >= 0) {
+    } else if (node.index >= 0 && node.bits == 0) {
       t->prog->types.data[node.index].a = t->ast->guards.data[node.guard].ref;
       define_alternatives(t, node);
     }
@@ -398,7 +408,7 @@ fn size_fields(t: Typing*, node: TypeNode) {
 fn define_sizes(t: Typing*) {
   for i in 0..t->ast->types.len {
     var node: TypeNode = t->ast->types.data[i];
-    if (node.index >= 0 && node.guard < 0) {
+    if (node.index >= 0 && node.guard < 0 && node.bits == 0) {
       size_fields(t, node);
     }
   }
