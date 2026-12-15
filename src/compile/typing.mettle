@@ -247,7 +247,8 @@ fn define_record(t: Typing*, node: TypeNode) {
   for k in 0..node.fields.count {
     var f: ParamNode = t->ast->params.data[node.fields.first + k];
     keys[k] = f.name;
-    var made: RecordField = { name: f.name, guard: field_ref(t, f), owner: node.index, order: f.order };
+    var made: RecordField = { name: f.name, guard: field_ref(t, f), owner: node.index };
+    made.order = f.order;
     made.access = f.access;
     made.reset = f.reset;
     prog->fields.push(made);
