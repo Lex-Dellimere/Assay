@@ -102,8 +102,9 @@ printf("Ten programs, each written the same way in every language. The source is
 printf("[`bench/`](../bench). Each program runs five times and the best wall time counts.\n");
 printf("The start program runs fifty times. Assay runs its check pass in every run.\n\n");
 printf("All times are in milliseconds.\n\n");
-printf("Node compiles the code it runs most to machine code. The other five interpret their\n");
-printf("programs.\n\n");
+printf("Node compiles the code it runs most to machine code. Assay compiles the functions\n");
+printf("that only compute with numbers, which the calls and arithmetic programs are made of.\n");
+printf("The other four interpret their programs.\n\n");
 printf("`assay bench/compare.as > docs/benchmarks.md` writes this page from the project\n");
 printf("folder. It leaves out a language whose command is not installed.\n\n");
 def processor = first_line(fs.read("/proc/cpuinfo").split("model name\t: ")[1]);

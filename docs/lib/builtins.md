@@ -15,6 +15,8 @@ These names are visible in every file. No definition may reuse them.
   `"object"` or `"function"`.
 - `error(message, data)` raises a failure with a message and any value as its data. `data` may
   be left out. `error(e)` raises a caught failure `e` again with its first place and trace.
+- `channel(capacity)` makes a channel that tasks send values through. See
+  [tasks and channels](../reference.md#tasks-and-channels).
 
 ## The text of a value
 

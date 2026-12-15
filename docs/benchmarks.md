@@ -6,15 +6,16 @@ The start program runs fifty times. Assay runs its check pass in every run.
 
 All times are in milliseconds.
 
-Node compiles the code it runs most to machine code. The other five interpret their
-programs.
+Node compiles the code it runs most to machine code. Assay compiles the functions
+that only compute with numbers, which the calls and arithmetic programs are made of.
+The other four interpret their programs.
 
 `assay bench/compare.as > docs/benchmarks.md` writes this page from the project
 folder. It leaves out a language whose command is not installed.
 
 The processor is an AMD Ryzen 7 8845HS w/ Radeon 780M Graphics.
 
-The versions are Assay 0.3.0, Lua 5.4.7, Python 3.13.5, Ruby 3.3.14, Perl 5.40.1 and Node
+The versions are Assay 0.4.0, Lua 5.4.7, Python 3.13.5, Ruby 3.3.14, Perl 5.40.1 and Node
 22.23.4.
 
 ## Start
@@ -25,10 +26,10 @@ Print one line and exit.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [0.34, 0.52, 8.6, 39, 0.96, 17]
+    bar [0.3, 0.53, 8.87, 40, 1, 18]
 ```
 
-Assay 0.34, Lua 0.52, Python 8.6, Ruby 39, Perl 0.96, Node 17.
+Assay 0.3, Lua 0.53, Python 8.87, Ruby 40, Perl 1, Node 18.
 
 ## Calls
 
@@ -38,10 +39,10 @@ Seven million calls that add up to fib(32).
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [107, 88, 169, 197, 604, 35]
+    bar [14, 91, 183, 204, 639, 39]
 ```
 
-Assay 107, Lua 88, Python 169, Ruby 197, Perl 604, Node 35.
+Assay 14, Lua 91, Python 183, Ruby 204, Perl 639, Node 39.
 
 ## Arithmetic
 
@@ -51,10 +52,10 @@ Ten million passes of a loop that adds a remainder.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [62, 50, 269, 178, 352, 28]
+    bar [11, 52, 288, 179, 370, 30]
 ```
 
-Assay 62, Lua 50, Python 269, Ruby 178, Perl 352, Node 28.
+Assay 11, Lua 52, Python 288, Ruby 179, Perl 370, Node 30.
 
 ## Method calls
 
@@ -64,10 +65,10 @@ Six million calls that read a property through self.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [109, 120, 150, 149, 434, 21]
+    bar [113, 127, 155, 158, 446, 22]
 ```
 
-Assay 109, Lua 120, Python 150, Ruby 149, Perl 434, Node 21.
+Assay 113, Lua 127, Python 155, Ruby 158, Perl 446, Node 22.
 
 ## Objects
 
@@ -77,10 +78,10 @@ One and a half million small objects, each used once and dropped.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [91, 177, 191, 221, 561, 20]
+    bar [98, 189, 202, 252, 599, 23]
 ```
 
-Assay 91, Lua 177, Python 191, Ruby 221, Perl 561, Node 20.
+Assay 98, Lua 189, Python 202, Ruby 252, Perl 599, Node 23.
 
 ## Arrays
 
@@ -90,10 +91,10 @@ Push three million numbers, then add them up.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [87, 95, 155, 209, 217, 84]
+    bar [94, 100, 161, 232, 235, 96]
 ```
 
-Assay 87, Lua 95, Python 155, Ruby 209, Perl 217, Node 84.
+Assay 94, Lua 100, Python 161, Ruby 232, Perl 235, Node 96.
 
 ## Maps
 
@@ -103,10 +104,10 @@ Count the words of a line forty thousand times.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [47, 46, 54, 156, 40, 31]
+    bar [52, 53, 64, 176, 44, 34]
 ```
 
-Assay 47, Lua 46, Python 54, Ruby 156, Perl 40, Node 31.
+Assay 52, Lua 53, Python 64, Ruby 176, Perl 44, Node 34.
 
 ## Strings
 
@@ -116,10 +117,10 @@ Build 300000 strings, join them, split the result and change case.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [71, 292, 63, 217, 89, 96]
+    bar [77, 326, 68, 226, 97, 104]
 ```
 
-Assay 71, Lua 292, Python 63, Ruby 217, Perl 89, Node 96.
+Assay 77, Lua 326, Python 68, Ruby 226, Perl 97, Node 104.
 
 ## Sort
 
@@ -129,10 +130,10 @@ Assay 71, Lua 292, Python 63, Ruby 217, Perl 89, Node 96.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [65, 86, 97, 86, 70, 120]
+    bar [72, 94, 110, 95, 83, 144]
 ```
 
-Assay 65, Lua 86, Python 97, Ruby 86, Perl 70, Node 120.
+Assay 72, Lua 94, Python 110, Ruby 95, Perl 83, Node 144.
 
 ## Closures
 
@@ -142,19 +143,18 @@ Make 300000 counters and call each three times.
 xychart-beta
     x-axis [Assay, Lua, Python, Ruby, Perl, Node]
     y-axis "milliseconds"
-    bar [35, 40, 60, 105, 133, 21]
+    bar [41, 45, 68, 116, 141, 23]
 ```
 
-Assay 35, Lua 40, Python 60, Ruby 105, Perl 133, Node 21.
+Assay 41, Lua 45, Python 68, Ruby 116, Perl 141, Node 23.
 
 ## Assay against each language
 
-- Assay is faster than Lua in 7 of 10: start, method calls, objects, arrays, strings, sort and
-  closures. Lua is faster in calls, arithmetic and maps.
-- Assay is faster than Python in 9 of 10: start, calls, arithmetic, method calls, objects,
-  arrays, maps, sort and closures. Python is faster in strings.
+- Assay is faster than Lua in every program.
+- Assay is faster than Python in 9 of 10: start, calls, arithmetic, method calls, objects, arrays,
+  maps, sort and closures. Python is faster in strings.
 - Assay is faster than Ruby in every program.
 - Assay is faster than Perl in 9 of 10: start, calls, arithmetic, method calls, objects, arrays,
   strings, sort and closures. Perl is faster in maps.
-- Assay is faster than Node in 3 of 10: start, strings and sort. Node is faster in calls,
-  arithmetic, method calls, objects, arrays, maps and closures.
+- Assay is faster than Node in 6 of 10: start, calls, arithmetic, arrays, strings and sort. Node
+  is faster in method calls, objects, maps and closures.

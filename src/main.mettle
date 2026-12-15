@@ -18,7 +18,7 @@ import "runtime/value";
 import "runtime/vm";
 import "task/pool";
 
-const VERSION: string = "0.3.0";
+const VERSION: string = "0.4.0";
 const MAX_ARGS: int32 = 256;
 
 struct Options {

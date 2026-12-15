@@ -66,7 +66,7 @@ fn cli_tests() {
   cli("help", "assay -h", "0", "assay -f [-w] FILE...");
   cli("bad_option", "assay --nope x", "2", "cannot use the option --nope");
   cli("missing_file", "assay tests/none.as", "2", "cannot read tests/none.as");
-  cli("version", "assay -v", "0", "assay 0.3.0");
+  cli("version", "assay -v", "0", "assay 0.4.0");
   cli("prompt", "sh -c 'printf \"def x = 20;\\nx + 1\\n\" | {piped} -i'", "0", "21");
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
   cli("native", "sh -c '{piped} tests/native.as {piped}'", "0", "files ran the same both ways");
@@ -86,7 +86,7 @@ fn cli_tests() {
 }
 
 fn project() {
-  mb_package("assay", "0.3.0");
+  mb_package("assay", "0.4.0");
   mb_meta("description", "The Assay scripting language");
   mb_meta("repository", "https://github.com/Lex-Dellimere/Assay");
   mb_import_root("src");
@@ -150,6 +150,8 @@ fn project() {
   program("utf8");
 
   example("counter");
+  example("turnstile");
+  example("workers");
   example("fib");
   example("primes");
   example("shapes");

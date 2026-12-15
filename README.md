@@ -55,17 +55,18 @@ printf("?\n", largest([3, 9, 4]));
 Ten programs ran in six languages on one machine. The times are the best of five runs, in
 milliseconds.
 
-- Printing one line and exiting takes Assay 0.34, Lua 0.52, Perl 0.96, Python 8.6, Node 17
-  and Ruby 39.
-- Making 1.5 million small objects takes Node 20, Assay 91, Lua 177, Python 191, Ruby 221
-  and Perl 561.
-- Sorting 300000 numbers takes Assay 65, Perl 70, Lua 86, Ruby 86, Python 97 and Node 120.
-- Seven million calls take Node 35, Lua 88, Assay 107, Python 169, Ruby 197 and Perl 604.
-- Counting words in a map takes Node 31, Perl 40, Lua 46, Assay 47, Python 54 and Ruby 156.
+- Printing one line and exiting takes Assay 0.3, Lua 0.53, Perl 1, Python 8.87, Node 18 and
+  Ruby 40.
+- Seven million calls take Assay 14, Node 39, Lua 91, Python 183, Ruby 204 and Perl 639.
+- Ten million passes of a loop take Assay 11, Node 30, Lua 52, Ruby 179, Python 288 and
+  Perl 370.
+- Sorting 300000 numbers takes Assay 72, Perl 83, Lua 94, Ruby 95, Python 110 and Node 144.
+- Making 1.5 million small objects takes Node 23, Assay 98, Lua 189, Python 202, Ruby 252
+  and Perl 599.
+- Counting words in a map takes Node 34, Perl 44, Assay 52, Lua 53, Python 64 and Ruby 176.
 
-Assay is faster than Ruby in all ten programs, than Perl and Python in nine each, than Lua in
-seven and than Node in three. [docs/benchmarks.md](docs/benchmarks.md) has every program and
-its times.
+Assay is faster than Lua and Ruby in all ten programs, than Perl and Python in nine each and
+than Node in six. [docs/benchmarks.md](docs/benchmarks.md) has every program and its times.
 
 ## Documentation
 
