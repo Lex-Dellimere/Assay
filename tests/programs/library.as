@@ -57,3 +57,7 @@ assert(len(time.text()) == 20 and time.date()["year"] >= 2024, "Expected the tim
 assert(type(os.args()) == "array", "Expected the arguments as an array")
 assert(type(os.env("PATH")) == "string", "Expected a variable of the environment")
 assert(os.env("ASSAY_NO_SUCH_VARIABLE") == nil, "Expected nil for a variable that is not set")
+
+let far = time.date(1.0e10)
+assert(far["year"] == 2286 and far["month"] == 11 and far["day"] == 20, "Expected a date past 2262")
+assert(time.date(-62000000000)["year"] == 5, "Expected a date in year 5")
