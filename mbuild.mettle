@@ -388,6 +388,14 @@ fn project() {
   failure("style_word", "term.style: 'sparkly' is not a word of a look");
   failure("net_closed", "net.write: the connection is closed");
   failure("no_arm", "no arm of this when is true");
+  failure(
+    "pattern_call",
+    "pattern_call.as:5:16: error: a pattern is a literal, the name of a constant or any"
+  );
+  failure(
+    "pattern_var",
+    "pattern_var.as:5:16: error: a pattern is a literal, the name of a constant or any"
+  );
   failure("pattern_count", "pattern_count.as:4:5: error: expected 2 items, got 3");
   failure("pattern_key", "pattern_key.as:4:14: error: map has no key \"y\"");
   failure("pattern_rest", "pattern_rest.as:3:22: error: expected ']': the name after '...'");

@@ -687,9 +687,12 @@ arm `any, push` and gives `locked`. The first item of the output line is the con
 - `locked` prints as `locked`, and the type `state` holds exactly the strings `"locked"` and
   `"unlocked"`. No name may be an alternative of two choices in one file.
 - `when a, b { p, q -> value }` tests each arm against the subjects in order. A pattern is a
-  literal or the name of a constant, which is compared with `==`, or `any`, which matches
-  everything. `else` stands for `any` for every subject. Each arm gives one pattern for each
-  subject, and a subject that is no name is read once.
+  literal of a number, string, boolean or nil, a number literal with a minus sign, the name of
+  a constant, a constant of another file written `file.name`, or `any`, which matches
+  everything. A literal or a constant is compared with `==`. A call, a sum, a name made by
+  `var` and any other expression is an error at the pattern. `else` stands for `any` for every
+  subject. Each arm gives one pattern for each subject, and a subject that is no name is read
+  once.
 - When every subject has a choice or `bool` for its type, and the arms have no `else`, the
   arms must answer every combination. A combination that no arm answers is an error before
   the program starts that names it, as in `step does not answer unlocked, push`. The type of a

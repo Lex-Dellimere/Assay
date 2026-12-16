@@ -958,6 +958,9 @@ fn leftmost(c: Compiler*, id: int32) -> int32 {
       case Member(m): {
         at = m.target;
       }
+      case Qual(m): {
+        at = m.target;
+      }
       default: {
         return at;
       }
@@ -981,7 +984,88 @@ fn mark_arm(c: Compiler*, arm: ArmNode, at: int32) {
   emit(c, Op.Reach, c->prog->arms.push(mark), 0, at);
 }
 
+fn constant_name(c: Compiler*, name: int32) -> bool {
+  var level = 0;
+  var owner: Local* = find_owner(c, name, &level);
+  return owner == 0 || owner->constant;
+}
+
+fn constant_member(c: Compiler*, m: MemberNode) -> bool {
+  var space: int32 = -1;
+  match (c->ast->nodes.data[m.target]) {
+    case Name(n): {
+      space = n;
+    }
+    default: {
+      return false;
+    }
+  }
+  return own_space(c, space) >= 0;
+}
+
+fn is_pattern(c: Compiler*, id: int32) -> bool {
+  match (c->ast->nodes.data[id]) {
+    case NilLit: {
+      return true;
+    }
+    case TrueLit: {
+      return true;
+    }
+    case FalseLit: {
+      return true;
+    }
+    case IntLit(n): {
+      return true;
+    }
+    case NumLit(n): {
+      return true;
+    }
+    case StrLit(s): {
+      return true;
+    }
+    case Name(name): {
+      return constant_name(c, name);
+    }
+    case Qual(m): {
+      return constant_member(c, m);
+    }
+    case Unary(u): {
+      return u.op == UnOp.UnNeg && is_number_literal(c, u.inner);
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn is_number_literal(c: Compiler*, id: int32) -> bool {
+  match (c->ast->nodes.data[id]) {
+    case IntLit(n): {
+      return true;
+    }
+    case NumLit(n): {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn check_patterns(c: Compiler*, cn: CondNode) {
+  for i in 0..cn.arms.count {
+    var arm: ArmNode = c->ast->arms.data[cn.arms.first + i];
+    for k in 0..cn.subjects.count {
+      var pat: int32 = c->ast->links.data[arm.pats.first + k];
+      if (pat >= 0 && !is_pattern(c, pat)) {
+        report(c, leftmost(c, pat), "a pattern is a literal, the name of a constant or any");
+      }
+    }
+  }
+}
+
 fn compile_cond(c: Compiler*, id: int32, cn: CondNode) {
+  check_patterns(c, cn);
   var at: int32 = place_of(c, id);
   var fs: FuncState* = cur(c);
   var base: int32 = fs->depth;
