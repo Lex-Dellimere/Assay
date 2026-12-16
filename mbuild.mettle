@@ -89,6 +89,9 @@ fn project() {
   mb_test_cmd("fuzz", "sh -c 'python3 tests/fuzz.py build/linux/release/runner 20 9000'");
   mb_test_set("fuzz", "matrix", "release");
   mb_test_set("fuzz", "expect-output", "20 programs, 0 differ");
+  mb_test_cmd("garble", "sh -c 'python3 tests/garble.py build/linux/release/runner 2000 1'");
+  mb_test_set("garble", "matrix", "release");
+  mb_test_set("garble", "expect-output", "2000 scripts, 0 crashed");
   mb_test_cmd("riscv", "sh tests/targets.sh");
   mb_test_set("riscv", "matrix", "release");
   mb_test_cmd("same_as_mettle", "sh tests/same.sh tests/programs/arith.as tests/programs/bytes.as tests/programs/control.as tests/programs/fields.as tests/programs/globals.as tests/programs/logic.as tests/programs/strings.as");
