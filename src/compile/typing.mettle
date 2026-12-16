@@ -3,6 +3,7 @@
 import "std/conv";
 import "../frontend/ast";
 import "bytecode";
+import "../common/diag";
 import "layout";
 import "sizes";
 import "../common/interner";
@@ -14,7 +15,10 @@ import "../common/vec";
 
 export struct KindError {
   at: int32;
+  len: int32;
   msg: string;
+  labels: Vec<Label>;
+  notes: Vec<string>;
 }
 
 // The kinds each GUARD number lets through, in the bits of the kind pass. FIXED_KINDS are
@@ -43,7 +47,7 @@ export struct Typing {
 }
 
 fn complain(t: Typing*, at: int32, msg: string) {
-  t->errors.push({ at: at, msg: msg });
+  t->errors.push({ at: at, len: 1, msg: msg });
 }
 
 fn text_of(t: Typing*, name: int32) -> string = t->prog->names.text(name);

@@ -4,6 +4,7 @@ import "std/mem";
 import "../frontend/ast";
 import "bytecode";
 import "cover";
+import "../common/diag";
 import "../common/interner";
 import "../runtime/natives";
 import "../common/numtext";
@@ -37,6 +38,7 @@ const MAY_SEQUENCE: int32 = MAY_STR | MAY_ARRAY | MAY_MAP;
 const MAX_DEPTH: int32 = 1000;
 const MAX_PASSES: int32 = 8;
 const MAX_HOPS: int32 = 4;
+const MAX_LISTED: int32 = 8;
 
 // An int plus or minus a whole literal up to this is an int. A larger step can round a value
 // near 2^63 out of the range the guard takes.
@@ -110,8 +112,16 @@ struct Infer {
   return "";
 }
 
-// Records a fault at node `id`. Each `?` of `form` takes the next of the four texts.
-@noinline fn fault(s: Infer*, id: int32, form: string, a: string, b: string, c: string, d: string) {
+// A fault at node `id`. Each `?` of `form` takes the next of the four texts.
+@noinline fn make_fault(
+  s: Infer*,
+  id: int32,
+  form: string,
+  a: string,
+  b: string,
+  c: string,
+  d: string
+) -> KindError {
   var parts: string[4] = [a, b, c, d];
   var out: Vec<uint8>;
   var e: KindError;
@@ -125,8 +135,13 @@ struct Infer {
     }
   }
   e.at = place(s->ast->lines.data[id], s->ast->cols.data[id]);
+  e.len = 1;
   e.msg = str_from_bytes((cstring)out.data, (int64)out.len);
-  s->out.errors.push(e);
+  return e;
+}
+
+@noinline fn fault(s: Infer*, id: int32, form: string, a: string, b: string, c: string, d: string) {
+  s->out.errors.push(make_fault(s, id, form, a, b, c, d));
 }
 
 // Reports a fault that names the kind of its operand, when one word says that kind.
@@ -441,6 +456,54 @@ struct Infer {
   return "{n}";
 }
 
+// Moves the fault to the whole of argument `i` of a call that the file itself wrote.
+@noinline fn point_at_arg(s: Infer*, call: CallNode, i: int32, e: KindError*) -> bool {
+  if (call.source != 0 || call.cuts <= 0 || s->ast->sources.len == 0) {
+    return false;
+  }
+  var src: string = s->ast->sources.data[0];
+  var cut: int32 = (call.cuts - 1) * 2 + i * 2;
+  var from: int32 = s->ast->cuts.data[cut];
+  var to: int32 = s->ast->cuts.data[cut + 1];
+  var opens: bool = from > 0 && src[from - 1] == '"';
+  var closes: bool = (int64)to < src.length && src[to] == '"';
+  from = if (opens) { from - 1 } else { from };
+  to = if (closes) { to + 1 } else { to };
+  var line: int32 = 1;
+  var start: int32 = 0;
+  for k in 0..from {
+    if (src[k] == '\n') {
+      line = line + 1;
+      start = k + 1;
+    }
+  }
+  e->at = place(line, from - start + 1);
+  e->len = to - from;
+  return true;
+}
+
+// Labels the parameter in the definition of its function, with its guard when the guard is
+// written on the same line.
+@noinline fn label_param(s: Infer*, param: ParamNode, who: string, asked: string, e: KindError*) {
+  if (param.line < 1) {
+    return;
+  }
+  var len: int32 = (int32)s->prog->names.text(param.name).length;
+  var g: GuardNode = s->ast->guard(param.guard);
+  var text: string = source_line(s->ast->sources.data[0], param.line);
+  var written: bool = g.line == param.line && g.col > param.col;
+  written = written && (int64)(g.col - 1) + asked.length <= text.length;
+  if (written && str_slice(text, (int64)(g.col - 1), asked.length) == asked) {
+    len = g.col + (int32)asked.length - param.col;
+  }
+  var l: Label;
+  l.line = param.line;
+  l.col = param.col;
+  l.len = len;
+  l.text = "{who} takes {asked} here";
+  e->labels.push(l);
+}
+
 // A call by name of the function literal `f` that a let holds. Its argument count and its
 // kind guards are known here, and its result guard gives the kind of the call.
 @noinline fn known_call(s: Infer*, id: int32, call: CallNode, f: FunNode, name: int32) -> int32 {
@@ -478,7 +541,11 @@ struct Infer {
       bad = true;
       if (text.length > 0) {
         var param: string = s->prog->names.text(params[i].name);
-        fault(s, id, "'?' of ? must be ?, not ?", param, who, asked, text);
+        var e: KindError = make_fault(s, id, "'?' of ? must be ?, not ?", param, who, asked, text);
+        if (point_at_arg(s, call, i, &e)) {
+          label_param(s, params[i], who, asked, &e);
+        }
+        s->out.errors.push(e);
       }
     }
   }
@@ -651,12 +718,51 @@ struct Infer {
   for k in 0..cn.subjects.count {
     refs.push(guard_of(s, s->ast->links.data[cn.subjects.first + k], MAX_HOPS));
   }
-  var text: string = missing_case(s->ast, s->prog, cn, refs.data);
+  var all: Vec<string>;
+  missing_cases(s->ast, s->prog, cn, refs.data, &all);
   var who: string = if (s->fname >= 0) { s->prog->names.text(s->fname) } else { "this when" };
-  if (text.length > 0) {
-    fault(s, id, "? does not answer ?", who, text, "", "");
+  if (all.len > 0) {
+    var e: KindError = make_fault(s, id, "? does not answer ?", who, all.data[0], "", "");
+    e.len = when_length(s, id);
+    if (all.len > 1) {
+      e.notes.push(missing_note(&all, cn.subjects.count > 1));
+    }
+    s->out.errors.push(e);
   }
+  all.release();
   refs.release();
+}
+
+// The columns from `when` to the end of its subjects, which the line holds up to the `{`.
+@noinline fn when_length(s: Infer*, id: int32) -> int32 {
+  if (s->ast->sources.len == 0) {
+    return 1;
+  }
+  var text: string = source_line(s->ast->sources.data[0], s->ast->lines.data[id]);
+  var from: int64 = (int64)s->ast->cols.data[id] - 1;
+  if (from < 0 || from + 4 > text.length || str_slice(text, from, 4) != "when") {
+    return 1;
+  }
+  var stop: int64 = from + 4;
+  var at: int64 = stop;
+  while (at < text.length && text[at] != '{' && text[at] != '#') {
+    stop = if (text[at] == ' ') { stop } else { at + 1 };
+    at = at + 1;
+  }
+  return (int32)(stop - from);
+}
+
+// Lists the combinations that no arm answers, at most MAX_LISTED of them.
+@noinline fn missing_note(all: Vec<string>*, several: bool) -> string {
+  var shown: int32 = if (all->len > MAX_LISTED) { MAX_LISTED } else { all->len };
+  var list: string = "";
+  for i in 0..shown {
+    var one: string = if (several) { "({all->data[i]})" } else { all->data[i] };
+    list = if (i == 0) { one } else { "{list}, {one}" };
+  }
+  var more: string = if (all->len > shown) { ", and {all->len - shown} more" } else { "" };
+  var what: string = if (several) { "combinations" } else { "values" };
+  return "no arm answers these {all->len} {what}: {list}{more}";
 }
 
 @noinline fn cond_kind(s: Infer*, id: int32, cn: CondNode) -> int32 {

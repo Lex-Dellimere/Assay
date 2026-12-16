@@ -235,6 +235,34 @@ fn cli_tests() {
   cli("format_no_file", "assay -f", "2", "no file was given to -f");
   cli("format_missing", "assay -f tests/no_such.as", "2", "cannot read tests/no_such.as");
   cli("write_alone", "assay -w examples/clamp.as", "2", "cannot use the option -w without -f");
+  cli("label_shadow", "assay tests/errors/shadow.as", "1", "first defined here");
+  cli("label_suggest", "assay tests/errors/suggest.as", "1", "'total' is defined here");
+  cli("underline_unused", "assay tests/errors/unused_name.as", "1", "^^^^");
+  cli("underline_unchanged", "assay tests/errors/var_unchanged.as", "1", "^^^^^");
+  cli(
+    "label_when_list",
+    "assay tests/errors/when_missing_many.as",
+    "1",
+    "no arm answers these 3 combinations: (locked, push), (unlocked, coin), (unlocked, push)"
+  );
+  cli(
+    "label_when_values",
+    "assay tests/errors/when_missing_values.as",
+    "1",
+    "no arm answers these 2 values: red, amber"
+  );
+  cli("underline_when", "assay tests/errors/when_missing_many.as", "1", "^^^^^^^^^");
+  cli("label_once_arm", "assay tests/errors/once_arms.as", "1", "m is not handed on here");
+  cli(
+    "note_once_arm",
+    "assay tests/errors/once_arm.as",
+    "1",
+    "when no arm matches, m is not handed on"
+  );
+  cli("label_once_twice", "assay tests/errors/once_twice.as", "1", "m is handed on here");
+  cli("label_static_var", "assay tests/errors/static_var.as", "1", "count is a var");
+  cli("label_param", "assay tests/errors/guard_argument.as", "1", "area takes num here");
+  cli("label_param_spawn", "assay tests/errors/spawn_kind.as", "1", "f takes int here");
   cli(
     "stdin",
     "sh -c 'printf \"first\\n\\n\\000x\\r\\nrest\\nof it\" | {piped} tests/programs/stdin.as'",
@@ -364,7 +392,7 @@ fn project() {
   failure("condition", "a condition must be true or false, not 3");
   failure("constant", "cannot assign to 'limit': define it with var to change it");
   failure("fault_not_caught", "index 2 is out of range (0 to 1)");
-  failure("guard_argument", "guard_argument.as:4:5: error: 'h' of area must be num, not");
+  failure("guard_argument", "guard_argument.as:4:9: error: 'h' of area must be num, not");
   failure("guard_by_name", "'n' of root must be nat, not -4");
   failure("guard_result", "the result of describe must be str, not 1");
   failure("record_missing", "the field 'y' of point is missing");
@@ -398,6 +426,8 @@ fn project() {
   failure("when_missing", "step does not answer unlocked, push");
   failure("when_missing_bool", "name does not answer false");
   failure("when_missing_number", "pick does not answer pong");
+  failure("when_missing_many", "step does not answer locked, push");
+  failure("when_missing_values", "go does not answer red");
   failure("when_patterns", "this when has 2 subjects, so each arm needs 2 patterns");
   failure("where_unmet", "where_unmet.as:9:12: error: clamp needs lo <= hi");
   failure("gives_broken", "the result of bump breaks r > n");
@@ -470,7 +500,9 @@ fn project() {
   failure("fixed_var", "the fixed function shifted reads the var count");
   failure("result_type", "the result of back must be nat, not -1");
   failure("once_arm", "this when hands the once value m on in some arms only");
+  failure("once_arms", "this when hands the once value m on in some arms only");
   failure("once_twice", "the once value m is handed on 2 times");
+  failure("once_three", "the once value m is handed on 3 times");
   failure("once_never", "the once value m is never handed on");
   failure("desc_differs", "area differs from tests/errors/desc/bad.asd, which says fn area(w: num");
   failure("desc_hidden", "hidden has no pub 'helper'");
@@ -527,7 +559,7 @@ fn project() {
   failure("suggest_guard", "unknown type 'nmu', did you mean 'num'?");
   failure("type_test", "type_test.as:5:5: error: 'n' of half must be even, not 3");
   failure("type_kind", "'n' of next must be nat, not \"one\"");
-  failure("spawn_kind", "spawn_kind.as:4:16: error: 'n' of f must be int, not \"x\"");
+  failure("spawn_kind", "spawn_kind.as:4:17: error: 'n' of f must be int, not \"x\"");
   failure("type_loop", "the type 'a' is defined by itself");
   failure("deep_layout", "r64 holds records nested more than 64 deep");
   failure("type_inside", "a type must stand at the top level of a file");

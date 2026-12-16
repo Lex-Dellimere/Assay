@@ -120,13 +120,46 @@ fn name_text(c: Compiler*, name: int32) -> string = c->prog->names.text(name);
 // True when the kind pass set `mark` on a node: CALL_PROVEN or RESULT_PROVEN.
 fn proven(c: Compiler*, id: int32, mark: int32) -> bool = (c->kinds[id] & mark) != 0;
 
-@noinline fn report_place(c: Compiler*, at: int32, msg: string) {
+fn start_report(c: Compiler*, at: int32, len: int32, msg: string) -> Report {
+  var u = &c->prog->units.data[c->unit];
+  var r: Report = report_new(u->name, u->src, place_line(at), place_col(at), msg);
+  report_span(&r, len);
+  return r;
+}
+
+@noinline fn report_done(c: Compiler*, r: Report) {
+  var held: Report = r;
   c->errors = c->errors + 1;
   c->abort = true;
   if (c->errors <= MAX_ERRORS) {
-    var u = &c->prog->units.data[c->unit];
-    diag(u->name, u->src, place_line(at), place_col(at), msg);
+    report_print(&held);
+  } else {
+    held.labels.release();
+    held.marks.release();
+    held.notes.release();
   }
+}
+
+@noinline fn report_place(c: Compiler*, at: int32, msg: string) {
+  report_done(c, start_report(c, at, 1, msg));
+}
+
+fn report_len(c: Compiler*, at: int32, len: int32, msg: string) {
+  report_done(c, start_report(c, at, len, msg));
+}
+
+fn report_kind(c: Compiler*, e: KindError) {
+  var r: Report = start_report(c, e.at, e.len, e.msg);
+  r.labels = e.labels;
+  r.notes = e.notes;
+  report_done(c, r);
+}
+
+fn report_touch(c: Compiler*, e: TouchError) {
+  var r: Report = start_report(c, e.at, e.len, e.msg);
+  r.labels = e.labels;
+  r.notes = e.notes;
+  report_done(c, r);
 }
 
 fn report(c: Compiler*, id: int32, msg: string) {
@@ -140,9 +173,9 @@ fn near_members(near: Near*, prog: Program*, module: int32) {
   }
 }
 
-// The end of a message that names the visible name closest to `name`. `words` holds more
-// names that count, with one space between them.
-fn nearest(c: Compiler*, name: int32, words: string) -> string {
+// The visible name closest to `name`. `words` holds more names that count, with one space
+// between them.
+fn nearest(c: Compiler*, name: int32, words: string) -> Near {
   var near: Near = near_new(name_text(c, name));
   for level in 0..c->funcs.len {
     var fs: FuncState* = c->funcs.data[level];
@@ -157,16 +190,40 @@ fn nearest(c: Compiler*, name: int32, words: string) -> string {
     near_members(&near, c->prog, c->module);
   }
   near_words(&near, words);
-  return near_hint(&near);
+  return near;
+}
+
+// The definition of the visible name with the text `text` that this file wrote, or null.
+fn find_written(c: Compiler*, text: string) -> Local* {
+  var at: int32 = c->funcs.len - 1;
+  while (at >= 0) {
+    var fs: FuncState* = c->funcs.data[at];
+    for i in 0..fs->locals.len {
+      var l: Local* = &fs->locals.data[i];
+      if (l->name >= 0 && l->line > 0 && name_text(c, l->name) == text) {
+        return l;
+      }
+    }
+    at = at - 1;
+  }
+  return 0;
 }
 
 @noinline fn unresolved(c: Compiler*, id: int32, name: int32) {
-  var instead: string = borrowed_word(name_text(c, name));
+  var text: string = name_text(c, name);
+  var len: int32 = (int32)text.length;
+  var instead: string = borrowed_word(text);
   if (instead.length > 0) {
-    report(c, id, "Assay has no '{name_text(c, name)}': write {instead}");
-  } else {
-    report(c, id, "unknown name '{name_text(c, name)}'{nearest(c, name, "")}");
+    report_len(c, place_of(c, id), len, "Assay has no '{text}': write {instead}");
+    return;
   }
+  var near: Near = nearest(c, name, "");
+  var r: Report = start_report(c, place_of(c, id), len, "unknown name '{text}'{near_hint(&near)}");
+  var def: Local* = if (near.best.length > 0) { find_written(c, near.best) } else { 0 };
+  if (def != 0) {
+    report_label(&r, def->line, def->col, (int32)near.best.length, "'{near.best}' is defined here");
+  }
+  report_done(c, r);
 }
 
 fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
@@ -320,7 +377,17 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
   if (name >= 0) {
     var seen: Local* = find_owner(c, name, &level);
     if (seen != 0) {
-      report_place(c, at, "'{name_text(c, name)}' is already defined on line {seen->line}");
+      var len: int32 = (int32)name_text(c, name).length;
+      var r: Report = start_report(
+        c,
+        at,
+        len,
+        "'{name_text(c, name)}' is already defined on line {seen->line}"
+      );
+      if (seen->line > 0) {
+        report_label(&r, seen->line, seen->col, len, "first defined here");
+      }
+      report_done(c, r);
     } else if (is_builtin(c, name)) {
       report_place(c, at, "'{name_text(c, name)}' is the name of a built in function");
     } else if (find_type(c->prog, c->first_type, name) >= 0) {
@@ -1152,7 +1219,8 @@ fn open_scope(fs: FuncState*) -> int32 {
     }
     var fine: bool = !l.watched || (l.used && (l.constant || moves));
     if (!fine && str_contains(name_text(c, l.name), "#") == 0) {
-      report_place(c, place(l.line, l.col), "'{name_text(c, l.name)}' {what}");
+      var len: int32 = (int32)name_text(c, l.name).length;
+      report_len(c, place(l.line, l.col), len, "'{name_text(c, l.name)}' {what}");
     }
   }
   c->abort = false;
@@ -2669,20 +2737,20 @@ fn compile_parsed(
   c.first_type = if (keep) { prog->session_types } else { own };
   var typing: Typing = resolve_types(&ast, prog, unit, c.first_type, !expand);
   for i in 0..typing.errors.len {
-    report_place(&c, typing.errors.data[i].at, typing.errors.data[i].msg);
+    report_kind(&c, typing.errors.data[i]);
   }
   var found: Kinds = infer(&ast, prog, c.module, keep);
   c.kinds = found.kinds;
   for i in 0..found.errors.len {
-    report_place(&c, found.errors.data[i].at, found.errors.data[i].msg);
+    report_kind(&c, found.errors.data[i]);
   }
   var touched: Touches = touches(&ast, prog, unit);
   for i in 0..touched.errors.len {
-    report_place(&c, touched.errors.data[i].at, touched.errors.data[i].msg);
+    report_touch(&c, touched.errors.data[i]);
   }
   var unheld: Vec<TouchError> = check_once(&ast, prog);
   for i in 0..unheld.len {
-    report_place(&c, unheld.data[i].at, unheld.data[i].msg);
+    report_touch(&c, unheld.data[i]);
   }
   var unfixed: Vec<FixError> = check_fixed(&ast, prog);
   for i in 0..unfixed.len {

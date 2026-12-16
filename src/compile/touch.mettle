@@ -1,6 +1,7 @@
 // what each definition of the top level touches through the names it reads
 import "../frontend/ast";
 import "bytecode";
+import "../common/diag";
 import "../common/vec";
 import "../runtime/value";
 
@@ -9,7 +10,10 @@ export const TOUCH_WORLD: int32 = 2;
 
 export struct TouchError {
   at: int32;
+  len: int32;
   msg: string;
+  labels: Vec<Label>;
+  notes: Vec<string>;
 }
 
 // bits and why hold for each binding of the top level what it touches and the name that does
@@ -27,6 +31,7 @@ struct Touch {
   out: Touches;
   inits: Vec<int32>;
   vars: Vec<bool>;
+  places: Vec<int32>;
   edges: Vec<Pair>;
   owner: int32;
 }
@@ -219,6 +224,7 @@ fn add_binding(t: Touch*, b: BindingNode) {
   t->out.why.push(b.name);
   t->inits.push(b.init);
   t->vars.push(!b.constant);
+  t->places.push(place(b.line, b.col));
 }
 
 fn collect(t: Touch*) {
@@ -273,6 +279,31 @@ fn reason(t: Touch*, at: int32) -> string {
     else { "reaches the world with {name}{tail}" };
 }
 
+// labels the definition of the var that the touch of the binding `at` came from
+fn label_var(t: Touch*, at: int32, e: TouchError*) {
+  if ((t->out.bits.data[at] & TOUCH_VAR) == 0) {
+    return;
+  }
+  var cause: int32 = t->out.why.data[at];
+  var next: int32 = binding_of(t, cause);
+  var steps = 0;
+  while (next >= 0 && !t->vars.data[next] && steps < 16) {
+    cause = t->out.why.data[next];
+    next = binding_of(t, cause);
+    steps = steps + 1;
+  }
+  if (next < 0) {
+    return;
+  }
+  var name: string = t->prog->names.text(cause);
+  var l: Label;
+  l.line = place_line(t->places.data[next]);
+  l.col = place_col(t->places.data[next]);
+  l.len = (int32)name.length;
+  l.text = "{name} is a var";
+  e->labels.push(l);
+}
+
 fn judge(t: Touch*, b: BindingNode) {
   if (b.timing == BIND_LET || b.name < 0) {
     return;
@@ -285,7 +316,9 @@ fn judge(t: Touch*, b: BindingNode) {
     else if (b.timing == BIND_LAZY) { "lazy" } else { "macro" };
   var name: string = t->prog->names.text(b.name);
   var msg: string = "the {word} {name} {reason(t, at)}, and a {word} touches nothing";
-  t->out.errors.push({ at: place(b.line, b.col), msg: msg });
+  var e: TouchError = { at: place(b.line, b.col), len: (int32)name.length, msg: msg };
+  label_var(t, at, &e);
+  t->out.errors.push(e);
 }
 
 fn judge_all(t: Touch*) {
@@ -317,6 +350,7 @@ export fn touches(ast: Ast*, prog: Program*, unit: int32) -> Touches {
   judge_all(t);
   t->inits.release();
   t->vars.release();
+  t->places.release();
   t->edges.release();
   return state.out;
 }
@@ -363,6 +397,7 @@ export fn macro_reach(ast: Ast*, prog: Program*, unit: int32) -> Vec<int32> {
   work.release();
   t->inits.release();
   t->vars.release();
+  t->places.release();
   t->edges.release();
   return out;
 }

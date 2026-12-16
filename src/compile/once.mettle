@@ -2,6 +2,7 @@
 import "../frontend/ast";
 import "bytecode";
 import "touch";
+import "../common/diag";
 import "../common/vec";
 import "../runtime/value";
 
@@ -12,12 +13,14 @@ struct Held {
   loops: int32;
   depth: int32;
   fun: int32;
+  tail: int32;
 }
 
 struct Once {
   ast: Ast*;
   prog: Program*;
   held: Vec<Held>;
+  hands: Vec<Pair>;
   errors: Vec<TouchError>;
   funs: Vec<int32>;
   inits: Vec<int32>;
@@ -33,7 +36,51 @@ fn text_of(o: Once*, name: int32) -> string = o->prog->names.text(name);
 fn at_node(o: Once*, id: int32) -> int32 = place(o->ast->lines.data[id], o->ast->cols.data[id]);
 
 fn complain(o: Once*, at: int32, msg: string) {
-  o->errors.push({ at: at, msg: msg });
+  o->errors.push({ at: at, len: 1, msg: msg });
+}
+
+fn label_at(e: TouchError*, at: int32, len: int32, text: string) {
+  var l: Label;
+  l.line = place_line(at);
+  l.col = place_col(at);
+  l.len = len;
+  l.text = text;
+  e->labels.push(l);
+}
+
+// the node at the left end of an expression, where its text starts
+fn lead(o: Once*, id: int32) -> int32 {
+  match (o->ast->nodes.data[id]) {
+    case Call(c): {
+      return lead(o, c.callee);
+    }
+    case Binary(b): {
+      return lead(o, b.lhs);
+    }
+    case Member(m): {
+      return lead(o, m.target);
+    }
+    case Index(p): {
+      return lead(o, p.a);
+    }
+    case Assign(a): {
+      return lead(o, a.dest);
+    }
+    default: {
+      return id;
+    }
+  }
+}
+
+fn width_of(o: Once*, id: int32) -> int32 {
+  match (o->ast->nodes.data[id]) {
+    case Name(name): {
+      return (int32)text_of(o, name).length;
+    }
+    default: {
+      return 1;
+    }
+  }
 }
 
 fn is_once(o: Once*, ref: int32) -> bool {
@@ -116,6 +163,8 @@ fn hand(o: Once*, at: int32, h: int32) {
     complain(o, at, "hands the once value {text_of(o, held->name)} on inside a loop");
   }
   held->count = held->count + 1;
+  o->hands.push({ a: at, b: held->tail });
+  held->tail = o->hands.len - 1;
 }
 
 fn call(o: Once*, id: int32, c: CallNode) {
@@ -137,61 +186,124 @@ fn call(o: Once*, id: int32, c: CallNode) {
   }
 }
 
+// the count and the last hand of each held value, two numbers each
 fn snapshot(o: Once*) -> Vec<int32> {
   var out: Vec<int32>;
   for i in 0..o->held.len {
     out.push(o->held.data[i].count);
+    out.push(o->held.data[i].tail);
   }
   return out;
 }
 
-fn restore(o: Once*, counts: Vec<int32>*) {
-  for i in 0..counts->len {
-    o->held.data[i].count = counts->data[i];
+fn restore(o: Once*, saved: Vec<int32>*) {
+  for i in 0..saved->len / 2 {
+    o->held.data[i].count = saved->data[i * 2];
+    o->held.data[i].tail = saved->data[i * 2 + 1];
   }
+}
+
+// where an arm starts: its test, or its body for an else
+fn arm_start(o: Once*, arm: ArmNode) -> int32 {
+  return lead(o, if (arm.check >= 0) { arm.check } else { arm.body });
+}
+
+struct Paths {
+  before: Vec<int32>;
+  arms: Vec<int32>;
+  live: Vec<bool>;
+  has_else: bool;
+  open: bool;
+}
+
+fn arm_count(paths: Paths*, arm: int32, held: int32) -> int32 {
+  return paths->arms.data[arm * paths->before.len + held * 2];
+}
+
+// a value that some arms of a when hand on and others do not, with a label on each arm that
+// does not
+fn differs(o: Once*, id: int32, cn: CondNode, paths: Paths*, held: int32) {
+  var name: string = text_of(o, o->held.data[held].name);
+  var msg: string = "this when hands the once value {name} on in some arms only";
+  var e: TouchError = { at: at_node(o, id), len: 4, msg: msg };
+  var handed = false;
+  for i in 0..cn.arms.count {
+    var arm: ArmNode = o->ast->arms.data[cn.arms.first + i];
+    var count: int32 = arm_count(paths, i, held);
+    handed = handed || (paths->live.data[i] && count != paths->before.data[held * 2]);
+    if (paths->live.data[i] && count == paths->before.data[held * 2]) {
+      var node: int32 = arm_start(o, arm);
+      label_at(&e, at_node(o, node), width_of(o, node), "{name} is not handed on here");
+    }
+  }
+  if (!paths->has_else && handed) {
+    e.notes.push("when no arm matches, {name} is not handed on");
+  }
+  o->errors.push(e);
+}
+
+// the counts that go on past a when: those of its first path, with a value that the paths
+// disagree on counted as handed on once after the error
+fn join(o: Once*, id: int32, cn: CondNode, paths: Paths*) -> Vec<int32> {
+  var after: Vec<int32>;
+  var first = true;
+  paths->open = false;
+  for i in 0..cn.arms.count {
+    if (paths->live.data[i] && first) {
+      first = false;
+      paths->open = true;
+      for k in 0..paths->before.len {
+        after.push(paths->arms.data[i * paths->before.len + k]);
+      }
+    }
+  }
+  if (!paths->has_else && first) {
+    first = false;
+    paths->open = true;
+    for k in 0..paths->before.len {
+      after.push(paths->before.data[k]);
+    }
+  }
+  var tracked: int32 = if (paths->open) { paths->before.len / 2 } else { 0 };
+  for h in 0..tracked {
+    var same = true;
+    for i in 0..cn.arms.count {
+      same = same && (!paths->live.data[i] || arm_count(paths, i, h) == after.data[h * 2]);
+    }
+    same = same && (paths->has_else || paths->before.data[h * 2] == after.data[h * 2]);
+    if (!same) {
+      differs(o, id, cn, paths, h);
+      after.data[h * 2] = 1;
+    }
+  }
+  return after;
 }
 
 // every arm of a when that goes on past it must hand on the same once values
 fn cond(o: Once*, id: int32, cn: CondNode) {
-  var before: Vec<int32> = snapshot(o);
-  var after: Vec<int32>;
-  var has_else = false;
-  var first = true;
+  var paths: Paths;
+  paths.before = snapshot(o);
   for i in 0..cn.arms.count {
     var arm: ArmNode = o->ast->arms.data[cn.arms.first + i];
-    restore(o, &before);
+    restore(o, &paths.before);
     o->ended = false;
     walk(o, arm.check);
     walk(o, arm.body);
-    has_else = has_else || arm.check < 0;
+    paths.has_else = paths.has_else || arm.check < 0;
     var now: Vec<int32> = snapshot(o);
-    if (!o->ended && first) {
-      after = now;
-      first = false;
-    } else if (!o->ended) {
-      differs(o, id, &after, &now);
+    for k in 0..paths.before.len {
+      paths.arms.push(now.data[k]);
     }
+    paths.live.push(!o->ended);
+    now.release();
   }
-  if (!has_else && first) {
-    after = before;
-    first = false;
-  } else if (!has_else) {
-    differs(o, id, &after, &before);
-  }
-  o->ended = first;
-  restore(o, if (first) { &before } else { &after });
-}
-
-// after one error a when counts as handing the value on so that the block says nothing more
-fn differs(o: Once*, id: int32, a: Vec<int32>*, b: Vec<int32>*) {
-  for i in 0..a->len {
-    if (a->data[i] != b->data[i]) {
-      var name: string = text_of(o, o->held.data[i].name);
-      complain(o, at_node(o, id), "this when hands the once value {name} on in some arms only");
-      a->data[i] = 1;
-      b->data[i] = 1;
-    }
-  }
+  var after: Vec<int32> = join(o, id, cn, &paths);
+  o->ended = !paths.open;
+  restore(o, if (paths.open) { &after } else { &paths.before });
+  after.release();
+  paths.before.release();
+  paths.arms.release();
+  paths.live.release();
 }
 
 fn leave(o: Once*, mark: int32) {
@@ -201,10 +313,30 @@ fn leave(o: Once*, mark: int32) {
     if (h.count == 0) {
       complain(o, h.at, "the once value {name} is never handed on");
     } else if (h.count > 1) {
-      complain(o, h.at, "the once value {name} is handed on {h.count} times");
+      var msg: string = "the once value {name} is handed on {h.count} times";
+      var e: TouchError = { at: h.at, len: (int32)name.length, msg: msg };
+      label_hands(o, h, &e);
+      o->errors.push(e);
     }
     o->held.len = o->held.len - 1;
   }
+}
+
+// a label on each place that handed the value on, in the order of the text
+fn label_hands(o: Once*, h: Held, e: TouchError*) {
+  var places: Vec<int32>;
+  var at: int32 = h.tail;
+  while (at >= 0) {
+    places.push(o->hands.data[at].a);
+    at = o->hands.data[at].b;
+  }
+  var len: int32 = (int32)text_of(o, h.name).length;
+  var k: int32 = places.len;
+  while (k > 0) {
+    k = k - 1;
+    label_at(e, places.data[k], len, "{text_of(o, h.name)} is handed on here");
+  }
+  places.release();
 }
 
 fn define(o: Once*, bindings: Span) {
@@ -213,6 +345,7 @@ fn define(o: Once*, bindings: Span) {
     walk(o, b.init);
     if (b.name >= 0 && makes_once(o, b.init)) {
       var made: Held = { name: b.name, at: place(b.line, b.col), count: 0, loops: o->loops };
+      made.tail = -1;
       made.depth = o->depth;
       made.fun = o->fun;
       o->held.push(made);

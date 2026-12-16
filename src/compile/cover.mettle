@@ -188,24 +188,37 @@ fn split(n: int32, sizes: Vec<int32>*, digits: int32*) {
   }
 }
 
-// The first combination of the values of the subjects, with the type `refs[k]` each, that no
-// arm of the when answers, as the names of its values. "" when each is answered or the
-// subjects are not all choices or bool.
-export fn missing_case(a: Ast*, p: Program*, cn: CondNode, refs: int32*) -> string {
+// Each combination of the values of the subjects, with the type `refs[k]` each, that no arm of
+// the when answers, as the names of its values, first the one that comes first. Nothing is
+// added when each is answered or the subjects are not all choices or bool.
+export fn missing_cases(
+  a: Ast*,
+  p: Program*,
+  cn: CondNode,
+  refs: int32*,
+  out: Vec<string>*
+) {
   var sizes: Vec<int32>;
   var pats: Vec<int32>;
   var digits: int32[8];
-  var found: string = "";
   var total: int32 = sizes_of(p, cn, refs, &sizes);
   if (total > 0 && arm_patterns(a, p, cn, refs, &pats)) {
     for n in 0..total {
       split(n, &sizes, &digits[0]);
-      if (found.length == 0 && !answered(&pats, cn.arms.count, sizes.len, &digits[0])) {
-        found = name_combination(p, refs, &digits[0], sizes.len);
+      if (!answered(&pats, cn.arms.count, sizes.len, &digits[0])) {
+        out->push(name_combination(p, refs, &digits[0], sizes.len));
       }
     }
   }
   sizes.release();
   pats.release();
+}
+
+// The first combination of `missing_cases`, or "" when there is none.
+export fn missing_case(a: Ast*, p: Program*, cn: CondNode, refs: int32*) -> string {
+  var all: Vec<string>;
+  missing_cases(a, p, cn, refs, &all);
+  var found: string = if (all.len > 0) { all.data[0] } else { "" };
+  all.release();
   return found;
 }
