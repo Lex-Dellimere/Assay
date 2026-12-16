@@ -16,9 +16,11 @@ string as it was. Indexes count bytes from 0.
 - `s.split(sep)` returns the pieces between each `sep`, with empty pieces kept. With `""` it
   returns one string for each byte. With no argument it splits at each run of white space and
   drops empty pieces.
-- `s.trim()` drops white space at both ends. White space is a space, a tab, a newline and a
-  carriage return.
-- `s.upper()` and `s.lower()` change the letters a to z and leave every other byte as it is.
+- `s.trim()` drops white space at both ends. White space is a space, a tab, a newline, a
+  vertical tab, a form feed and a carriage return.
+- `s.upper()` and `s.lower()` change ASCII letters only: the letters a to z and A to Z. They
+  leave every other byte as it is, so the letters of other scripts and the letters with accents
+  keep their case.
 - `s.repeat(n)` joins `n` copies. `n` is a whole number from 0 up. The empty string repeated
   any number of times is the empty string.
 - `s.replace(old, new)` replaces each `old` from left to right. `old` cannot be empty.

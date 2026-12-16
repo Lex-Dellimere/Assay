@@ -127,7 +127,7 @@ fn text_ends(c: NativeCall*) -> bool {
   return true;
 }
 
-fn is_gap(b: uint8) -> bool = b == ' ' || b == '\t' || b == '\n' || b == '\r';
+fn is_gap(b: uint8) -> bool = b == ' ' || (b >= '\t' && b <= '\r');
 
 fn split_words(c: NativeCall*, text: string, out: int32) {
   var n: int64 = (int64)text.length;

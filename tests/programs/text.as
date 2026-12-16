@@ -48,6 +48,18 @@ assert(type("") == "string" and len("") == 0, "Expected the empty string to be a
 assert("ab" + "c" == "abc" and len("ab" + "c") == 3, "Expected a joined string")
 assert(str(12.5) + "%" == "12.5%", "Expected str to make text of a number")
 
+assert("\x0b\x0c hi \x0b\x0c".trim() == "hi", "Expected trim to drop VT and FF")
+assert(
+    str("a\x0bb\x0cc d".split()) == "[\"a\", \"b\", \"c\", \"d\"]",
+    "Expected split to cut at a vertical tab and a form feed"
+)
+assert("\x0b\x0c".trim() == "" and len("\x0b\x0c".split()) == 0, "Expected VT and FF to vanish")
+assert("\xc2\xa0".trim() == "\xc2\xa0", "Expected a no break space to stay")
+assert(
+    "\xc3\xa9a".upper() == "\xc3\xa9A" and "\xc3\x89A".lower() == "\xc3\x89a",
+    "Expected case changes of ASCII letters only"
+)
+
 assert("".repeat(2147483647) == "" and "".repeat(1000000000000) == "", "Expected an empty repeat")
 assert("ab".repeat(1000) == "ab".repeat(500) + "ab".repeat(500), "Expected a long repeat to join")
 assert("abc".repeat(1) == "abc" and "x".repeat(5) == "xxxxx", "Expected short repeats")
