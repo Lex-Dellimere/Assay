@@ -930,7 +930,10 @@ fn invariant(e: Emit*, head: int32) {
   }
   var st: Step* = &e->f->steps.data[head];
   var counter: string = if (st->op == OP_REPEAT) { cr(e, head) } else { ci(e, head) };
-  var all: string = if (st->op == OP_FOR) { "{counter} >= {cf(e, head)}" } else { "{counter} >= 0" };
+  var all: string = "{counter} >= 0";
+  if (st->op == OP_FOR) {
+    all = "{counter} >= {cf(e, head)}";
+  }
   if (st->op == OP_EACH && st->kb % 8 == 0 && st->kb <= 56) {
     all = "{all} && {counter} <= {cn(e, head)} && {counter} % {st->kb / 8} == 0";
   }

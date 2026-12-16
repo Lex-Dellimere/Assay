@@ -124,7 +124,7 @@ Every claim in this document rests on one of these checks, and each check is in 
   same. The build must give no warning from Mettle. The same programs are built for riscv64
   and run under qemu.
 - A fuzzer in `tools/fuzz.py` writes random programs, compares the interpreter with the build,
-  and compares both with its own evaluator. Its first 2 000 programs found nine faults: seven
+  and compares both with its own evaluator. Its runs found nine faults: seven
   in the Mettle writer, one in the folding of constants and one in the facts pass, which ran
   without end on a name copied to itself. One of the seven gave a wrong answer in the built
   program: a table row whose second test never holds was written as a plain `if` and `else`,
