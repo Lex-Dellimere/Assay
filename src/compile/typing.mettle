@@ -7,6 +7,8 @@ import "layout";
 import "sizes";
 import "../common/interner";
 import "../common/near";
+import "../common/numtext";
+import "../runtime/holds";
 import "../runtime/value";
 import "../common/vec";
 
@@ -387,6 +389,44 @@ fn define_types(t: Typing*) {
       var d: TypeDef* = &t->prog->types.data[i];
       complain(t, d->at, "the type '{text_of(t, d->name)}' is defined by itself");
       d->a = GUARD_ANY;
+    }
+  }
+}
+
+fn leaf_of(t: Typing*, ref: int32) -> int32 {
+  var base: int32 = base_of(t->prog, ref);
+  if (base >= 0 && t->prog->types.data[base].form == TYPE_LEAF) {
+    return base;
+  }
+  return -1;
+}
+
+fn leaf_fits(t: Typing*, leaf: int32, x: float64) -> bool {
+  var s: Step = t->prog->steps.data[t->prog->layouts.data[t->prog->types.data[leaf].layout].first];
+  if (s.float) {
+    return if (s.width == 32) { (float64)(float32)x == x } else { x == x };
+  }
+  return is_whole(x) && x >= leaf_min(s) && x <= leaf_max(s);
+}
+
+fn check_alternatives(t: Typing*) {
+  for i in 0..t->ast->types.len {
+    var node: TypeNode = t->ast->types.data[i];
+    if (node.index >= 0 && node.guard >= 0 && node.alts.count > 0) {
+      var ref: int32 = t->ast->guards.data[node.guard].ref;
+      var leaf: int32 = leaf_of(t, ref);
+      var d: TypeDef = t->prog->types.data[node.index];
+      for k in 0..node.alts.count {
+        var alt: AltNode = t->ast->alts.data[node.alts.first + k];
+        var number: float64 = t->prog->alternatives.data[d.alts + k].number;
+        if (leaf >= 0 && !leaf_fits(t, leaf, number)) {
+          var who: string = text_of(t, alt.name);
+          var held: string = text_of(t, t->prog->types.data[type_at(ref)].name);
+          var shown: string = num_text(number);
+          var msg: string = "the alternative {who} holds {shown}, which {held} cannot hold";
+          complain(t, place(alt.line, alt.col), msg);
+        }
+      }
     }
   }
 }
@@ -1071,6 +1111,7 @@ export fn resolve_types(
     resolve(t, gi);
   }
   define_types(t);
+  check_alternatives(t);
   define_sizes(t);
   settle(t);
   check_items(t);

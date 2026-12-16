@@ -730,6 +730,8 @@ alternative, so the decode fails and `catch` gives its data, `range`.
 - The word `as` and the type after it are required. The choice is that type narrowed by the
   test that `it` is the number of an alternative, so it has the layout of that type and may
   be a field of a record.
+- A number that the type after `as` cannot hold is an error before the program starts, as in
+  `the alternative a holds 2147483648, which i32 cannot hold`.
 - Decoding bytes that hold no alternative fails with the data `"range"`.
 - The items of an array with a size, as in `[T; n]`, cannot have a type with a test of its
   own, so a choice is not such an item type.

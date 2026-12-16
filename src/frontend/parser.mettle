@@ -2402,8 +2402,9 @@ fn parse_alt_value(p: Parser*, node: Node*, number: float64*) -> bool {
   var t: Token = p->cur;
   var sign: float64 = if (minus) { -1.0 } else { 1.0 };
   if (accept(p, Tk.TInt)) {
-    *node = Node.IntLit(if (minus) { -t.value } else { t.value });
-    *number = sign * (float64)t.value;
+    var whole: int32 = if (minus) { -t.value } else { t.value };
+    *node = Node.IntLit(whole);
+    *number = (float64)whole;
   } else if (accept(p, Tk.TNum)) {
     *node = Node.NumLit(sign * t.real);
     *number = sign * t.real;
