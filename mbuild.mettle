@@ -334,7 +334,7 @@ fn project() {
   failure("add_string_number", "cannot add string and number");
   failure("assert_failed", "error: Expected 2 to equal 3");
   failure("assign_call", "cannot assign to this expression");
-  failure("bad_argument", "string.repeat: argument 1 must be a number, not string");
+  failure("bad_argument", "string.repeat: argument 1 must be a whole number, not string");
   failure("compare_function", "cannot compare function and number");
   failure("use_cycle", "cycle/a.as -> tests/errors/cycle/b.as -> tests/errors/cycle/a.as");
   failure("use_missing", "cannot read tests/errors/not_there.as for this use");
@@ -364,6 +364,7 @@ fn project() {
   failure("region_escape", "an array made in gc.region is still held after the region ends");
   failure("chain_deep", "this expression is nested too deeply");
   failure("default_later", "this default reads 'b', which gets its value after it");
+  failure("count_fraction", "string.repeat: argument 1 must be a whole number, not number");
   failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
   failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
   failure("index_range", "index 5 is out of range (0 to 1)");

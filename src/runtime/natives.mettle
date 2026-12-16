@@ -199,10 +199,12 @@ export fn has_arg(c: NativeCall*, i: int32) -> bool = i < c->argc && !is_nil(c->
     *out = fallback;
     return true;
   }
-  if (i >= c->argc || !is_num(c->args[i])) {
-    return wrong(c, i, "a number");
+  if (i >= c->argc || !is_num(c->args[i]) || !is_whole(as_num(c->args[i]))) {
+    return wrong(c, i, "a whole number");
   }
-  *out = to_i32(c->args[i]);
+  var x: float64 = as_num(c->args[i]);
+  var most: float64 = 2147483647.0;
+  *out = if (x > most) { 2147483647 } else if (x < -most) { -2147483647 } else { (int32)x };
   return true;
 }
 

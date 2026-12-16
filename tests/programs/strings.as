@@ -52,3 +52,6 @@ var i = 0
 var built = ""
 for i < 100 { built = built + "ab"; i += 1 }
 assert(len(built) == 200, "Expected repeated joins to grow the string")
+
+assert("abcde".slice(2147483648) == "", "Expected a start past the end to give nothing")
+assert("abcde".slice(5000000000, 2) == "", "Expected a huge start to stay past the end")
