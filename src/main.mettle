@@ -26,6 +26,8 @@ import "task/pool";
 
 const VERSION: string = "0.4.0";
 const MAX_ARGS: int32 = 256;
+const MAX_FUEL: int64 = 9223372036854775807;
+const MAX_MEGABYTES: int64 = 1048576;
 
 struct Options {
   code: string;
@@ -78,7 +80,7 @@ fn apply_limits(vm: Vm*, o: Options*) {
     vm->native = false;
   }
   if (o->megabytes > 0) {
-    vm->heap.max_bytes = if (o->megabytes > 8388608) { NO_LIMIT } else { o->megabytes * 1048576 };
+    vm->heap.max_bytes = o->megabytes * 1048576;
   }
   if (o->depth > 0 && o->depth < (int64)DEFAULT_DEPTH) {
     vm->max_frames = (int32)o->depth;
@@ -236,10 +238,13 @@ fn format_file(path: string, write: bool) -> int32 {
   }
 }
 
-// Reads the number after a limit option. Returns false when it is not a whole number above 0.
-fn limit_value(text: string, out: int64*) -> bool {
+fn limit_value(text: string, max: int64, out: int64*) -> bool {
   *out = str_to_i64_or(text, 0);
-  return *out > 0;
+  return *out >= 1 && *out <= max;
+}
+
+fn limit_error(name: string, max: int64) -> int32 {
+  return usage_error("{name} takes a whole number from 1 to {max}");
 }
 
 fn run_mettle(words: string[]) -> int32 {
@@ -380,11 +385,20 @@ fn run_main() -> int32 {
       o.has_code = true;
       i = i + 1;
       break;
-    } else if (a == "--fuel" && limit_value(value, &o.fuel)) {
+    } else if (a == "--fuel") {
+      if (!limit_value(value, MAX_FUEL, &o.fuel)) {
+        return limit_error(a, MAX_FUEL);
+      }
       i = i + 1;
-    } else if (a == "--memory" && limit_value(value, &o.megabytes)) {
+    } else if (a == "--memory") {
+      if (!limit_value(value, MAX_MEGABYTES, &o.megabytes)) {
+        return limit_error(a, MAX_MEGABYTES);
+      }
       i = i + 1;
-    } else if (a == "--depth" && limit_value(value, &o.depth)) {
+    } else if (a == "--depth") {
+      if (!limit_value(value, (int64)DEFAULT_DEPTH, &o.depth)) {
+        return limit_error(a, (int64)DEFAULT_DEPTH);
+      }
       i = i + 1;
     } else {
       return usage_error("cannot use the option {a} this way");

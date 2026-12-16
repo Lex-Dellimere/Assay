@@ -510,6 +510,10 @@ fn combinations(h: Heap*, lists: int32*, argc: int32) -> int64 {
   return total;
 }
 
+fn check_frames(ck: Checker*) -> int32 {
+  return if (ck->depth < CHECK_DEPTH) { ck->depth } else { CHECK_DEPTH };
+}
+
 // Calls `f` with small values for its guarded parameters. With `must_hold` each call has to
 // give true. Returns one of the TRY numbers.
 fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool) -> int32 {
@@ -517,7 +521,7 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
   var h = &vm->heap;
   var proto: Proto* = proto_of_fun(vm, f);
   var argc: int32 = proto->arity;
-  vm->max_frames = if (must_hold) { ck->depth } else { CHECK_DEPTH };
+  vm->max_frames = if (must_hold) { ck->depth } else { check_frames(ck) };
   var lists: int32[16];
   var args: Value[16];
   if (argc > 16) {
@@ -573,6 +577,7 @@ fn run_claim(ck: Checker*, thunk: Value) {
   var proto: Proto* = proto_of_fun(vm, thunk);
   var at: int32 = proto->code[proto->code_len - 1].at;
   ck->claims = ck->claims + 1;
+  vm->max_frames = check_frames(ck);
   if (!probe(ck, thunk, 0, 0)) {
     if (vm->raised == RAISE_FAULT || vm->raised == RAISE_FAILURE) {
       vm_report(vm);
@@ -953,7 +958,7 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
   ck.failed = 0;
   vm->checking = true;
   vm->failed = 0;
-  vm->max_frames = CHECK_DEPTH;
+  vm->max_frames = check_frames(&ck);
   vm->checks.len = 0;
   ck.pool = new_array(&vm->heap, 0);
   vm->result = v_obj(ck.pool);

@@ -34,6 +34,7 @@ fn cli(name: string, cmd: string, status: string, text: string) {
 
 fn cli_tests() {
   var piped = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay";
+  var down = "fn d(n: num) -> num {{ when {{ n < 1 -> 0, else -> d(n - 1) } }; ";
   cli("eval", "assay -e 'print(6 * 7)'", "0", "42");
   cli(
     "args",
@@ -122,6 +123,30 @@ fn cli_tests() {
     "assay --depth 50 -e 'fn f(n: int) -> any {{ f(n + 1) }; f(0)'",
     "1",
     "stack overflow"
+  );
+  cli(
+    "depth_check",
+    "assay -c --depth 3 -e '{down}check d(9) == 0'",
+    "1",
+    "stack overflow"
+  );
+  cli(
+    "fuel_range",
+    "assay --fuel 0 -e 'print(1)'",
+    "2",
+    "--fuel takes a whole number from 1 to 9223372036854775807"
+  );
+  cli(
+    "memory_range",
+    "assay --memory 8796093022208 -e 'print(1)'",
+    "2",
+    "--memory takes a whole number from 1 to 1048576"
+  );
+  cli(
+    "depth_range",
+    "assay --depth 200001 -e 'print(1)'",
+    "2",
+    "--depth takes a whole number from 1 to 200000"
   );
   cli("exit", "assay -e 'use os; os.exit(7)'", "7", "");
   cli("usage", "assay", "2", "no program was given");

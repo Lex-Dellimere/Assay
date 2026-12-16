@@ -23,16 +23,20 @@ program through [`env.args`](lib/env.md).
 - `--no-native` runs every function in the interpreter.
 - `-f` prints each file in the [format](#format) of the examples and does not run it. With
   `-w` it writes each file back and prints the names of the files it changed.
-- `--fuel N` ends the program after N calls and loop passes.
-- `--memory N` ends the program when its values hold more than N megabytes.
-- `--depth N` ends the program when calls nest deeper than N.
+- `--fuel N` ends the program after N calls and loop passes. N is a whole number from 1 to
+  9223372036854775807.
+- `--memory N` ends the program when its values hold more than N megabytes. N is a whole
+  number from 1 to 1048576.
+- `--depth N` ends the program, and the check pass, when calls nest deeper than N. N is a whole
+  number from 1 to 200000, and the check pass nests at most 1000 deep.
 - `-v` prints the version and `-h` the usage.
 - `build` checks the program, writes it as Mettle to `OUT.mettle` and runs `mettle` to build
   the binary `OUT`. `OUT` is the file without `.as` unless `-o` names it. `--target` takes a
   target of Mettle, such as `riscv64-linux`. The program must be [fixed code](#fixed-code).
 
 The exit status is 0 when the program ends, 1 when it has an error, the number given to
-`os.exit`, and 2 when the command line is wrong.
+`os.exit`, and 2 when the command line is wrong, as when a limit is 0, negative, a fraction,
+text or above its range.
 
 ## How a program starts
 
