@@ -1,0 +1,52 @@
+// whole file reads
+import "std/conv";
+import "std/core";
+import "std/file";
+import "std/mem";
+import "vec";
+
+// the bytes of a file or the error code of the failed open or read it reads to the end of
+// the file so it also takes files whose size the system reports as zero
+export fn read_file(path: string) -> Result<string, int64> {
+  var fd: int64 = file_open(path, FILE_READ);
+  if (fd < 0) {
+    return Err(-fd);
+  }
+  var cap: int64 = file_size(fd) + 1;
+  if (cap < 4096) {
+    cap = 4096;
+  }
+  var block: uint8* = grab(cap);
+  var len: int64 = 0;
+  var got: int64 = file_read_at(fd, block, cap - 1, 0);
+  while (got > 0) {
+    len = len + got;
+    if (len + 1 >= cap) {
+      cap = cap * 2;
+      block = regrab(block, cap);
+    }
+    got = file_read_at(fd, block + len, cap - len - 1, len);
+  }
+  file_close(fd);
+  if (got < 0) {
+    free(block);
+    return Err(-got);
+  }
+  block[len] = 0;
+  return Ok(str_from_bytes((cstring)block, len));
+}
+
+// replaces the bytes of a file which it makes when it is missing returns false on failure
+export fn write_file(path: string, text: string) -> bool {
+  var fd: int64 = file_open(path, FILE_WRITE | FILE_CREATE | FILE_TRUNCATE);
+  var done: int64 = 0;
+  var n: int64 = 1;
+  while (fd >= 0 && n > 0 && done < text.length) {
+    n = file_write_at(fd, text.chars + done, text.length - done, done);
+    done = done + n;
+  }
+  if (fd >= 0) {
+    file_close(fd);
+  }
+  return fd >= 0 && n > 0;
+}

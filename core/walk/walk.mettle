@@ -1,0 +1,322 @@
+// the listing each source line the steps it became what is known of each value and its mettle
+import "std/conv";
+import "std/io";
+import "std/mem";
+import "common/vec";
+import "common/interner";
+import "common/diag";
+import "steps/step";
+import "steps/show";
+import "facts/desc";
+import "facts/infer";
+import "emit/mettle";
+import "run/interp";
+
+const STEP_WIDTH: int32 = 30;
+const FACT_WIDTH: int32 = 28;
+const SPACES: string = "                                                                ";
+
+export struct Walk {
+  fx: Facts*;
+  e: Emit*;
+  m: Machine*;
+  proven: int32;
+  tested: int32;
+  dropped: int32;
+  id: int32;
+}
+
+fn pad(text: string, width: int32) -> string {
+  var short: int64 = (int64)width - (int64)text.length;
+  if (short < 2) {
+    short = 2;
+  }
+  if (short > 60) {
+    short = 60;
+  }
+  return "{text}{str_slice(SPACES, 0, short)}";
+}
+
+fn indent(depth: int32) -> string {
+  var n: int64 = (int64)depth * 2;
+  return str_slice(SPACES, 0, if (n > 40) { 40 } else { n });
+}
+
+fn passes_text(lo: int64, hi: int64) -> string {
+  if (hi == POS) {
+    return "at least {lo} passes";
+  }
+  if (lo == hi) {
+    return if (lo == 1) { "1 pass" } else { "{lo} passes" };
+  }
+  return "{lo}..{hi} passes";
+}
+
+fn truth_text(d: Desc) -> string {
+  if (d.lo == d.hi) {
+    return if (d.lo == 1) { "yes" } else { "no" };
+  }
+  return "yes or no";
+}
+
+export fn value_fact(target: int32, v: AVal) -> string {
+  if (v.kind == V_TRUTH) {
+    return truth_text(v.d);
+  }
+  if (v.kind == V_BITS) {
+    return "{desc_text(v.d)} bits long";
+  }
+  if (v.kind != V_NUM) {
+    return "";
+  }
+  if (!d_bounded(v.d)) {
+    return desc_text(v.d);
+  }
+  if (d_width(v.d) == 1) {
+    return "{desc_text(v.d)}, 1 bit";
+  }
+  return "{desc_text(v.d)}, {d_width(v.d)} bits";
+}
+
+// what is known at a step the description of its value or how its test or loop goes
+fn fact_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
+  var st: Step* = &f->steps.data[i];
+  var op: int32 = st->op;
+  var verdict: int32 = inst->verdict.data[i];
+  if (op == OP_END || op == OP_NEXT || op == OP_ELSE) {
+    return "";
+  }
+  if (!inst->seen.data[i]) {
+    return "never runs";
+  }
+  if (op == OP_IF || op == OP_NEED) {
+    return if (verdict == YES) { "always" } else if (verdict == NO) { "never" } else { "" };
+  }
+  if (op == OP_ROWS || op == OP_ROW) {
+    return "";
+  }
+  if (opens(op)) {
+    return passes_text(inst->trips_lo.data[i], inst->trips_hi.data[i]);
+  }
+  if (op == OP_CHECK) {
+    return if (verdict == YES) { "proven" } else { "tested when run" };
+  }
+  if (op == OP_WHERE) {
+    return if (verdict == YES) { "proven" } else { "given" };
+  }
+  if (op == OP_MUST) {
+    return "proven";
+  }
+  if (st->dst < 0) {
+    return "";
+  }
+  return value_fact(w->e->target, inst->facts.data[i]);
+}
+
+// why a step has no mettle of its own
+fn note_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
+  var st: Step* = &f->steps.data[i];
+  var op: int32 = st->op;
+  var verdict: int32 = inst->verdict.data[i];
+  if (!inst->seen.data[i]) {
+    return "";
+  }
+  if (is_settled(inst, f, i) && w->e->code.data[w->id][i].length > 0) {
+    return "known before the run, so the value is written in";
+  }
+  var next_code: string = "";
+  if (i + 1 < f->steps.len) {
+    next_code = w->e->code.data[w->id][i + 1];
+  }
+  var bare: bool = st->dst >= 0 && w->e->code.data[w->id][i].length == 0 && !opens(op);
+  if (bare && (is_compare(op) || op == OP_IN) && next_code.length > 0) {
+    return "";
+  }
+  if (bare) {
+    return "nothing reads this value, so it is not built";
+  }
+  if ((op == OP_WRAP || op == OP_CLAMP) && verdict == YES) {
+    return "the value is in range already, so this is a plain copy";
+  }
+  if (op == OP_IF && verdict == YES) {
+    return "the test always holds, so no branch is built";
+  }
+  if (op == OP_IF && verdict == NO) {
+    return "the test never holds, so this block is not built";
+  }
+  if (op == OP_NEED && verdict == YES) {
+    return "the test always holds, so it is not built";
+  }
+  if (op == OP_NEED && verdict == NO) {
+    return "the test never holds, so the rest of this row is not built";
+  }
+  if ((op == OP_CHECK || op == OP_WHERE) && verdict == YES) {
+    return "proven before the run, so no code is built";
+  }
+  if (op == OP_WHERE && w->e->code.data[w->id][i].length == 0) {
+    return "the register type of the value already says this, so no code is built";
+  }
+  return "";
+}
+
+fn count_step(w: Walk*, inst: Inst*, f: Func*, i: int32) {
+  var op: int32 = f->steps.data[i].op;
+  var verdict: int32 = inst->verdict.data[i];
+  if (!inst->seen.data[i]) {
+    return;
+  }
+  if (op == OP_CHECK && verdict == YES) {
+    w->proven = w->proven + 1;
+  } else if (op == OP_CHECK) {
+    w->tested = w->tested + 1;
+  }
+  var copied: bool = (op == OP_WRAP || op == OP_CLAMP) && verdict == YES;
+  if (copied || ((op == OP_IF || op == OP_NEED) && verdict != BOTH)) {
+    w->dropped = w->dropped + 1;
+  }
+}
+
+fn seen_text(row: Seen*) -> string {
+  var out: string = "";
+  var shown: int64 = if (row->count < 6) { row->count } else { 6 };
+  for k in 0..shown {
+    var one: string = "{row->first[k]}";
+    if (row->kind == V_TRUTH) {
+      one = if (row->first[k] != 0) { "yes" } else { "no" };
+    }
+    out = if (k == 0) { one } else { "{out}, {one}" };
+  }
+  if (row->count > 6) {
+    out = "{out}, ...";
+  }
+  if (row->count == 1) {
+    return "<- {out}";
+  }
+  return "<- {out} ({row->count} times)";
+}
+
+fn gutter(line: int32) -> string {
+  if (line <= 0) {
+    return "     │ ";
+  }
+  var text: string = "{line}";
+  return "{str_slice(SPACES, 0, 4 - (int64)text.length)}{text} │ ";
+}
+
+fn trimmed(row: string) -> string {
+  var end: int64 = (int64)row.length;
+  while (end > 0 && row[end - 1] == ' ') {
+    end = end - 1;
+  }
+  return str_slice(row, 0, end);
+}
+
+fn step_row(w: Walk*, id: int32, f: Func*, i: int32, depth: int32) {
+  var inst: Inst* = w->fx->insts.data[id];
+  w->id = id;
+  var text: string = "{indent(depth)}{step_text(w->fx->prog, f, i)}";
+  var fact: string = fact_text(w, inst, f, i);
+  var code: string = w->e->code.data[id][i];
+  var left: string = "{gutter(0)}  {pad(text, STEP_WIDTH)}{pad(fact, FACT_WIDTH)}";
+  var row: string = "{left}{code}";
+  if (row.length > 102 && code.length > 0) {
+    println(trimmed(left));
+    println("{gutter(0)}  {indent(depth)}    {code}");
+  } else {
+    println(trimmed(row));
+  }
+  var why: string = note_text(w, inst, f, i);
+  if (why.length > 0) {
+    println("{gutter(0)}  {indent(depth)}  {why}");
+  }
+  if (w->m != 0 && w->m->seen.data[id][i].count > 0 && f->steps.data[i].dst >= 0) {
+    println("{gutter(0)}  {indent(depth)}  {seen_text(&w->m->seen.data[id][i])}");
+  }
+  count_step(w, inst, f, i);
+}
+
+fn head_text(w: Walk*, id: int32) -> string {
+  var inst: Inst* = w->fx->insts.data[id];
+  var f: Func* = w->fx->prog->funcs.data[inst->func];
+  var params: string = "";
+  for p in 0..f->params.len {
+    var one: string = slot_text(w->fx->prog, f, f->params.data[p]);
+    params = if (p == 0) { one } else { "{params}, {one}" };
+  }
+  return "{w->fx->prog->names->text(f->name)}({params})";
+}
+
+fn head(w: Walk*, id: int32) {
+  var inst: Inst* = w->fx->insts.data[id];
+  var f: Func* = w->fx->prog->funcs.data[inst->func];
+  var target: int32 = w->e->target;
+  if (inst->func == w->fx->prog->main) {
+    println("the lines outside every definition");
+  } else {
+    println(head_text(w, id));
+  }
+  for p in 0..f->params.len {
+    var name: string = slot_text(w->fx->prog, f, f->params.data[p]);
+    println("    {pad(name, 8)}{value_fact(target, inst->given.data[p])}");
+  }
+  if (inst->result.kind != V_NONE) {
+    println("    {pad("gives", 8)}{value_fact(target, inst->result)}");
+  }
+  println("    {pad("takes", 8)}at most {inst->cost} steps");
+}
+
+fn walk_inst(w: Walk*, id: int32) {
+  var inst: Inst* = w->fx->insts.data[id];
+  var f: Func* = w->fx->prog->funcs.data[inst->func];
+  head(w, id);
+  var depth: int32 = 0;
+  var last: int32 = 0;
+  for i in 0..f->steps.len {
+    var st: Step* = &f->steps.data[i];
+    var closes: bool = st->op == OP_END || st->op == OP_NEXT || st->op == OP_ELSE;
+    if (closes) {
+      depth = depth - 1;
+    }
+    if (!closes && st->line > last) {
+      last = st->line;
+      println("{gutter(st->line)}{source_line(w->fx->prog->src, st->line)}");
+    }
+    step_row(w, id, f, i, depth);
+    if (opens(st->op) || st->op == OP_ELSE) {
+      depth = depth + 1;
+    }
+  }
+  println("");
+}
+
+fn counted(n: int32, word: string) -> string {
+  return if (n == 1) { "1 {word}" } else { "{n} {word}s" };
+}
+
+// prints the listing of every built definition or of the one named `only`
+export fn walk(fx: Facts*, e: Emit*, m: Machine*, only: string) {
+  var w: Walk;
+  w.fx = fx;
+  w.e = e;
+  w.m = m;
+  var shown: int32 = 0;
+  for turn in 0..fx->prog->funcs.len {
+    var func: int32 = (turn + 1) % fx->prog->funcs.len;
+    var f: Func* = fx->prog->funcs.data[func];
+    var named: bool = only.length == 0 || fx->prog->names->text(f->name) == only;
+    for id in 0..fx->insts.len {
+      var mine: bool = fx->insts.data[id]->func == func && e->wanted.data[id];
+      if (mine && named && f->steps.len > 0) {
+        walk_inst(&w, id);
+        shown = shown + 1;
+      }
+    }
+  }
+  if (shown == 0 && only.length > 0) {
+    println("no definition named '{only}' is built");
+    return;
+  }
+  var checks: string = "{counted(w.proven, "check")} proven, {w.tested} tested when run";
+  var settled: string = "{counted(w.dropped, "step")} settled before the run";
+  println("{counted(shown, "definition")}, {checks}, {settled}");
+}

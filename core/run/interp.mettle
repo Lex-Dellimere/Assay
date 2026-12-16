@@ -1,0 +1,529 @@
+// runs the steps on bits and holds every value against the description the facts gave it
+import "std/conv";
+import "std/io";
+import "std/mem";
+import "common/vec";
+import "common/interner";
+import "common/diag";
+import "steps/step";
+import "steps/show";
+import "facts/desc";
+import "facts/infer";
+
+const MOST: int64 = (int64)0x7FFFFFFFFFFFFFFE;
+const LEAST: int64 = (int64)0x8000000000000001;
+const SHOWN: int32 = 6;
+
+export struct Value {
+  kind: int32;
+  n: int64;
+  base: uint8*;
+  from: int64;
+  len: int64;
+}
+
+// the first values a step made in a run and how many it made
+export struct Seen {
+  count: int64;
+  first: int64[6];
+  kind: int32;
+}
+
+struct Loop {
+  head: int32;
+  at: int64;
+  end: int64;
+  over: Value;
+}
+
+export struct Machine {
+  fx: Facts*;
+  prog: Program*;
+  steps: int64;
+  fuel: int64;
+  failed: bool;
+  tracing: bool;
+  seen: Vec<Seen*>;
+  depth: int32;
+}
+
+fn number(n: int64) -> Value {
+  var v: Value;
+  v.kind = V_NUM;
+  v.n = n;
+  return v;
+}
+
+fn truth(yes: bool) -> Value {
+  var v: Value;
+  v.kind = V_TRUTH;
+  v.n = if (yes) { 1 } else { 0 };
+  return v;
+}
+
+fn stop(m: Machine*, f: Func*, i: int32, msg: string, note: string) {
+  if (m->failed) {
+    return;
+  }
+  m->failed = true;
+  var s: Step* = &f->steps.data[i];
+  var r: Report = report_new(m->prog->file, m->prog->src, s->line, s->col, msg);
+  report_span(&r, if (s->len > 0) { s->len } else { 1 });
+  if (note.length > 0) {
+    report_note(&r, note);
+  }
+  report_print(&r);
+}
+
+// a fault the facts said could not happen which means the facts are wrong
+fn broken(m: Machine*, f: Func*, i: int32, what: string) {
+  var text: string = step_text(m->prog, f, i);
+  stop(m, f, i, "assay is wrong here: {what}", "the step is: {text}");
+}
+
+fn add(m: Machine*, f: Func*, i: int32, a: int64, b: int64) -> int64 {
+  var s: int64 = (int64)((uint64)a + (uint64)b);
+  var crossed: bool = (a >= 0) == (b >= 0) && (s >= 0) != (a >= 0);
+  if (crossed || s > MOST || s < LEAST) {
+    broken(m, f, i, "a sum passed 63 bits");
+  }
+  return s;
+}
+
+fn mul(m: Machine*, f: Func*, i: int32, a: int64, b: int64) -> int64 {
+  if (a == 0 || b == 0) {
+    return 0;
+  }
+  var p: int64 = (int64)((uint64)a * (uint64)b);
+  if (a < LEAST || b < LEAST || p / b != a || p > MOST || p < LEAST) {
+    broken(m, f, i, "a product passed 63 bits");
+    return 0;
+  }
+  return p;
+}
+
+fn floor_mod(x: int64, size: int64) -> int64 {
+  var r: int64 = x % size;
+  return if (r < 0) { r + size } else { r };
+}
+
+fn calc(m: Machine*, f: Func*, i: int32, a: int64, b: int64) -> int64 {
+  var st: Step* = &f->steps.data[i];
+  var op: int32 = st->op;
+  if (op == OP_ADD) {
+    return add(m, f, i, a, b);
+  }
+  if (op == OP_SUB) {
+    return add(m, f, i, a, -b);
+  }
+  if (op == OP_MUL) {
+    return mul(m, f, i, a, b);
+  }
+  if (op == OP_DIV || op == OP_MOD) {
+    if (a < 0 || b < 1) {
+      broken(m, f, i, "a division took a negative number or a divisor below 1");
+      return 0;
+    }
+    return if (op == OP_DIV) { a / b } else { a % b };
+  }
+  if (op == OP_AND) {
+    return a & b;
+  }
+  if (op == OP_OR) {
+    return a | b;
+  }
+  if (op == OP_XOR) {
+    return a ^ b;
+  }
+  if (op == OP_SHL || op == OP_SHR) {
+    if (b < 0 || b > 62) {
+      broken(m, f, i, "a shift moved by more than 62 bits");
+      return 0;
+    }
+    if (op == OP_SHR) {
+      return a >> b;
+    }
+    var moved: int64 = (int64)((uint64)a << (uint64)b);
+    if ((moved >> b) != a || moved > MOST || moved < LEAST) {
+      broken(m, f, i, "a shift passed 63 bits");
+    }
+    return moved;
+  }
+  if (op == OP_NEG) {
+    return -a;
+  }
+  if (op == OP_NOT) {
+    return ~a;
+  }
+  if (op == OP_WRAP) {
+    return floor_mod(a, (int64)1 << st->kb);
+  }
+  if (a < st->kb) {
+    return st->kb;
+  }
+  return if (a > st->kc) { st->kc } else { a };
+}
+
+fn test(op: int32, a: int64, b: int64) -> bool {
+  if (op == OP_EQ) {
+    return a == b;
+  }
+  if (op == OP_NE) {
+    return a != b;
+  }
+  if (op == OP_LT) {
+    return a < b;
+  }
+  if (op == OP_LE) {
+    return a <= b;
+  }
+  if (op == OP_GT) {
+    return a > b;
+  }
+  return a >= b;
+}
+
+// the number in `width` bits of a run from bit `from` first bit highest for big
+export fn take_bits(base: uint8*, from: int64, width: int64, order: int32) -> int64 {
+  var v: uint64 = 0;
+  for k in 0..width {
+    var bit: int64 = from + k;
+    var byte: uint64 = (uint64)base[bit / 8];
+    if (order == BIG) {
+      v = (v << 1) | ((byte >> (uint64)(7 - bit % 8)) & 1);
+    } else {
+      v = v | (((byte >> (uint64)(bit % 8)) & 1) << (uint64)k);
+    }
+  }
+  return (int64)v;
+}
+
+fn take(
+  m: Machine*,
+  f: Func*,
+  i: int32,
+  bits: Value,
+  from: int64,
+  width: int64,
+  order: int32
+) -> int64 {
+  if (from < 0 || width < 0 || from + width > bits.len) {
+    broken(m, f, i, "a read went outside its bits");
+    return 0;
+  }
+  return take_bits(bits.base, bits.from + from, width, order);
+}
+
+fn slice(m: Machine*, f: Func*, i: int32, bits: Value, from: int64, width: int64) -> Value {
+  var v: Value = bits;
+  if (from < 0 || width < 0 || from + width > bits.len) {
+    broken(m, f, i, "a slice went outside its bits");
+    v.len = 0;
+    return v;
+  }
+  v.from = bits.from + from;
+  v.len = width;
+  return v;
+}
+
+fn hex_of(v: Value) -> string {
+  var digits: string = "0123456789abcdef";
+  var count: int64 = (v.len + 7) / 8;
+  var out: uint8* = (uint8*)grab(count * 2 + 1);
+  for k in 0..count {
+    var left: int64 = v.len - k * 8;
+    var byte: int64 = take_bits(v.base, v.from + k * 8, if (left < 8) { left } else { 8 }, BIG);
+    if (left < 8) {
+      byte = byte << (8 - left);
+    }
+    out[k * 2] = (uint8)digits[byte >> 4];
+    out[k * 2 + 1] = (uint8)digits[byte & 15];
+  }
+  return str_from_bytes((cstring)out, count * 2);
+}
+
+export fn value_text(v: Value) -> string {
+  if (v.kind == V_TRUTH) {
+    return if (v.n != 0) { "yes" } else { "no" };
+  }
+  if (v.kind == V_BITS) {
+    return hex_of(v);
+  }
+  return "{v.n}";
+}
+
+// checks a value against the description the facts gave its step
+fn hold(m: Machine*, inst: Inst*, f: Func*, i: int32, v: Value) {
+  var fact: AVal = inst->facts.data[i];
+  var fits: bool = inst->seen.data[i] && fact.kind == v.kind;
+  if (fits) {
+    fits = d_has(fact.d, if (v.kind == V_BITS) { v.len } else { v.n });
+  }
+  if (!fits) {
+    var said: string = if (inst->seen.data[i]) { desc_text(fact.d) } else { "never reached" };
+    broken(m, f, i, "the value {value_text(v)} is outside its description, {said}");
+  }
+}
+
+fn note(m: Machine*, id: int32, f: Func*, i: int32, v: Value) {
+  if (!m->tracing) {
+    return;
+  }
+  var row: Seen* = &m->seen.data[id][i];
+  if (row->count < (int64)SHOWN) {
+    row->first[row->count] = if (v.kind == V_BITS) { v.len } else { v.n };
+  }
+  row->count = row->count + 1;
+  row->kind = v.kind;
+}
+
+fn print_values(m: Machine*, f: Func*, st: Step*, frame: Value*) {
+  var line: string = "";
+  for k in 0..st->c {
+    var part: string = value_text(frame[f->args.data[st->b + k]]);
+    line = if (k == 0) { part } else { "{line} {part}" };
+  }
+  println(line);
+}
+
+// says which side of a failed check held what
+fn check_note(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> string {
+  var slot: int32 = f->steps.data[i].a;
+  var def: int32 = m->fx->defs.data[m->fx->insts.data[id]->func][slot];
+  if (def < 0 || !is_compare(f->steps.data[def].op)) {
+    return "";
+  }
+  var st: Step* = &f->steps.data[def];
+  var left: string = if (st->a == IMM) { "{st->ka}" } else { value_text(frame[st->a]) };
+  var right: string = if (st->b == IMM) { "{st->kb}" } else { value_text(frame[st->b]) };
+  return "the left side is {left} and the right side is {right}";
+}
+
+// starts a loop and returns false when it has no pass to run
+fn loop_start(m: Machine*, f: Func*, i: int32, frame: Value*, lp: Loop*) -> bool {
+  var st: Step* = &f->steps.data[i];
+  lp->head = i;
+  if (st->op == OP_REPEAT) {
+    lp->at = 1;
+    lp->end = if (st->a == IMM) { st->ka } else { frame[st->a].n };
+    return lp->end >= 1;
+  }
+  if (st->op == OP_FOR) {
+    lp->at = if (st->a == IMM) { st->ka } else { frame[st->a].n };
+    lp->end = if (st->b == IMM) { st->kb } else { frame[st->b].n };
+    frame[st->dst] = number(lp->at);
+    return lp->at <= lp->end;
+  }
+  lp->over = frame[st->a];
+  lp->at = 0;
+  lp->end = lp->over.len;
+  if (lp->end % st->kb != 0) {
+    broken(m, f, i, "a run of bits was not a whole count of pieces");
+    return false;
+  }
+  if (lp->end > 0) {
+    frame[st->dst] = number(take_bits(lp->over.base, lp->over.from, st->kb, (int32)st->kc));
+  }
+  return lp->end > 0;
+}
+
+// moves a loop to its next pass and returns false when it is done
+fn loop_next(f: Func*, frame: Value*, lp: Loop*) -> bool {
+  var st: Step* = &f->steps.data[lp->head];
+  if (st->op == OP_EACH) {
+    lp->at = lp->at + st->kb;
+    if (lp->at >= lp->end) {
+      return false;
+    }
+    var from: int64 = lp->over.from + lp->at;
+    frame[st->dst] = number(take_bits(lp->over.base, from, st->kb, (int32)st->kc));
+    return true;
+  }
+  lp->at = lp->at + 1;
+  if (lp->at > lp->end) {
+    return false;
+  }
+  if (st->op == OP_FOR) {
+    frame[st->dst] = number(lp->at);
+  }
+  return true;
+}
+
+fn operand(frame: Value*, slot: int32, k: int64) -> int64 {
+  return if (slot == IMM) { k } else { frame[slot].n };
+}
+
+// one step that makes a value or stops the machine
+fn value_step(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> Value {
+  var st: Step* = &f->steps.data[i];
+  var op: int32 = st->op;
+  var a: int64 = if (st->a >= 0 || st->a == IMM) { operand(frame, st->a, st->ka) } else { 0 };
+  var b: int64 = if (st->b >= 0 || st->b == IMM) { operand(frame, st->b, st->kb) } else { 0 };
+  if (op == OP_CONST) {
+    return number(st->ka);
+  }
+  if (op == OP_TRUTH) {
+    return truth(st->ka != 0);
+  }
+  if (op == OP_COPY) {
+    return if (st->a == IMM) { number(st->ka) } else { frame[st->a] };
+  }
+  if (op == OP_LNOT) {
+    return truth(a == 0);
+  }
+  if (op == OP_IN) {
+    return truth(a >= st->kb && a <= st->kc);
+  }
+  if (is_compare(op)) {
+    return truth(test(op, a, b));
+  }
+  if (op == OP_LEN) {
+    return number(frame[st->a].len);
+  }
+  if (op == OP_LIT) {
+    var v: Value;
+    v.kind = V_BITS;
+    v.base = m->prog->lits.data[st->aux].data;
+    v.len = m->prog->lits.data[st->aux].bits;
+    return v;
+  }
+  if (op == OP_TAKE) {
+    return number(take(m, f, i, frame[st->a], b, st->kc, st->aux));
+  }
+  if (op == OP_SLICE) {
+    return slice(m, f, i, frame[st->a], b, operand(frame, st->c, st->kc));
+  }
+  return number(calc(m, f, i, a, b));
+}
+
+fn call(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> Value {
+  var st: Step* = &f->steps.data[i];
+  var target: int32 = m->fx->insts.data[id]->target.data[i];
+  if (target < 0 || m->depth > 200) {
+    broken(m, f, i, "a call has no analysed target");
+    return number(0);
+  }
+  target = built_for(m->fx, target);
+  var args: Value* = (Value*)grab_zero((int64)st->c + 1, sizeof(Value));
+  for k in 0..st->c {
+    args[k] = frame[f->args.data[st->b + k]];
+  }
+  var out: Value = run_inst(m, target, args);
+  free(args);
+  return out;
+}
+
+// runs one analysed definition and returns its value
+export fn run_inst(m: Machine*, id: int32, args: Value*) -> Value {
+  var inst: Inst* = m->fx->insts.data[id];
+  var f: Func* = m->prog->funcs.data[inst->func];
+  var frame: Value* = (Value*)grab_zero((int64)f->slots.len + 1, sizeof(Value));
+  var loops: Vec<Loop>;
+  var result: Value = number(0);
+  var began: int64 = m->steps;
+  m->depth = m->depth + 1;
+  for k in 0..f->params.len {
+    frame[f->params.data[k]] = args[k];
+  }
+  var i: int32 = 0;
+  while (i < f->steps.len && !m->failed) {
+    var st: Step* = &f->steps.data[i];
+    var op: int32 = st->op;
+    m->steps = m->steps + 1;
+    if (m->fuel > 0 && m->steps > m->fuel) {
+      stop(m, f, i, "the run passed its limit of {m->fuel} steps", "");
+    } else if (op == OP_IF) {
+      if (frame[st->a].n == 0) {
+        i = st->aux;
+      }
+    } else if (op == OP_ELSE) {
+      i = st->aux;
+    } else if (op == OP_END || op == OP_ROWS || op == OP_ROW) {
+      m->steps = m->steps - 1;
+    } else if (op == OP_NEED) {
+      if (frame[st->a].n == 0) {
+        i = st->aux;
+      }
+    } else if (op == OP_DONE) {
+      i = st->aux;
+    } else if (is_loop(op)) {
+      var lp: Loop;
+      if (loop_start(m, f, i, frame, &lp)) {
+        loops.push(lp);
+        if (st->dst >= 0) {
+          note(m, id, f, i, frame[st->dst]);
+        }
+      } else {
+        i = st->aux;
+      }
+    } else if (op == OP_NEXT) {
+      if (loop_next(f, frame, &loops.data[loops.len - 1])) {
+        var head: Step* = &f->steps.data[st->aux];
+        if (head->dst >= 0) {
+          note(m, id, f, st->aux, frame[head->dst]);
+        }
+        i = st->aux;
+      } else {
+        loops.len = loops.len - 1;
+      }
+    } else if (op == OP_RET) {
+      result = if (st->a == IMM) { number(st->ka) } else { frame[st->a] };
+      break;
+    } else if (op == OP_PRINT) {
+      print_values(m, f, st, frame);
+    } else if (op == OP_CHECK) {
+      if (frame[st->a].n == 0) {
+        stop(m, f, i, "this check fails", check_note(m, id, f, i, frame));
+      }
+    } else if (op == OP_MUST) {
+      if (frame[st->a].n == 0) {
+        broken(m, f, i, "a value did not fit its field");
+      }
+    } else if (op == OP_WHERE) {
+      if (frame[st->a].n == 0) {
+        stop(m, f, i, "this where line does not hold for the values given", "");
+      }
+    } else if (op == OP_MISS) {
+      broken(m, f, i, "no row of a table matched");
+    } else {
+      var v: Value = number(0);
+      if (op == OP_CALL) {
+        v = call(m, id, f, i, frame);
+      } else {
+        v = value_step(m, id, f, i, frame);
+      }
+      if (!m->failed) {
+        hold(m, inst, f, i, v);
+        note(m, id, f, i, v);
+        frame[st->dst] = v;
+      }
+    }
+    i = i + 1;
+  }
+  var spent: int64 = m->steps - began;
+  if (!m->failed && inst->cost >= 0 && spent > inst->cost) {
+    broken(m, f, 0, "{spent} steps ran, past the most the facts allow, {inst->cost}");
+  }
+  m->depth = m->depth - 1;
+  loops.release();
+  free(frame);
+  return result;
+}
+
+export fn machine_new(fx: Facts*, tracing: bool) -> Machine* {
+  var m: Machine* = new Machine;
+  m->fx = fx;
+  m->prog = fx->prog;
+  m->tracing = tracing;
+  for k in 0..fx->insts.len {
+    var count: int64 = (int64)fx->prog->funcs.data[fx->insts.data[k]->func]->steps.len + 1;
+    m->seen.push((Seen*)grab_zero(count, sizeof(Seen)));
+  }
+  return m;
+}
+
+export fn run_main(m: Machine*) -> bool {
+  var none: Value;
+  run_inst(m, m->fx->main, &none);
+  return !m->failed;
+}

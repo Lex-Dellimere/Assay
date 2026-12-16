@@ -1,0 +1,489 @@
+287454020 4278124286
+251719695
+16909060 200
+add4(x, y)
+    x       0..2139062143, 31 bits
+    y       0..2139062143, 31 bits
+    gives   0..4278124286, 32 bits
+    takes   at most 42 steps
+  10 │     where x >= 0 and x <= 0xffffffff and x & 0x80808080 = 0
+     │   t1 = ge x 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le x 0xffffffff          yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t2                      given
+     │     the register type of the value already says this, so no code is built
+     │   t3 = and x 0x80808080         0..2155905152 step 128, 32 bits
+     │       var t3: uint32 = x & (uint32)0x80808080;
+     │     <- 0, 0 (2 times)
+     │   t4 = eq t3 0                  yes or no
+     │     <- yes, yes (2 times)
+     │   where t4                      given
+     │       if (!(t3 == (uint32)0)) { assay_fail(10); }
+  11 │     where y >= 0 and y <= 0xffffffff and y & 0x80808080 = 0
+     │   t5 = ge y 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t5                      given
+     │     the register type of the value already says this, so no code is built
+     │   t6 = le y 0xffffffff          yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t6                      given
+     │     the register type of the value already says this, so no code is built
+     │   t7 = and y 0x80808080         0..2155905152 step 128, 32 bits
+     │       var t7: uint32 = y & (uint32)0x80808080;
+     │     <- 0, 0 (2 times)
+     │   t8 = eq t7 0                  yes or no
+     │     <- yes, yes (2 times)
+     │   where t8                      given
+     │       if (!(t7 == (uint32)0)) { assay_fail(11); }
+  13 │         a: counts.a(x) + counts.a(y),
+     │   t9 = shr x 24                 0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 1, 127 (2 times)
+     │   t10 = and t9 255              0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 1, 127 (2 times)
+     │   t11 = shr y 24                0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 16, 127 (2 times)
+     │   t12 = and t11 255             0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 16, 127 (2 times)
+     │   t13 = add t10 t12             0..254, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 17, 254 (2 times)
+     │   t14 = in t13 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t14                      proven
+  14 │         b: counts.b(x) + counts.b(y),
+     │   t15 = shr x 16                0..32639, 15 bits
+     │     nothing reads this value, so it is not built
+     │     <- 258, 32639 (2 times)
+     │   t16 = and t15 255             0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 2, 127 (2 times)
+     │   t17 = shr y 16                0..32639, 15 bits
+     │     nothing reads this value, so it is not built
+     │     <- 4128, 32639 (2 times)
+     │   t18 = and t17 255             0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 32, 127 (2 times)
+     │   t19 = add t16 t18             0..254, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 34, 254 (2 times)
+     │   t20 = in t19 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t20                      proven
+  15 │         c: counts.c(x) + counts.c(y),
+     │   t21 = shr x 8                 0..8355711, 23 bits
+     │     nothing reads this value, so it is not built
+     │     <- 66051, 8355711 (2 times)
+     │   t22 = and t21 255             0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 3, 127 (2 times)
+     │   t23 = shr y 8                 0..8355711, 23 bits
+     │     nothing reads this value, so it is not built
+     │     <- 1056816, 8355711 (2 times)
+     │   t24 = and t23 255             0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 48, 127 (2 times)
+     │   t25 = add t22 t24             0..254, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 51, 254 (2 times)
+     │   t26 = in t25 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t26                      proven
+  16 │         d: counts.d(x) + counts.d(y))
+     │   t27 = and x 255               0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 4, 127 (2 times)
+     │   t28 = and y 255               0..127, 7 bits
+     │     nothing reads this value, so it is not built
+     │     <- 64, 127 (2 times)
+     │   t29 = add t27 t28             0..254, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 68, 254 (2 times)
+     │   t30 = in t29 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t30                      proven
+     │   t31 = add x y                 0..4278124286, 32 bits      var t31: uint32 = x + y;
+     │     <- 287454020, 4278124286 (2 times)
+     │   ret t31                                                   return t31;
+
+both(x, y)
+    x       0..4294967295, 32 bits
+    y       0..4294967295, 32 bits
+    gives   0..4294967295, 32 bits
+    takes   at most 36 steps
+  20 │     where x >= 0 and x <= 0xffffffff
+     │   t1 = ge x 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le x 0xffffffff          yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   where t2                      given
+     │     the register type of the value already says this, so no code is built
+  21 │     where y >= 0 and y <= 0xffffffff
+     │   t3 = ge y 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   where t3                      given
+     │     the register type of the value already says this, so no code is built
+     │   t4 = le y 0xffffffff          yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   where t4                      given
+     │     the register type of the value already says this, so no code is built
+  23 │         a: counts.a(x) & counts.a(y),
+     │   t5 = shr x 24                 0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 255
+     │   t6 = and t5 255               0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 255
+     │   t7 = shr y 24                 0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 15
+     │   t8 = and t7 255               0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 15
+     │   t9 = and t6 t8                0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 15
+     │   t10 = in t9 0..255            yes
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   must t10                      proven
+  24 │         b: counts.b(x) & counts.b(y),
+     │   t11 = shr x 16                0..65535, 16 bits
+     │     nothing reads this value, so it is not built
+     │     <- 65280
+     │   t12 = and t11 255             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 0
+     │   t13 = shr y 16                0..65535, 16 bits
+     │     nothing reads this value, so it is not built
+     │     <- 4080
+     │   t14 = and t13 255             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 240
+     │   t15 = and t12 t14             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 0
+     │   t16 = in t15 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   must t16                      proven
+  25 │         c: counts.c(x) & counts.c(y),
+     │   t17 = shr x 8                 0..16777215, 24 bits
+     │     nothing reads this value, so it is not built
+     │     <- 16711935
+     │   t18 = and t17 255             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 255
+     │   t19 = shr y 8                 0..16777215, 24 bits
+     │     nothing reads this value, so it is not built
+     │     <- 1044720
+     │   t20 = and t19 255             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 240
+     │   t21 = and t18 t20             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 240
+     │   t22 = in t21 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   must t22                      proven
+  26 │         d: counts.d(x) & counts.d(y))
+     │   t23 = and x 255               0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 15
+     │   t24 = and y 255               0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 255
+     │   t25 = and t23 t24             0..255, 8 bits
+     │     nothing reads this value, so it is not built
+     │     <- 15
+     │   t26 = in t25 0..255           yes
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   must t26                      proven
+     │   t27 = and x y                 0..4294967295, 32 bits      var t27: uint32 = x & y;
+     │     <- 251719695
+     │   ret t27                                                   return t27;
+
+make(a, b, c, d)
+    a       0..255, 8 bits
+    b       0..255, 8 bits
+    c       0..255, 8 bits
+    d       0..255, 8 bits
+    gives   0..4294967295, 32 bits
+    takes   at most 31 steps
+  30 │     where a >= 0 and a <= 255 and b >= 0 and b <= 255
+     │   t1 = ge a 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le a 255                 yes or no
+     │     <- yes, yes (2 times)
+     │   where t2                      given
+     │       if (!(a <= (uint32)255)) { assay_fail(30); }
+     │   t3 = ge b 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t3                      given
+     │     the register type of the value already says this, so no code is built
+     │   t4 = le b 255                 yes or no
+     │     <- yes, yes (2 times)
+     │   where t4                      given
+     │       if (!(b <= (uint32)255)) { assay_fail(30); }
+  31 │     where c >= 0 and c <= 255 and d >= 0 and d <= 255
+     │   t5 = ge c 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t5                      given
+     │     the register type of the value already says this, so no code is built
+     │   t6 = le c 255                 yes or no
+     │     <- yes, yes (2 times)
+     │   where t6                      given
+     │       if (!(c <= (uint32)255)) { assay_fail(31); }
+     │   t7 = ge d 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   where t7                      given
+     │     the register type of the value already says this, so no code is built
+     │   t8 = le d 255                 yes or no
+     │     <- yes, yes (2 times)
+     │   where t8                      given
+     │       if (!(d <= (uint32)255)) { assay_fail(31); }
+  32 │     counts(a: a, b: b, c: c, d: d)
+     │   t9 = in a 0..255              yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t9                       proven
+     │   t10 = shl a 24                0..4278190080 step 16777216, 32 bits
+     │       var t10: uint32 = a << (uint32)24;
+     │     <- 16777216, 150994944 (2 times)
+     │   t11 = in b 0..255             yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t11                      proven
+     │   t12 = shl b 16                0..16711680 step 65536, 24 bits
+     │       var t12: uint32 = b << (uint32)16;
+     │     <- 131072, 13107200 (2 times)
+     │   t13 = or t10 t12              0..4294901760 step 65536, 32 bits
+     │       var t13: uint32 = t10 | t12;
+     │     <- 16908288, 164102144 (2 times)
+     │   t14 = in c 0..255             yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t14                      proven
+     │   t15 = shl c 8                 0..65280 step 256, 16 bits  var t15: uint32 = c << (uint32)8;
+     │     <- 768, 7680 (2 times)
+     │   t16 = or t13 t15              0..4294967040 step 256, 32 bits  var t16: uint32 = t13 | t15;
+     │     <- 16909056, 164109824 (2 times)
+     │   t17 = in d 0..255             yes
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes (2 times)
+     │   must t17                      proven
+     │   t18 = or t16 d                0..4294967295, 32 bits      var t18: uint32 = t16 | d;
+     │     <- 16909060, 164109828 (2 times)
+     │   ret t18                                                   return t18;
+
+top(x)
+    x       0..4294967295, 32 bits
+    gives   0..255, 8 bits
+    takes   at most 44 steps
+  36 │     where x >= 0 and x <= 0xffffffff
+     │   t1 = ge x 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le x 0xffffffff          yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes
+     │   where t2                      given
+     │     the register type of the value already says this, so no code is built
+  37 │     best = counts.a(x)
+     │   t3 = shr x 24                 0..255, 8 bits              var t3: uint32 = x >> (uint32)24;
+     │     <- 9
+     │   best = and t3 255             0..255, 8 bits              best = t3 & (uint32)255;
+     │     <- 9
+  38 │     table counts.b(x) > best
+     │   t4 = shr x 16                 0..65535, 16 bits           var t4: uint32 = x >> (uint32)16;
+     │     <- 2504
+     │   t5 = and t4 255               0..255, 8 bits
+     │       var t5: uint32 = t4 & (uint32)255;
+     │     <- 200
+     │   t6 = gt t5 best               yes or no                   var t6: bool = t5 > best;
+     │     <- yes
+     │   rows
+  39 │         yes -> best = counts.b(x)
+     │     row
+     │       t7 = yes                  yes                         var t7: bool = true;
+     │         <- yes
+     │       t8 = eq t6 t7             yes or no
+     │         <- yes
+     │       need t8                                               if (t6 == t7) {
+     │       t9 = shr x 16             0..65535, 16 bits           var t9: uint32 = x >> (uint32)16;
+     │         <- 2504
+     │       best = and t9 255         0..255, 8 bits              best = t9 & (uint32)255;
+     │         <- 200
+     │       done
+     │     end
+  40 │         no  -> nothing
+     │     row
+     │       t10 = no                  no
+     │         nothing reads this value, so it is not built
+     │       t11 = eq t6 t10           yes
+     │         nothing reads this value, so it is not built
+     │       need t11                  always
+     │         the test always holds, so it is not built
+     │       done
+     │     end
+     │     miss t6                     never runs
+     │   end
+  41 │     table counts.c(x) > best
+     │   t12 = shr x 8                 0..16777215, 24 bits        var t12: uint32 = x >> (uint32)8;
+     │     <- 641054
+     │   t13 = and t12 255             0..255, 8 bits
+     │       var t13: uint32 = t12 & (uint32)255;
+     │     <- 30
+     │   t14 = gt t13 best             yes or no                   var t14: bool = t13 > best;
+     │     <- no
+     │   rows
+  42 │         yes -> best = counts.c(x)
+     │     row
+     │       t15 = yes                 yes                         var t15: bool = true;
+     │         <- yes
+     │       t16 = eq t14 t15          yes or no
+     │         <- no
+     │       need t16                                              if (t14 == t15) {
+     │       t17 = shr x 8             0..16777215, 24 bits        var t17: uint32 = x >> (uint32)8;
+     │       best = and t17 255        0..255, 8 bits              best = t17 & (uint32)255;
+     │       done
+     │     end
+  43 │         no  -> nothing
+     │     row
+     │       t18 = no                  no
+     │         nothing reads this value, so it is not built
+     │         <- no
+     │       t19 = eq t14 t18          yes
+     │         nothing reads this value, so it is not built
+     │         <- yes
+     │       need t19                  always
+     │         the test always holds, so it is not built
+     │       done
+     │     end
+     │     miss t14                    never runs
+     │   end
+  44 │     table counts.d(x) > best
+     │   t20 = and x 255               0..255, 8 bits
+     │       var t20: uint32 = x & (uint32)255;
+     │     <- 4
+     │   t21 = gt t20 best             yes or no                   var t21: bool = t20 > best;
+     │     <- no
+     │   rows
+  45 │         yes -> best = counts.d(x)
+     │     row
+     │       t22 = yes                 yes                         var t22: bool = true;
+     │         <- yes
+     │       t23 = eq t21 t22          yes or no
+     │         <- no
+     │       need t23                                              if (t21 == t22) {
+     │       best = and x 255          0..255, 8 bits              best = x & (uint32)255;
+     │       done
+     │     end
+  46 │         no  -> nothing
+     │     row
+     │       t24 = no                  no
+     │         nothing reads this value, so it is not built
+     │         <- no
+     │       t25 = eq t21 t24          yes
+     │         nothing reads this value, so it is not built
+     │         <- yes
+     │       need t25                  always
+     │         the test always holds, so it is not built
+     │       done
+     │     end
+     │     miss t21                    never runs
+     │   end
+  47 │     best
+     │   ret best                                                  return best;
+
+the lines outside every definition
+    takes   at most 240 steps
+  49 │ print add4(0x01020304, 0x10203040), add4(0x7f7f7f7f, 0x7f7f7f7f)
+     │   t1 = 0x1020304                16909060, 25 bits
+     │       var t1: uint32 = (uint32)0x1020304;
+     │     <- 16909060
+     │   t2 = 0x10203040               270544960, 29 bits
+     │       var t2: uint32 = (uint32)0x10203040;
+     │     <- 270544960
+     │   t3 = call add4 t1 t2          287454020, 29 bits          var t3: uint32 = add4_in(t1, t2);
+     │     <- 287454020
+     │   t4 = 0x7f7f7f7f               2139062143, 31 bits
+     │       var t4: uint32 = (uint32)0x7f7f7f7f;
+     │     <- 2139062143
+     │   t5 = 0x7f7f7f7f               2139062143, 31 bits
+     │       var t5: uint32 = (uint32)0x7f7f7f7f;
+     │     <- 2139062143
+     │   t6 = call add4 t4 t5          4278124286, 32 bits         var t6: uint32 = add4_in(t4, t5);
+     │     <- 4278124286
+     │   print t3 t6
+     │       assay_put((int64)t3); assay_gap(); assay_put((int64)t6); assay_end();
+  50 │ print both(0xff00ff0f, 0x0ff0f0ff)
+     │   t7 = 0xff00ff0f               4278255375, 32 bits
+     │       var t7: uint32 = (uint32)0xff00ff0f;
+     │     <- 4278255375
+     │   t8 = 0xff0f0ff                267448575, 28 bits
+     │       var t8: uint32 = (uint32)0xff0f0ff;
+     │     <- 267448575
+     │   t9 = call both t7 t8          251719695, 28 bits          var t9: uint32 = both_in(t7, t8);
+     │     <- 251719695
+     │   print t9
+     │       assay_put((int64)t9); assay_end();
+  51 │ print make(1, 2, 3, 4), top(make(9, 200, 30, 4))
+     │   t10 = 1                       1, 1 bit                    var t10: uint32 = (uint32)1;
+     │     <- 1
+     │   t11 = 2                       2, 2 bits                   var t11: uint32 = (uint32)2;
+     │     <- 2
+     │   t12 = 3                       3, 2 bits                   var t12: uint32 = (uint32)3;
+     │     <- 3
+     │   t13 = 4                       4, 3 bits                   var t13: uint32 = (uint32)4;
+     │     <- 4
+     │   t14 = call make t10 t11 t12 t13  16909060, 25 bits
+     │       var t14: uint32 = make_in(t10, t11, t12, t13);
+     │     <- 16909060
+     │   t15 = 9                       9, 4 bits                   var t15: uint32 = (uint32)9;
+     │     <- 9
+     │   t16 = 200                     200, 8 bits                 var t16: uint32 = (uint32)200;
+     │     <- 200
+     │   t17 = 30                      30, 5 bits                  var t17: uint32 = (uint32)30;
+     │     <- 30
+     │   t18 = 4                       4, 3 bits                   var t18: uint32 = (uint32)4;
+     │     <- 4
+     │   t19 = call make t15 t16 t17 t18  164109828, 28 bits
+     │       var t19: uint32 = make_in(t15, t16, t17, t18);
+     │     <- 164109828
+     │   t20 = call top t19            200, 8 bits                 var t20: uint32 = top_in(t19);
+     │     <- 200
+     │   print t14 t20
+     │       assay_put((int64)t14); assay_gap(); assay_put((int64)t20); assay_end();
+
+5 definitions, 0 checks proven, 0 tested when run, 3 steps settled before the run

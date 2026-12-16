@@ -1,0 +1,310 @@
+// the assay command line
+import "std/arena";
+import "std/conv";
+import "std/core";
+import "std/env";
+import "std/io";
+import "std/process";
+import "std/strbuf";
+import "common/files";
+import "common/vec";
+import "front/ast";
+import "front/parser";
+import "steps/step";
+import "steps/show";
+import "steps/lower";
+import "facts/infer";
+import "run/interp";
+import "emit/mettle";
+import "walk/walk";
+
+const VERSION: string = "0.5.0";
+
+struct Options {
+  command: string;
+  file: string;
+  name: string;
+  out: string;
+  target: int32;
+  prove: bool;
+  lib: bool;
+  fuel: int64;
+}
+
+fn usage() {
+  println("assay {VERSION}");
+  println("");
+  println("  assay FILE                  check the file, then run it");
+  println("  assay walk FILE [NAME]      list each line with its steps, facts, values and Mettle");
+  println("  assay steps FILE            list the steps of each definition");
+  println("  assay check FILE            check the file without running it");
+  println("  assay emit FILE             print the file as Mettle");
+  println("  assay build FILE [-o OUT]   build the file to a program through Mettle");
+  println("  assay prove FILE            have Mettle's prover check every fact again");
+  println("");
+  println("  --target x86_64|riscv64     the machine the Mettle is written for");
+  println("  --prove                     hand every fact to Mettle's prover in the build");
+  println("  --lib                       with emit: leave out main, for use from a Mettle program");
+  println("  --fuel N                    stop a run after N steps");
+}
+
+fn fail(msg: string) -> int32 {
+  println_err("assay: {msg}");
+  return 2;
+}
+
+// the steps of a file or null after an error was printed
+fn load_steps(path: string) -> Program* {
+  match (read_file(path)) {
+    case Ok(src): {
+      var ast: Ast* = parse(path, src);
+      if (ast->failed) {
+        return 0;
+      }
+      var prog: Program* = lower(ast);
+      return if (prog->failed) { 0 } else { prog };
+    }
+    case Err(code): {
+      println_err("assay: cannot read {path}");
+      return 0;
+    }
+  }
+}
+
+// the program of a file analysed or null after an error was printed
+fn load(path: string) -> Facts* {
+  var prog: Program* = load_steps(path);
+  if (prog == 0) {
+    return 0;
+  }
+  var fx: Facts* = infer(prog);
+  return if (fx->failed) { 0 } else { fx };
+}
+
+fn print_steps(prog: Program*) {
+  for fi in 0..prog->funcs.len {
+    var f: Func* = prog->funcs.data[fi];
+    if (f->steps.len == 0) {
+      continue;
+    }
+    println("{prog->names->text(f->name)}");
+    var depth: int32 = 1;
+    for i in 0..f->steps.len {
+      var op: int32 = f->steps.data[i].op;
+      if (op == OP_END || op == OP_NEXT || op == OP_ELSE) {
+        depth = depth - 1;
+      }
+      for d in 0..depth {
+        print("  ");
+      }
+      println(step_text(prog, f, i));
+      if (opens(op) || op == OP_ELSE) {
+        depth = depth + 1;
+      }
+    }
+  }
+}
+
+fn run_file(fx: Facts*, o: Options*) -> int32 {
+  var m: Machine* = machine_new(fx, false);
+  m->fuel = o->fuel;
+  return if (run_main(m)) { 0 } else { 1 };
+}
+
+fn walk_file(fx: Facts*, o: Options*) -> int32 {
+  var e: Emit* = emit_program(fx, o->target, o->prove, true);
+  var m: Machine* = machine_new(fx, true);
+  m->fuel = o->fuel;
+  var ran: bool = run_main(m);
+  walk(fx, e, m, o->name);
+  return if (ran) { 0 } else { 1 };
+}
+
+fn summary(fx: Facts*) {
+  var built: int32 = 0;
+  for id in 0..fx->insts.len {
+    if (!fx->insts.data[id]->tentative && fx->insts.data[id]->func != fx->prog->main) {
+      built = built + 1;
+    }
+  }
+  println("checked {fx->prog->funcs.len - 1} definitions in {built} forms");
+}
+
+fn stem(file: string) -> string {
+  var ends: bool = file.length > 3 && str_slice(file, file.length - 3, 3) == ".as";
+  return if (ends) { str_slice(file, 0, file.length - 3) } else { "{file}.out" };
+}
+
+fn run_mettle(words: string[]) -> int32 {
+  var arena: Arena* = arena_init(65536);
+  var out: StrBuf* = strbuf_new(arena, 4096);
+  var err: StrBuf* = strbuf_new(arena, 4096);
+  var st: ProcStatus;
+  if (proc_run(words, "", out, err, -1, &st) < 0) {
+    arena_free(arena);
+    return fail("cannot run mettle, which assay build needs on the PATH");
+  }
+  var status: int32 = if (st.signaled != 0) { 1 } else { st.code };
+  if (status != 0) {
+    print(strbuf_finish_string(out));
+    print_err(strbuf_finish_string(err));
+  }
+  arena_free(arena);
+  return status;
+}
+
+fn build_file(fx: Facts*, o: Options*) -> int32 {
+  var e: Emit* = emit_program(fx, o->target, o->prove, true);
+  if (e->failed) {
+    return fail("a span of this file does not start on a whole byte, which the build needs");
+  }
+  var out: string = if (o->out.length > 0) { o->out } else { stem(o->file) };
+  var source: string = "{out}.mettle";
+  if (!write_file(source, emit_text(e))) {
+    return fail("cannot write {source}");
+  }
+  var words: string[10];
+  words[0] = "mettle";
+  words[1] = "--build";
+  words[2] = "--release";
+  words[3] = "--quiet";
+  words[4] = source;
+  words[5] = "-o";
+  words[6] = out;
+  var n: int64 = 7;
+  if (o->target == TARGET_RV64) {
+    words[5] = "--target";
+    words[6] = "riscv64-linux";
+    words[7] = "-o";
+    words[8] = out;
+    n = 9;
+  }
+  var all: string[] = { data: &words[0], length: n };
+  return run_mettle(all);
+}
+
+// writes the proof build and has mettle prove every fact in it
+fn prove_file(fx: Facts*, o: Options*) -> int32 {
+  var e: Emit* = emit_program(fx, o->target, true, false);
+  var out: string = if (o->out.length > 0) { o->out } else { stem(o->file) };
+  var source: string = "{out}.prove.mettle";
+  if (!write_file(source, emit_text(e))) {
+    return fail("cannot write {source}");
+  }
+  var words: string[3];
+  words[0] = "mettle";
+  words[1] = "check";
+  words[2] = source;
+  var all: string[] = { data: &words[0], length: 3 };
+  var status: int32 = run_mettle(all);
+  if (status == 0) {
+    var facts: string = if (e->proofs == 1) { "1 fact" } else { "{e->proofs} facts" };
+    println("mettle proved {facts} of {o->file}");
+  }
+  return status;
+}
+
+fn is_command(word: string) -> bool {
+  var plain: bool = word == "walk" || word == "steps" || word == "check" || word == "prove";
+  return plain || word == "emit" || word == "build" || word == "run";
+}
+
+fn parse_options(args: string*, n: int32, o: Options*) -> int32 {
+  o->command = "run";
+  var i: int32 = 1;
+  if (i < n && is_command(args[i])) {
+    o->command = args[i];
+    i = i + 1;
+  }
+  while (i < n) {
+    var a: string = args[i];
+    var value: string = if (i + 1 < n) { args[i + 1] } else { "" };
+    if (a == "-o") {
+      o->out = value;
+      i = i + 1;
+    } else if (a == "--target") {
+      if (value != "x86_64" && value != "riscv64") {
+        return fail("--target takes x86_64 or riscv64");
+      }
+      o->target = if (value == "riscv64") { TARGET_RV64 } else { TARGET_X64 };
+      i = i + 1;
+    } else if (a == "--fuel") {
+      o->fuel = str_to_i64_or(value, 0);
+      if (o->fuel < 1) {
+        return fail("--fuel takes a count of steps, at least 1");
+      }
+      i = i + 1;
+    } else if (a == "--prove") {
+      o->prove = true;
+    } else if (a == "--lib") {
+      o->lib = true;
+    } else if (o->file.length == 0) {
+      o->file = a;
+    } else if (o->name.length == 0) {
+      o->name = a;
+    } else {
+      return fail("too many arguments");
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn main() -> int32 {
+  var args: string[64];
+  var n: int32 = env_args(&args[0], 64);
+  if (n > 64) {
+    return fail("too many arguments");
+  }
+  if (n < 2 || args[1] == "-h" || args[1] == "help") {
+    usage();
+    return if (n < 2) { 2 } else { 0 };
+  }
+  if (args[1] == "-v") {
+    println("assay {VERSION}");
+    return 0;
+  }
+  var o: Options;
+  var bad: int32 = parse_options(&args[0], n, &o);
+  if (bad != 0) {
+    return bad;
+  }
+  if (o.file.length == 0) {
+    return fail("name a file");
+  }
+  if (o.command == "steps") {
+    var prog: Program* = load_steps(o.file);
+    if (prog == 0) {
+      return 1;
+    }
+    print_steps(prog);
+    return 0;
+  }
+  var fx: Facts* = load(o.file);
+  if (fx == 0) {
+    return 1;
+  }
+  if (o.command == "check") {
+    summary(fx);
+    return 0;
+  }
+  if (o.command == "walk") {
+    return walk_file(fx, &o);
+  }
+  if (o.command == "emit") {
+    var e: Emit* = emit_program(fx, o.target, o.prove, !o.lib);
+    print(emit_text(e));
+    return 0;
+  }
+  if (o.command == "prove") {
+    return prove_file(fx, &o);
+  }
+  if (o.command == "build") {
+    if (o.prove && prove_file(fx, &o) != 0) {
+      return 1;
+    }
+    o.prove = false;
+    return build_file(fx, &o);
+  }
+  return run_file(fx, &o);
+}

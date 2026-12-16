@@ -1,0 +1,17 @@
+// times the hops definition that assay wrote from ipv4as
+import "std/io";
+import "gen";
+
+HARNESS
+
+fn main() -> int32 {
+  fill();
+  var total: uint64 = 0;
+  for rep in 0..REPS {
+    for k in 0..256 {
+      total = total + (uint64)hops(assay_bits(&g_buf[k * SLOT], g_len[k] * 8));
+    }
+  }
+  println("{total}");
+  return 0;
+}

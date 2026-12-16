@@ -1,0 +1,1888 @@
+// the syntax tree to steps
+import "std/conv";
+import "std/io";
+import "std/mem";
+import "common/vec";
+import "common/interner";
+import "common/diag";
+import "front/lexer";
+import "front/ast";
+import "step";
+
+const MOST: int64 = (int64)0x7FFFFFFFFFFFFFFE;
+const LEAST: int64 = (int64)0x8000000000000001;
+const F_NUM: int32 = 0;
+const F_BITS: int32 = 1;
+const F_SPAN: int32 = 2;
+const F_RULE: int32 = 3;
+const TAIL_NONE: int32 = 0;
+const TAIL_VALUE: int32 = 1;
+const TAIL_RET: int32 = 2;
+
+struct Opnd {
+  slot: int32;
+  k: int64;
+}
+
+struct Field {
+  name: int32;
+  node: int32;
+  kind: int32;
+  fixed: bool;
+  width: int64;
+  scale: int64;
+  needed: bool;
+  first: int32;
+  last: int32;
+}
+
+struct Layout {
+  name: int32;
+  order: int32;
+  node: int32;
+  fields: Vec<Field>;
+}
+
+// a count of bits as a constant plus slots each times a whole number
+struct Sum {
+  k: int64;
+  n: int32;
+  slot: int32[4];
+  times: int64[4];
+}
+
+// where one field of a matched layout lies and the slot of its number once read
+struct Place {
+  value: int32;
+  at: Sum;
+  width: Sum;
+}
+
+struct Binding {
+  name: int32;
+  subject: int32;
+  layout: int32;
+  places: Vec<Place>;
+}
+
+struct Var {
+  name: int32;
+  slot: int32;
+}
+
+struct Constant {
+  name: int32;
+  value: int64;
+}
+
+struct Def {
+  name: int32;
+  node: int32;
+  func: int32;
+}
+
+export struct Lower {
+  ast: Ast*;
+  prog: Program*;
+  f: Func*;
+  vars: Vec<Var>;
+  binds: Vec<Binding>;
+  layouts: Vec<Layout>;
+  consts: Vec<Constant>;
+  defs: Vec<Def>;
+  line: int32;
+  col: int32;
+  len: int32;
+  scope: int32;
+  declaring: Layout*;
+}
+
+fn imm(k: int64) -> Opnd {
+  var o: Opnd;
+  o.slot = IMM;
+  o.k = k;
+  return o;
+}
+
+fn in_slot(slot: int32) -> Opnd {
+  var o: Opnd;
+  o.slot = slot;
+  o.k = 0;
+  return o;
+}
+
+fn nd(l: Lower*, id: int32) -> Node* {
+  return node_at(l->ast, id);
+}
+
+fn err(l: Lower*, id: int32, msg: string) {
+  if (l->prog->failed) {
+    return;
+  }
+  l->prog->failed = true;
+  var n: Node* = nd(l, id);
+  var r: Report = report_new(l->ast->file, l->ast->src, n->line, n->col, msg);
+  report_span(&r, if (n->len > 0) { n->len } else { 1 });
+  report_print(&r);
+}
+
+fn here(l: Lower*, id: int32) {
+  var n: Node* = nd(l, id);
+  l->line = n->line;
+  l->col = n->col;
+  l->len = n->len;
+}
+
+fn emit(l: Lower*, op: int32) -> int32 {
+  var s: Step;
+  s.op = op;
+  s.dst = NONE;
+  s.a = NONE;
+  s.b = NONE;
+  s.c = NONE;
+  s.aux = NONE;
+  s.line = l->line;
+  s.col = l->col;
+  s.len = l->len;
+  return l->f->steps.push(s);
+}
+
+fn at(l: Lower*, i: int32) -> Step* {
+  return &l->f->steps.data[i];
+}
+
+fn temp(l: Lower*) -> int32 {
+  var s: Slot;
+  s.name = -1;
+  l->f->temps = l->f->temps + 1;
+  s.temp = l->f->temps;
+  return l->f->slots.push(s);
+}
+
+fn named(l: Lower*, name: int32) -> int32 {
+  for i in 0..l->vars.len {
+    if (l->vars.data[i].name == name) {
+      return l->vars.data[i].slot;
+    }
+  }
+  var s: Slot;
+  s.name = name;
+  s.temp = 0;
+  var v: Var;
+  v.name = name;
+  v.slot = l->f->slots.push(s);
+  l->vars.push(v);
+  return v.slot;
+}
+
+fn find_var(l: Lower*, name: int32) -> int32 {
+  for i in 0..l->vars.len {
+    if (l->vars.data[i].name == name) {
+      return l->vars.data[i].slot;
+    }
+  }
+  return NONE;
+}
+
+fn find_def(l: Lower*, name: int32) -> int32 {
+  for i in 0..l->defs.len {
+    if (l->defs.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn find_layout(l: Lower*, name: int32) -> int32 {
+  for i in 0..l->layouts.len {
+    if (l->layouts.data[i].name == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn find_bind(l: Lower*, name: int32) -> int32 {
+  var i: int32 = l->binds.len - 1;
+  while (i >= 0) {
+    if (l->binds.data[i].name == name) {
+      return i;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+fn find_field(lay: Layout*, name: int32) -> int32 {
+  for i in 0..lay->fields.len {
+    if (lay->fields.data[i].name == name && lay->fields.data[i].kind != F_RULE) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn set_a(l: Lower*, i: int32, o: Opnd) {
+  at(l, i)->a = o.slot;
+  at(l, i)->ka = o.k;
+}
+
+fn set_b(l: Lower*, i: int32, o: Opnd) {
+  at(l, i)->b = o.slot;
+  at(l, i)->kb = o.k;
+}
+
+fn set_c(l: Lower*, i: int32, o: Opnd) {
+  at(l, i)->c = o.slot;
+  at(l, i)->kc = o.k;
+}
+
+// one step with a fresh temp as its result
+fn op2(l: Lower*, op: int32, a: Opnd, b: Opnd) -> Opnd {
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, op);
+  at(l, i)->dst = dst;
+  set_a(l, i, a);
+  set_b(l, i, b);
+  return in_slot(dst);
+}
+
+fn op1(l: Lower*, op: int32, a: Opnd) -> Opnd {
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, op);
+  at(l, i)->dst = dst;
+  set_a(l, i, a);
+  return in_slot(dst);
+}
+
+// a slot that holds the operand for the steps that take no number in place
+fn in_a_slot(l: Lower*, o: Opnd) -> int32 {
+  if (o.slot != IMM) {
+    return o.slot;
+  }
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, OP_CONST);
+  at(l, i)->dst = dst;
+  at(l, i)->ka = o.k;
+  return dst;
+}
+
+fn open_if(l: Lower*, cond: Opnd) {
+  var i: int32 = emit(l, OP_IF);
+  at(l, i)->a = in_a_slot(l, cond);
+}
+
+// leaves the row when the test does not hold
+fn need(l: Lower*, cond: Opnd) {
+  var i: int32 = emit(l, OP_NEED);
+  at(l, i)->a = in_a_slot(l, cond);
+}
+
+fn truth(l: Lower*, dst: int32, value: int64) {
+  var i: int32 = emit(l, OP_TRUTH);
+  at(l, i)->dst = dst;
+  at(l, i)->ka = value;
+}
+
+fn checked_add(a: int64, b: int64, ok: bool*) -> int64 {
+  var s: int64 = (int64)((uint64)a + (uint64)b);
+  if ((a >= 0) == (b >= 0) && (s >= 0) != (a >= 0)) {
+    *ok = false;
+  }
+  if (s > MOST || s < LEAST) {
+    *ok = false;
+  }
+  return s;
+}
+
+fn checked_mul(a: int64, b: int64, ok: bool*) -> int64 {
+  if (a == 0 || b == 0) {
+    return 0;
+  }
+  var p: int64 = (int64)((uint64)a * (uint64)b);
+  if (a < LEAST || b < LEAST || p / b != a || p > MOST || p < LEAST) {
+    *ok = false;
+  }
+  return p;
+}
+
+fn fold(op: int32, a: int64, b: int64, ok: bool*) -> int64 {
+  if (op == T_PLUS) {
+    return checked_add(a, b, ok);
+  }
+  if (op == T_MINUS) {
+    return checked_add(a, -b, ok);
+  }
+  if (op == T_STAR) {
+    return checked_mul(a, b, ok);
+  }
+  if (op == T_SLASH || op == K_MOD) {
+    if (a < 0 || b <= 0) {
+      *ok = false;
+      return 0;
+    }
+    return if (op == T_SLASH) { a / b } else { a % b };
+  }
+  if (op == T_AMP || op == T_PIPE || op == T_CARET) {
+    var joined: int64 = if (op == T_AMP) { a & b } else if (op == T_PIPE) { a | b } else { a ^ b };
+    if (joined > MOST || joined < LEAST) {
+      *ok = false;
+    }
+    return joined;
+  }
+  if (op == T_SHL || op == T_SHR) {
+    if (b < 0 || b > 62) {
+      *ok = false;
+      return 0;
+    }
+    if (op == T_SHR) {
+      return a >> b;
+    }
+    var moved: int64 = (int64)((uint64)a << (uint64)b);
+    if ((moved >> b) != a || moved > MOST || moved < LEAST) {
+      *ok = false;
+    }
+    return moved;
+  }
+  *ok = false;
+  return 0;
+}
+
+// the value of a top level constant unless a field or a local has the name
+fn const_name(l: Lower*, name: int32, ok: bool*) -> int64 {
+  var lay: Layout* = l->declaring;
+  if (l->scope >= 0) {
+    lay = &l->layouts.data[l->binds.data[l->scope].layout];
+  }
+  var hidden: bool = (lay != 0 && find_field(lay, name) >= 0) || find_var(l, name) != NONE;
+  for i in 0..l->consts.len {
+    if (l->consts.data[i].name == name && !hidden) {
+      return l->consts.data[i].value;
+    }
+  }
+  *ok = false;
+  return 0;
+}
+
+// the value of an expression made of numbers and top level constants only
+fn const_eval(l: Lower*, id: int32, ok: bool*) -> int64 {
+  var n: Node* = nd(l, id);
+  if (n->kind == N_NUM) {
+    return n->num;
+  }
+  if (n->kind == N_NAME) {
+    return const_name(l, n->name, ok);
+  }
+  if (n->kind == N_UNARY && n->op == T_MINUS) {
+    var inner: int64 = const_eval(l, n->a, ok);
+    if (inner <= LEAST) {
+      *ok = false;
+      return 0;
+    }
+    return -inner;
+  }
+  if (n->kind == N_UNARY && n->op == T_TILDE) {
+    return ~const_eval(l, n->a, ok);
+  }
+  if (n->kind == N_BINARY) {
+    var a: int64 = const_eval(l, n->a, ok);
+    var b: int64 = const_eval(l, n->b, ok);
+    if (!*ok) {
+      return 0;
+    }
+    return fold(n->op, a, b, ok);
+  }
+  *ok = false;
+  return 0;
+}
+
+fn hex_digit(c: int32) -> int32 {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  return -1;
+}
+
+// the bytes of a quoted text or of quoted hex digits
+fn literal(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var raw: string = str_slice(l->ast->src, n->num, (int64)n->op);
+  var bytes: uint8* = (uint8*)grab((int64)raw.length + 1);
+  var count: int64 = 0;
+  if (n->kind == N_TEXT) {
+    mem_copy((cstring)bytes, (cstring)raw.chars, raw.length);
+    count = (int64)raw.length;
+  } else {
+    var half: int32 = -1;
+    for i in 0..raw.length {
+      var d: int32 = hex_digit((int32)raw[i]);
+      if (d < 0 && raw[i] != ' ' && raw[i] != '_') {
+        err(l, id, "hex text holds hex digits, spaces and _ only");
+        free(bytes);
+        return imm(0);
+      }
+      if (d >= 0 && half < 0) {
+        half = d;
+      } else if (d >= 0) {
+        bytes[count] = (uint8)(half * 16 + d);
+        count = count + 1;
+        half = -1;
+      }
+    }
+    if (half >= 0) {
+      err(l, id, "hex text needs an even count of digits");
+      free(bytes);
+      return imm(0);
+    }
+  }
+  var lit: Lit;
+  lit.data = bytes;
+  lit.bits = count * 8;
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, OP_LIT);
+  at(l, i)->dst = dst;
+  at(l, i)->aux = l->prog->lits.push(lit);
+  return in_slot(dst);
+}
+
+const OP_TOKENS: int32[16] = [
+  T_PLUS, T_MINUS, T_STAR, T_SLASH, K_MOD, T_AMP, T_PIPE, T_CARET, T_SHL, T_SHR,
+  T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE
+];
+const OP_STEPS: int32[16] = [
+  OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR,
+  OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE
+];
+
+fn binary_op(tok: int32) -> int32 {
+  for i in 0..OP_TOKENS.length {
+    if (OP_TOKENS[i] == tok) {
+      return OP_STEPS[i];
+    }
+  }
+  return 0;
+}
+
+// a and b or a or b where b runs only when a does not settle the answer
+fn short_circuit(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var result: int32 = temp(l);
+  var first: Opnd = lower_expr(l, n->a);
+  here(l, id);
+  var i: int32 = emit(l, OP_COPY);
+  at(l, i)->dst = result;
+  set_a(l, i, first);
+  if (n->op == K_AND) {
+    open_if(l, in_slot(result));
+  } else {
+    open_if(l, op1(l, OP_LNOT, in_slot(result)));
+  }
+  var second: Opnd = lower_expr(l, n->b);
+  here(l, id);
+  var j: int32 = emit(l, OP_COPY);
+  at(l, j)->dst = result;
+  set_a(l, j, second);
+  emit(l, OP_END);
+  return in_slot(result);
+}
+
+fn call(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var text: string = name_of(l->ast, n->name);
+  if (text == "len") {
+    if (n->first < 0 || nd(l, n->first)->next >= 0) {
+      err(l, id, "len takes one run of bits");
+      return imm(0);
+    }
+    var bits: Opnd = lower_expr(l, n->first);
+    here(l, id);
+    return op1(l, OP_LEN, bits);
+  }
+  var d: int32 = find_def(l, n->name);
+  if (d < 0) {
+    var what: string = if (find_layout(l, n->name) >= 0) {
+      "a layout reads bits on the left of a table row only"
+    } else {
+      "no definition is named '{text}'"
+    };
+    err(l, id, what);
+    return imm(0);
+  }
+  var slots: Vec<int32>;
+  var arg: int32 = n->first;
+  while (arg >= 0) {
+    slots.push(in_a_slot(l, lower_expr(l, arg)));
+    arg = nd(l, arg)->next;
+  }
+  here(l, id);
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, OP_CALL);
+  at(l, i)->dst = dst;
+  at(l, i)->aux = l->defs.data[d].func;
+  at(l, i)->b = l->f->args.len;
+  at(l, i)->c = slots.len;
+  for k in 0..slots.len {
+    l->f->args.push(slots.data[k]);
+  }
+  slots.release();
+  return in_slot(dst);
+}
+
+fn add_opnds(l: Lower*, a: Opnd, b: Opnd) -> Opnd {
+  if (a.slot == IMM && b.slot == IMM) {
+    return imm(a.k + b.k);
+  }
+  if (a.slot == IMM && a.k == 0) {
+    return b;
+  }
+  if (b.slot == IMM && b.k == 0) {
+    return a;
+  }
+  return op2(l, OP_ADD, a, b);
+}
+
+fn sub_opnds(l: Lower*, a: Opnd, b: Opnd) -> Opnd {
+  if (a.slot == IMM && b.slot == IMM) {
+    return imm(a.k - b.k);
+  }
+  if (b.slot == IMM && b.k == 0) {
+    return a;
+  }
+  return op2(l, OP_SUB, a, b);
+}
+
+fn sum_of(k: int64) -> Sum {
+  var out: Sum;
+  out.k = k;
+  out.n = 0;
+  return out;
+}
+
+fn sum_add_term(out: Sum*, slot: int32, times: int64) {
+  for i in 0..out->n {
+    if (out->slot[i] == slot) {
+      out->times[i] = out->times[i] + times;
+      return;
+    }
+  }
+  out->slot[out->n] = slot;
+  out->times[out->n] = times;
+  out->n = out->n + 1;
+}
+
+// drops the slots whose count came to zero
+fn sum_tidy(out: Sum*) {
+  var kept: int32 = 0;
+  for i in 0..out->n {
+    if (out->times[i] != 0) {
+      out->slot[kept] = out->slot[i];
+      out->times[kept] = out->times[i];
+      kept = kept + 1;
+    }
+  }
+  out->n = kept;
+}
+
+// a + b * scale or ok false when it needs more than four slots
+fn sum_plus(a: Sum, b: Sum, scale: int64, ok: bool*) -> Sum {
+  var out: Sum = a;
+  out.k = a.k + b.k * scale;
+  for i in 0..b.n {
+    var known: bool = false;
+    for j in 0..out.n {
+      known = known || out.slot[j] == b.slot[i];
+    }
+    if (!known && out.n == 4) {
+      *ok = false;
+      return a;
+    }
+    sum_add_term(&out, b.slot[i], b.times[i] * scale);
+  }
+  sum_tidy(&out);
+  return out;
+}
+
+// the steps that make the part of a sum whose counts have the sign `sign`
+fn sum_side(l: Lower*, v: Sum, sign: int64) -> Opnd {
+  var out: Opnd = imm(if (v.k * sign > 0) { v.k * sign } else { 0 });
+  for i in 0..v.n {
+    var times: int64 = v.times[i] * sign;
+    if (times <= 0) {
+      continue;
+    }
+    var part: Opnd = in_slot(v.slot[i]);
+    if (times != 1) {
+      part = op2(l, OP_MUL, part, imm(times));
+    }
+    out = add_opnds(l, out, part);
+  }
+  return out;
+}
+
+// the steps that make a sum as one value
+fn sum_value(l: Lower*, v: Sum) -> Opnd {
+  var plus: Opnd = sum_side(l, v, 1);
+  var minus: Opnd = sum_side(l, v, -1);
+  if (minus.slot == IMM && minus.k == 0) {
+    return plus;
+  }
+  return sub_opnds(l, plus, minus);
+}
+
+// a size written with plus and minus over numbers and number fields as a sum
+fn size_sum(l: Lower*, id: int32, ok: bool*) -> Sum {
+  var n: Node* = nd(l, id);
+  var fixed: bool = true;
+  var k: int64 = const_eval(l, id, &fixed);
+  if (fixed) {
+    return sum_of(k);
+  }
+  var plain: bool = n->kind == N_BINARY && (n->op == T_PLUS || n->op == T_MINUS);
+  if (plain) {
+    var a: Sum = size_sum(l, n->a, ok);
+    var b: Sum = size_sum(l, n->b, ok);
+    return sum_plus(a, b, if (n->op == T_PLUS) { 1 } else { -1 }, ok);
+  }
+  if (n->kind == N_BINARY && n->op == T_STAR) {
+    var scaled: bool = true;
+    var by: int64 = const_eval(l, n->b, &scaled);
+    if (scaled) {
+      return sum_plus(sum_of(0), size_sum(l, n->a, ok), by, ok);
+    }
+  }
+  var v: Opnd = lower_expr(l, id);
+  if (v.slot == IMM) {
+    return sum_of(v.k);
+  }
+  var out: Sum = sum_of(0);
+  sum_add_term(&out, v.slot, 1);
+  return out;
+}
+
+// the number of a field read again unless the match already holds it in a slot
+fn field_number(l: Lower*, bi: int32, fi: int32) -> Opnd {
+  var b: Binding* = &l->binds.data[bi];
+  var p: Place = b->places.data[fi];
+  if (p.value != NONE) {
+    return in_slot(p.value);
+  }
+  var lay: Layout* = &l->layouts.data[b->layout];
+  var f: Field = lay->fields.data[fi];
+  var from: Opnd = sum_value(l, p.at);
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, OP_TAKE);
+  at(l, i)->dst = dst;
+  at(l, i)->a = l->binds.data[bi].subject;
+  set_b(l, i, from);
+  at(l, i)->kc = f.width;
+  at(l, i)->aux = lay->order;
+  if (f.scale == 1) {
+    return in_slot(dst);
+  }
+  return op2(l, OP_MUL, in_slot(dst), imm(f.scale));
+}
+
+fn slice(l: Lower*, subject: int32, from: Opnd, width: Opnd) -> Opnd {
+  var dst: int32 = temp(l);
+  var i: int32 = emit(l, OP_SLICE);
+  at(l, i)->dst = dst;
+  at(l, i)->a = subject;
+  set_b(l, i, from);
+  set_c(l, i, width);
+  return in_slot(dst);
+}
+
+fn field_value(l: Lower*, bi: int32, fi: int32, id: int32) -> Opnd {
+  var b: Binding* = &l->binds.data[bi];
+  var lay: Layout* = &l->layouts.data[b->layout];
+  var f: Field = lay->fields.data[fi];
+  here(l, id);
+  if (f.kind == F_NUM) {
+    return field_number(l, bi, fi);
+  }
+  var subject: int32 = b->subject;
+  if (f.kind == F_BITS) {
+    var p: Place = b->places.data[fi];
+    var from: Opnd = sum_value(l, p.at);
+    return slice(l, subject, from, sum_value(l, p.width));
+  }
+  var first: Place = b->places.data[f.first];
+  var last: Place = b->places.data[f.last];
+  var ok: bool = true;
+  var end: Sum = sum_plus(last.at, last.width, 1, &ok);
+  var span: Sum = sum_plus(end, first.at, -1, &ok);
+  var from: Opnd = sum_value(l, first.at);
+  return slice(l, subject, from, sum_value(l, span));
+}
+
+fn name_value(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  if (l->scope >= 0) {
+    var lay: Layout* = &l->layouts.data[l->binds.data[l->scope].layout];
+    var fi: int32 = find_field(lay, n->name);
+    if (fi >= 0) {
+      return field_value(l, l->scope, fi, id);
+    }
+    if (name_of(l->ast, n->name) == "this") {
+      return in_slot(l->binds.data[l->scope].subject);
+    }
+  }
+  var slot: int32 = find_var(l, n->name);
+  if (slot != NONE) {
+    return in_slot(slot);
+  }
+  for i in 0..l->consts.len {
+    if (l->consts.data[i].name == n->name) {
+      return imm(l->consts.data[i].value);
+    }
+  }
+  if (find_bind(l, n->name) >= 0) {
+    err(l, id, "write a field after '{name_of(l->ast, n->name)}', as in name.field");
+    return imm(0);
+  }
+  err(l, id, "unknown name '{name_of(l->ast, n->name)}'");
+  return imm(0);
+}
+
+fn field_access(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var owner: Node* = nd(l, n->a);
+  var bi: int32 = if (owner->kind == N_NAME) { find_bind(l, owner->name) } else { -1 };
+  if (bi < 0) {
+    err(l, n->a, "a field is read from a name that a layout row bound");
+    return imm(0);
+  }
+  var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
+  var fi: int32 = find_field(lay, n->name);
+  if (fi < 0) {
+    var field: string = name_of(l->ast, n->name);
+    err(l, id, "the layout {name_of(l->ast, lay->name)} has no field '{field}'");
+    return imm(0);
+  }
+  return field_value(l, bi, fi, id);
+}
+
+fn has_named(l: Lower*, id: int32) -> bool {
+  var first: int32 = nd(l, id)->first;
+  return first >= 0 && nd(l, first)->kind == N_NAMED;
+}
+
+// the bits of a word below a field when every field is a number of fixed width and no rule
+fn word_shift(l: Lower*, li: int32, fi: int32, id: int32, total: int64*) -> int64 {
+  var lay: Layout* = &l->layouts.data[li];
+  var below: int64 = 0;
+  *total = 0;
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    var plain: bool = f.kind == F_NUM && f.fixed && f.scale == 1 && nd(l, f.node)->op == 0;
+    if (!plain) {
+      err(l, id, "a layout packed in one number has number fields with no unit and no rule");
+      return 0;
+    }
+    *total = *total + f.width;
+    var lower: bool = if (lay->order == BIG) { i > fi } else { i < fi };
+    if (lower) {
+      below = below + f.width;
+    }
+  }
+  if (*total > 62) {
+    err(l, id, "a layout packed in one number is at most 62 bits wide");
+  }
+  return below;
+}
+
+// a field cut out of a number that holds the whole layout
+fn pick(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var field: Node* = nd(l, n->a);
+  var owner: Node* = nd(l, field->a);
+  var li: int32 = if (owner->kind == N_NAME) { find_layout(l, owner->name) } else { -1 };
+  var fi: int32 = if (li >= 0) { find_field(&l->layouts.data[li], field->name) } else { -1 };
+  if (fi < 0) {
+    err(l, n->a, "write LAYOUT.field(number) to read a field out of a number");
+    return imm(0);
+  }
+  var total: int64 = 0;
+  var shift: int64 = word_shift(l, li, fi, id, &total);
+  var word: Opnd = lower_expr(l, n->b);
+  here(l, id);
+  var moved: Opnd = if (shift > 0) { op2(l, OP_SHR, word, imm(shift)) } else { word };
+  var width: int64 = l->layouts.data[li].fields.data[fi].width;
+  return op2(l, OP_AND, moved, imm(((int64)1 << width) - 1));
+}
+
+fn same_text(l: Lower*, a: int32, b: int32) -> bool {
+  var x: Node* = nd(l, a);
+  var y: Node* = nd(l, b);
+  var one: string = str_slice(source_line(l->ast->src, x->line), (int64)x->col - 1, (int64)x->len);
+  var two: string = str_slice(source_line(l->ast->src, y->line), (int64)y->col - 1, (int64)y->len);
+  return x->line > 0 && one == two;
+}
+
+// the number a pick reads from when it reads field `fi` of layout `li` or -1
+fn picked_from(l: Lower*, id: int32, li: int32, fi: int32) -> int32 {
+  var n: Node* = nd(l, id);
+  if (n->kind != N_PICK) {
+    return -1;
+  }
+  var field: Node* = nd(l, n->a);
+  var owner: Node* = nd(l, field->a);
+  var same: bool = owner->kind == N_NAME && find_layout(l, owner->name) == li;
+  if (!same || find_field(&l->layouts.data[li], field->name) != fi) {
+    return -1;
+  }
+  return n->b;
+}
+
+fn is_lane_op(op: int32) -> bool {
+  return op == T_PLUS || op == T_AMP || op == T_PIPE || op == T_CARET;
+}
+
+// true when every field is the same operator on that field of the same two numbers
+fn is_lanes(l: Lower*, id: int32, li: int32, x: int32*, y: int32*, op: int32*) -> bool {
+  var arg: int32 = nd(l, id)->first;
+  var first: bool = true;
+  while (arg >= 0) {
+    var fi: int32 = find_field(&l->layouts.data[li], nd(l, arg)->name);
+    var value: Node* = nd(l, nd(l, arg)->a);
+    if (fi < 0 || value->kind != N_BINARY || !is_lane_op(value->op)) {
+      return false;
+    }
+    var left: int32 = picked_from(l, value->a, li, fi);
+    var right: int32 = picked_from(l, value->b, li, fi);
+    if (left < 0 || right < 0) {
+      return false;
+    }
+    if (first) {
+      *x = left;
+      *y = right;
+      *op = value->op;
+    } else if (!same_text(l, left, *x) || !same_text(l, right, *y) || value->op != *op) {
+      return false;
+    }
+    first = false;
+    arg = nd(l, arg)->next;
+  }
+  return !first;
+}
+
+// the test that a value fits its field which the facts must prove
+fn must_fit(l: Lower*, value: Opnd, width: int64) {
+  var test: Opnd = op2(l, OP_IN, value, imm(0));
+  at(l, l->f->steps.len - 1)->kc = ((int64)1 << width) - 1;
+  var i: int32 = emit(l, OP_MUST);
+  at(l, i)->a = in_a_slot(l, test);
+  at(l, i)->kb = width;
+}
+
+// a layout called with named values makes a number that holds every field
+fn pack(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var li: int32 = find_layout(l, n->name);
+  var lay: Layout* = &l->layouts.data[li];
+  var count: int32 = 0;
+  var arg: int32 = n->first;
+  while (arg >= 0) {
+    var named_ok: bool = nd(l, arg)->kind == N_NAMED;
+    if (!named_ok || find_field(lay, nd(l, arg)->name) < 0) {
+      err(l, arg, "name each field of the layout once, as in field: value");
+      return imm(0);
+    }
+    count = count + 1;
+    arg = nd(l, arg)->next;
+  }
+  if (count != lay->fields.len) {
+    err(l, id, "this gives {count} fields, and the layout has {lay->fields.len}");
+    return imm(0);
+  }
+  var x: int32 = -1;
+  var y: int32 = -1;
+  var op: int32 = 0;
+  var lanes: bool = is_lanes(l, id, li, &x, &y, &op);
+  var out: Opnd = imm(0);
+  arg = n->first;
+  while (arg >= 0 && !l->prog->failed) {
+    var fi: int32 = find_field(lay, nd(l, arg)->name);
+    var total: int64 = 0;
+    var shift: int64 = word_shift(l, li, fi, arg, &total);
+    var value: Opnd = lower_expr(l, nd(l, arg)->a);
+    here(l, arg);
+    must_fit(l, value, lay->fields.data[fi].width);
+    var zero: bool = value.slot == IMM && value.k == 0;
+    if (!lanes && !zero) {
+      var moved: Opnd = if (shift > 0) { op2(l, OP_SHL, value, imm(shift)) } else { value };
+      out = if (out.slot == IMM && out.k == 0) { moved } else { op2(l, OP_OR, out, moved) };
+    }
+    arg = nd(l, arg)->next;
+  }
+  if (!lanes) {
+    return out;
+  }
+  var left: Opnd = lower_expr(l, x);
+  var right: Opnd = lower_expr(l, y);
+  here(l, id);
+  return op2(l, binary_op(op), left, right);
+}
+
+fn lower_expr(l: Lower*, id: int32) -> Opnd {
+  if (id < 0 || l->prog->failed) {
+    return imm(0);
+  }
+  var n: Node* = nd(l, id);
+  var ok: bool = true;
+  var folded: int64 = const_eval(l, id, &ok);
+  if (ok) {
+    return imm(folded);
+  }
+  here(l, id);
+  if (n->kind == N_TRUTH) {
+    var dst: int32 = temp(l);
+    truth(l, dst, n->num);
+    return in_slot(dst);
+  }
+  if (n->kind == N_TEXT || n->kind == N_HEX) {
+    return literal(l, id);
+  }
+  if (n->kind == N_NAME) {
+    return name_value(l, id);
+  }
+  if (n->kind == N_FIELD) {
+    return field_access(l, id);
+  }
+  if (n->kind == N_PICK) {
+    return pick(l, id);
+  }
+  if (n->kind == N_CALL && find_layout(l, n->name) >= 0 && has_named(l, id)) {
+    return pack(l, id);
+  }
+  if (n->kind == N_CALL) {
+    return call(l, id);
+  }
+  if (n->kind == N_UNARY) {
+    var inner: Opnd = lower_expr(l, n->a);
+    here(l, id);
+    var op: int32 = OP_LNOT;
+    if (n->op == T_MINUS) {
+      op = OP_NEG;
+    } else if (n->op == T_TILDE) {
+      op = OP_NOT;
+    }
+    return op1(l, op, inner);
+  }
+  if (n->kind == N_BINARY && (n->op == K_AND || n->op == K_OR)) {
+    return short_circuit(l, id);
+  }
+  if (n->kind == N_BINARY) {
+    var a: Opnd = lower_expr(l, n->a);
+    var b: Opnd = lower_expr(l, n->b);
+    here(l, id);
+    return op2(l, binary_op(n->op), a, b);
+  }
+  if (n->kind == N_WRAP || n->kind == N_CLAMP) {
+    return wrap_or_clamp(l, id);
+  }
+  err(l, id, "expected a value here");
+  return imm(0);
+}
+
+fn wrap_or_clamp(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var inner: Opnd = lower_expr(l, n->a);
+  var ok: bool = true;
+  var first: int64 = const_eval(l, n->b, &ok);
+  var second: int64 = if (n->kind == N_CLAMP) { const_eval(l, n->c, &ok) } else { 0 };
+  if (!ok) {
+    err(l, n->b, "this must be a number known before the program runs");
+    return imm(0);
+  }
+  here(l, id);
+  if (n->kind == N_WRAP) {
+    if (first < 1 || first > 62) {
+      err(l, n->b, "wrap takes a width from 1 to 62 bits");
+      return imm(0);
+    }
+    return op2(l, OP_WRAP, inner, imm(first));
+  }
+  if (first > second) {
+    err(l, n->b, "the first end of a clamp is at most the second");
+    return imm(0);
+  }
+  var out: Opnd = op2(l, OP_CLAMP, inner, imm(first));
+  at(l, l->f->steps.len - 1)->kc = second;
+  return out;
+}
+
+// puts the value of an expression in `dst` in the step that makes it when that step is the last
+fn lower_into(l: Lower*, id: int32, dst: int32) {
+  var before: int32 = l->f->steps.len;
+  var slots_before: int32 = l->f->slots.len;
+  var v: Opnd = lower_expr(l, id);
+  if (l->prog->failed) {
+    return;
+  }
+  var last: int32 = l->f->steps.len - 1;
+  var fresh: bool = v.slot != IMM && v.slot >= slots_before && last >= before;
+  if (fresh && at(l, last)->dst == v.slot && v.slot == l->f->slots.len - 1) {
+    at(l, last)->dst = dst;
+    l->f->slots.len = l->f->slots.len - 1;
+    l->f->temps = l->f->temps - 1;
+    return;
+  }
+  here(l, id);
+  var i: int32 = emit(l, if (v.slot == IMM) { OP_CONST } else { OP_COPY });
+  at(l, i)->dst = dst;
+  set_a(l, i, v);
+}
+
+// marks each field an expression reads and clears ok on a read of a field at `upto` or later
+fn each_name(l: Lower*, id: int32, lay: Layout*, mark: bool, ok: bool*, upto: int32) {
+  if (id < 0) {
+    return;
+  }
+  var n: Node* = nd(l, id);
+  if (n->kind == N_NAME) {
+    var fi: int32 = find_field(lay, n->name);
+    if (fi >= 0 && mark) {
+      lay->fields.data[fi].needed = true;
+    }
+    if (fi >= 0 && (fi >= upto || lay->fields.data[fi].kind != F_NUM)) {
+      *ok = false;
+    }
+  }
+  each_name(l, n->a, lay, mark, ok, upto);
+  each_name(l, n->b, lay, mark, ok, upto);
+  each_name(l, n->c, lay, mark, ok, upto);
+  var k: int32 = n->first;
+  while (k >= 0) {
+    each_name(l, k, lay, mark, ok, upto);
+    k = nd(l, k)->next;
+  }
+}
+
+fn layout_field(l: Lower*, lay: Layout*, id: int32) {
+  var n: Node* = nd(l, id);
+  var f: Field;
+  f.name = n->name;
+  f.node = id;
+  f.scale = 1;
+  f.first = -1;
+  f.last = -1;
+  if (n->kind == N_RULE) {
+    f.kind = F_RULE;
+    lay->fields.push(f);
+    return;
+  }
+  if (find_field(lay, n->name) >= 0) {
+    err(l, id, "the layout already has a field named '{name_of(l->ast, n->name)}'");
+    return;
+  }
+  if (n->kind == N_SPAN) {
+    f.kind = F_SPAN;
+    f.first = find_field(lay, n->op);
+    f.last = find_field(lay, (int32)n->num);
+    var bad: bool = f.first < 0 || f.last < 0 || f.first > f.last;
+    if (bad || lay->fields.data[f.first].kind > F_BITS || lay->fields.data[f.last].kind > F_BITS) {
+      err(l, id, "a span runs from one earlier field to a later one");
+    }
+    lay->fields.push(f);
+    return;
+  }
+  var ok: bool = true;
+  f.width = const_eval(l, n->a, &ok);
+  f.fixed = ok;
+  if (ok && f.width < 1) {
+    err(l, n->a, "a field is at least 1 bit wide");
+  }
+  f.kind = if (ok && f.width <= 62) { F_NUM } else { F_BITS };
+  if (n->b >= 0) {
+    var scaled: bool = true;
+    f.scale = const_eval(l, n->b, &scaled);
+    if (!scaled || f.scale < 1 || f.kind != F_NUM) {
+      err(l, n->b, "a field counts units of a size known before the program runs");
+      return;
+    }
+    var fits: bool = f.width < 62;
+    var top: int64 = checked_mul(((int64)1 << f.width) - 1, f.scale, &fits);
+    if (!fits || top > MOST) {
+      err(l, n->b, "this field times its unit does not fit 62 bits");
+      return;
+    }
+  }
+  if (n->op != 0 && f.kind != F_NUM) {
+    err(l, n->c, "a rule tests a number, and this field is a run of bits");
+    return;
+  }
+  f.needed = n->op != 0;
+  lay->fields.push(f);
+}
+
+// marks the fields that a size or a rule reads and refuses a read of a later field
+fn layout_reads(l: Lower*, lay: Layout*) {
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    var n: Node* = nd(l, f.node);
+    var ok: bool = true;
+    if (f.kind == F_RULE) {
+      each_name(l, n->a, lay, true, &ok, lay->fields.len);
+    } else if (f.kind != F_SPAN) {
+      each_name(l, n->a, lay, true, &ok, i);
+      if (!ok) {
+        err(l, n->a, "a size reads number fields that come before it");
+        return;
+      }
+      each_name(l, n->c, lay, true, &ok, i + 1);
+      each_name(l, n->d, lay, true, &ok, i + 1);
+      if (!ok) {
+        err(l, n->c, "a rule reads its own field and number fields before it");
+        return;
+      }
+    }
+  }
+}
+
+fn declare_layout(l: Lower*, id: int32) {
+  var n: Node* = nd(l, id);
+  if (find_layout(l, n->name) >= 0) {
+    err(l, id, "a layout is already named '{name_of(l->ast, n->name)}'");
+    return;
+  }
+  var lay: Layout;
+  lay.name = n->name;
+  lay.order = if (n->op == K_LITTLE) { LITTLE } else { BIG };
+  lay.node = id;
+  l->declaring = &lay;
+  var k: int32 = n->first;
+  while (k >= 0 && !l->prog->failed) {
+    layout_field(l, &lay, k);
+    k = nd(l, k)->next;
+  }
+  layout_reads(l, &lay);
+  for i in 0..lay.fields.len {
+    var f: Field = lay.fields.data[i];
+    var lo: int64 = 0;
+    var hi: int64 = 0;
+    var ok: bool = f.kind == F_NUM && !l->prog->failed;
+    if (ok) {
+      rule_range(l, f, &lo, &hi, &ok);
+    }
+  }
+  l->declaring = 0;
+  l->layouts.push(lay);
+}
+
+// the range of raw values that a rule with a known right side allows or ok false
+fn rule_range(l: Lower*, f: Field, lo: int64*, hi: int64*, ok: bool*) {
+  var n: Node* = nd(l, f.node);
+  var top: int64 = ((int64)1 << f.width) - 1;
+  *lo = 0;
+  *hi = top;
+  if (n->op == 0 || n->op == T_NE) {
+    *ok = false;
+    return;
+  }
+  var c: int64 = const_eval(l, n->c, ok);
+  var d: int64 = if (n->op == K_IN) { const_eval(l, n->d, ok) } else { 0 };
+  if (!*ok || c < 0 || d < 0) {
+    *ok = false;
+    return;
+  }
+  var up: int64 = (c + f.scale - 1) / f.scale;
+  var down: int64 = c / f.scale;
+  if (n->op == T_EQ) {
+    *lo = up;
+    *hi = down;
+  } else if (n->op == T_GE) {
+    *lo = up;
+  } else if (n->op == T_GT) {
+    *lo = down + 1;
+  } else if (n->op == T_LE) {
+    *hi = down;
+  } else if (n->op == T_LT) {
+    *hi = up - 1;
+  } else {
+    *lo = up;
+    *hi = d / f.scale;
+  }
+  if (*lo < 0) {
+    *lo = 0;
+  }
+  if (*hi > top) {
+    *hi = top;
+  }
+  if (*lo > *hi) {
+    err(l, n->c, "no value of this field passes its rule");
+  }
+}
+
+// how many fields from `from` make one test of their joined bits all hold one value but the last
+fn fused_run(l: Lower*, lay: Layout*, from: int32, stop: int32) -> int32 {
+  if (lay->order != BIG) {
+    return 0;
+  }
+  var count: int32 = 0;
+  var width: int64 = 0;
+  var i: int32 = from;
+  while (i < stop) {
+    var f: Field = lay->fields.data[i];
+    var ok: bool = f.kind == F_NUM && f.fixed && width + f.width <= 62;
+    var lo: int64 = 0;
+    var hi: int64 = 0;
+    if (ok) {
+      rule_range(l, f, &lo, &hi, &ok);
+    }
+    if (!ok) {
+      return if (count >= 2) { count } else { 0 };
+    }
+    count = count + 1;
+    width = width + f.width;
+    if (lo != hi) {
+      return if (count >= 2) { count } else { 0 };
+    }
+    i = i + 1;
+  }
+  return if (count >= 2) { count } else { 0 };
+}
+
+fn field_slot(l: Lower*, b: Binding*, f: Field) -> int32 {
+  var text: string = "{name_of(l->ast, b->name)}.{name_of(l->ast, f.name)}";
+  return named(l, l->ast->names.intern(text));
+}
+
+fn store_scaled(l: Lower*, raw: Opnd, f: Field, dst: int32) {
+  var i: int32 = emit(l, if (f.scale == 1) { OP_COPY } else { OP_MUL });
+  at(l, i)->dst = dst;
+  set_a(l, i, raw);
+  if (f.scale != 1) {
+    set_b(l, i, imm(f.scale));
+  }
+}
+
+// reads `count` fields as one number tests it against one range then cuts the fields out
+fn lower_fused(l: Lower*, bi: int32, from: int32, count: int32) {
+  var b: Binding* = &l->binds.data[bi];
+  var lay: Layout* = &l->layouts.data[b->layout];
+  var total: int64 = 0;
+  for i in from..from + count {
+    total = total + lay->fields.data[i].width;
+  }
+  var low: int64 = 0;
+  var high: int64 = 0;
+  var below: int64 = total;
+  for i in from..from + count {
+    var f: Field = lay->fields.data[i];
+    var lo: int64 = 0;
+    var hi: int64 = 0;
+    var ok: bool = true;
+    rule_range(l, f, &lo, &hi, &ok);
+    below = below - f.width;
+    low = low + (lo << below);
+    high = high + (hi << below);
+  }
+  here(l, lay->fields.data[from].node);
+  var word: int32 = temp(l);
+  var t: int32 = emit(l, OP_TAKE);
+  at(l, t)->dst = word;
+  at(l, t)->a = b->subject;
+  set_b(l, t, imm(b->places.data[from].at.k));
+  at(l, t)->kc = total;
+  at(l, t)->aux = lay->order;
+  var test: Opnd = op2(l, OP_IN, in_slot(word), imm(low));
+  at(l, l->f->steps.len - 1)->kc = high;
+  need(l, test);
+  below = total;
+  for i in from..from + count {
+    var f: Field = lay->fields.data[i];
+    below = below - f.width;
+    here(l, f.node);
+    var raw: Opnd = in_slot(word);
+    if (below > 0) {
+      raw = op2(l, OP_SHR, raw, imm(below));
+    }
+    if (i > from) {
+      raw = op2(l, OP_AND, raw, imm(((int64)1 << f.width) - 1));
+    }
+    var dst: int32 = field_slot(l, b, f);
+    store_scaled(l, raw, f, dst);
+    l->binds.data[bi].places.data[i].value = dst;
+  }
+}
+
+// the test of one field's rule
+fn lower_rule(l: Lower*, bi: int32, fi: int32) {
+  var b: Binding* = &l->binds.data[bi];
+  var lay: Layout* = &l->layouts.data[b->layout];
+  var f: Field = lay->fields.data[fi];
+  var n: Node* = nd(l, f.node);
+  var value: Opnd = in_slot(b->places.data[fi].value);
+  var saved: int32 = l->scope;
+  l->scope = bi;
+  var first: Opnd = lower_expr(l, n->c);
+  here(l, f.node);
+  if (n->op != K_IN) {
+    need(l, op2(l, binary_op(n->op), value, first));
+    l->scope = saved;
+    return;
+  }
+  var second: Opnd = lower_expr(l, n->d);
+  l->scope = saved;
+  here(l, f.node);
+  if (first.slot != IMM || second.slot != IMM) {
+    err(l, f.node, "the two ends of this range must be known before the program runs");
+    return;
+  }
+  var test: Opnd = op2(l, OP_IN, value, first);
+  at(l, l->f->steps.len - 1)->kc = second.k;
+  need(l, test);
+}
+
+// true when every number a size reads is already in a slot
+fn size_ready(l: Lower*, bi: int32, id: int32) -> bool {
+  if (id < 0) {
+    return true;
+  }
+  var n: Node* = nd(l, id);
+  var b: Binding* = &l->binds.data[bi];
+  var lay: Layout* = &l->layouts.data[b->layout];
+  if (n->kind == N_NAME) {
+    var fi: int32 = find_field(lay, n->name);
+    if (fi >= 0 && b->places.data[fi].value == NONE) {
+      return false;
+    }
+  }
+  return size_ready(l, bi, n->a) && size_ready(l, bi, n->b);
+}
+
+// places the fields from `pos` whose sizes are known now and returns the index after them
+fn place_group(l: Lower*, bi: int32, pos: int32, start: Sum*) -> int32 {
+  var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
+  var i: int32 = pos;
+  while (i < lay->fields.len) {
+    var f: Field = lay->fields.data[i];
+    if (f.kind > F_BITS) {
+      i = i + 1;
+      continue;
+    }
+    if (!f.fixed && !size_ready(l, bi, nd(l, f.node)->a)) {
+      break;
+    }
+    var width: Sum = sum_of(f.width);
+    var ok: bool = true;
+    here(l, f.node);
+    if (!f.fixed) {
+      var saved: int32 = l->scope;
+      l->scope = bi;
+      width = size_sum(l, nd(l, f.node)->a, &ok);
+      l->scope = saved;
+      here(l, f.node);
+      if (width.n > 0) {
+        need(l, op2(l, OP_GE, sum_side(l, width, 1), sum_side(l, width, -1)));
+      }
+    }
+    var end: Sum = sum_plus(*start, width, 1, &ok);
+    if (!ok) {
+      err(l, f.node, "the place of this field depends on more than four earlier fields");
+      return i + 1;
+    }
+    l->binds.data[bi].places.data[i].at = *start;
+    l->binds.data[bi].places.data[i].width = width;
+    *start = end;
+    i = i + 1;
+  }
+  return i;
+}
+
+// reads the numbers that rules and sizes need in the fields from pos up to stop and tests the rules
+fn read_group(l: Lower*, bi: int32, pos: int32, stop: int32) {
+  var i: int32 = pos;
+  while (i < stop && !l->prog->failed) {
+    var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
+    var f: Field = lay->fields.data[i];
+    var fixed_at: bool = l->binds.data[bi].places.data[i].at.n == 0;
+    var run: int32 = if (fixed_at) { fused_run(l, lay, i, stop) } else { 0 };
+    if (run > 0) {
+      lower_fused(l, bi, i, run);
+      i = i + run;
+      continue;
+    }
+    if (f.kind == F_NUM && f.needed) {
+      here(l, f.node);
+      var raw: Opnd = field_number(l, bi, i);
+      var dst: int32 = field_slot(l, &l->binds.data[bi], f);
+      var c: int32 = emit(l, OP_COPY);
+      at(l, c)->dst = dst;
+      set_a(l, c, raw);
+      l->binds.data[bi].places.data[i].value = dst;
+      if (nd(l, f.node)->op != 0) {
+        lower_rule(l, bi, i);
+      }
+    }
+    i = i + 1;
+  }
+}
+
+// the steps that test bits against a layout each test leaving the row when it fails
+fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
+  var b: Binding;
+  b.name = name;
+  b.subject = subject;
+  b.layout = li;
+  var count: int32 = l->layouts.data[li].fields.len;
+  for i in 0..count {
+    var p: Place;
+    p.value = NONE;
+    p.at = sum_of(0);
+    p.width = sum_of(0);
+    b.places.push(p);
+  }
+  var bi: int32 = l->binds.push(b);
+  here(l, id);
+  var size: Opnd = op1(l, OP_LEN, in_slot(subject));
+  var start: Sum = sum_of(0);
+  var pos: int32 = 0;
+  while (pos < count && !l->prog->failed) {
+    var stop: int32 = place_group(l, bi, pos, &start);
+    if (stop == pos) {
+      err(l, l->layouts.data[li].fields.data[pos].node, "the size of this field is not known here");
+      return;
+    }
+    here(l, id);
+    var end: Opnd = sum_value(l, start);
+    need(l, op2(l, OP_LE, end, size));
+    read_group(l, bi, pos, stop);
+    pos = stop;
+  }
+  for i in 0..count {
+    var f: Field = l->layouts.data[li].fields.data[i];
+    if (f.kind == F_RULE && !l->prog->failed) {
+      var saved: int32 = l->scope;
+      l->scope = bi;
+      var test: Opnd = lower_expr(l, nd(l, f.node)->a);
+      l->scope = saved;
+      here(l, f.node);
+      need(l, test);
+    }
+  }
+}
+
+// the layout a row names on its left side or -1
+fn row_layout(l: Lower*, row: int32) -> int32 {
+  var r: Node* = nd(l, row);
+  if (r->a < 0 || r->op != ROW_PLAIN) {
+    return -1;
+  }
+  var p: Node* = nd(l, r->a);
+  if (p->kind != N_CALL) {
+    return -1;
+  }
+  return find_layout(l, p->name);
+}
+
+fn is_and(l: Lower*, id: int32) -> bool {
+  var n: Node* = nd(l, id);
+  return n->kind == N_BINARY && n->op == K_AND;
+}
+
+// one need for each part of a and b and c
+fn need_parts(l: Lower*, id: int32) {
+  if (is_and(l, id)) {
+    need_parts(l, nd(l, id)->a);
+    need_parts(l, nd(l, id)->b);
+    return;
+  }
+  var test: Opnd = lower_expr(l, id);
+  here(l, id);
+  need(l, test);
+}
+
+// the tests of the left side of a row
+fn row_tests(l: Lower*, row: int32, subject: int32) {
+  var r: Node* = nd(l, row);
+  var li: int32 = row_layout(l, row);
+  if (li >= 0) {
+    var inner: int32 = nd(l, r->a)->first;
+    var single: bool = inner >= 0 && nd(l, inner)->next < 0 && nd(l, inner)->kind == N_NAME;
+    if (!single || subject == NONE) {
+      err(l, r->a, "a layout row reads LAYOUT(name), and the table names the bits to read");
+      return;
+    }
+    lower_match(l, subject, li, nd(l, inner)->name, r->a);
+    return;
+  }
+  if (subject == NONE) {
+    if (r->op == ROW_RANGE) {
+      err(l, row, "a range on the left needs a value after the word table");
+      return;
+    }
+    need_parts(l, r->a);
+    return;
+  }
+  var first: Opnd = lower_expr(l, r->a);
+  if (r->op != ROW_RANGE) {
+    here(l, row);
+    need(l, op2(l, OP_EQ, in_slot(subject), first));
+    return;
+  }
+  var second: Opnd = lower_expr(l, r->b);
+  here(l, row);
+  if (first.slot != IMM || second.slot != IMM) {
+    err(l, row, "the two ends of this range must be known before the program runs");
+    return;
+  }
+  var test: Opnd = op2(l, OP_IN, in_slot(subject), first);
+  at(l, l->f->steps.len - 1)->kc = second.k;
+  need(l, test);
+}
+
+// a table each row is a block that its tests can leave and a row that ends leaves the table
+fn lower_table(l: Lower*, id: int32, result: int32, tail: int32) {
+  var n: Node* = nd(l, id);
+  var subject: int32 = NONE;
+  if (n->a >= 0) {
+    subject = in_a_slot(l, lower_expr(l, n->a));
+  }
+  if (n->first < 0) {
+    err(l, id, "a table has at least one row");
+    return;
+  }
+  here(l, id);
+  emit(l, OP_ROWS);
+  var open: bool = true;
+  var row: int32 = n->first;
+  while (row >= 0 && !l->prog->failed) {
+    var r: Node* = nd(l, row);
+    if (r->a < 0 && r->next >= 0) {
+      err(l, row, "otherwise is the last row of a table");
+      return;
+    }
+    var binds: int32 = l->binds.len;
+    here(l, row);
+    emit(l, OP_ROW);
+    if (r->a >= 0) {
+      row_tests(l, row, subject);
+    } else {
+      open = false;
+    }
+    lower_block(l, r->c, result, tail);
+    here(l, row);
+    emit(l, OP_DONE);
+    emit(l, OP_END);
+    l->binds.len = binds;
+    row = r->next;
+  }
+  here(l, id);
+  if (open) {
+    var miss: int32 = emit(l, OP_MISS);
+    at(l, miss)->a = subject;
+  }
+  emit(l, OP_END);
+}
+
+fn lower_where(l: Lower*, id: int32) {
+  if (is_and(l, id)) {
+    lower_where(l, nd(l, id)->a);
+    lower_where(l, nd(l, id)->b);
+    return;
+  }
+  var test: Opnd = lower_expr(l, id);
+  here(l, id);
+  var i: int32 = emit(l, OP_WHERE);
+  at(l, i)->a = in_a_slot(l, test);
+}
+
+fn lower_loop(l: Lower*, id: int32) {
+  var n: Node* = nd(l, id);
+  var first: Opnd = lower_expr(l, n->a);
+  var second: Opnd = if (n->kind == N_REPEAT) { imm(0) } else { lower_expr(l, n->b) };
+  here(l, id);
+  var head: int32 = 0;
+  if (n->kind == N_REPEAT) {
+    head = emit(l, OP_REPEAT);
+    set_a(l, head, first);
+  } else if (n->kind == N_FOR_RANGE) {
+    head = emit(l, OP_FOR);
+    set_a(l, head, first);
+    set_b(l, head, second);
+    at(l, head)->dst = named(l, n->name);
+  } else {
+    var wide: bool = second.slot != IMM || second.k < 1 || second.k > 62;
+    if (wide) {
+      err(l, n->b, "a piece is from 1 to 62 bits wide, known before the program runs");
+      return;
+    }
+    if (second.k > 8 && n->op != K_BIG && n->op != K_LITTLE) {
+      err(l, n->b, "say big or little after the width, for the byte order of each piece");
+      return;
+    }
+    head = emit(l, OP_EACH);
+    at(l, head)->a = in_a_slot(l, first);
+    at(l, head)->kb = second.k;
+    at(l, head)->kc = if (n->op == K_LITTLE) { LITTLE } else { BIG };
+    at(l, head)->dst = named(l, n->name);
+  }
+  lower_block(l, n->c, NONE, TAIL_NONE);
+  here(l, id);
+  emit(l, OP_NEXT);
+}
+
+fn lower_print(l: Lower*, id: int32) {
+  var slots: Vec<int32>;
+  var arg: int32 = nd(l, id)->first;
+  while (arg >= 0) {
+    slots.push(in_a_slot(l, lower_expr(l, arg)));
+    arg = nd(l, arg)->next;
+  }
+  here(l, id);
+  var i: int32 = emit(l, OP_PRINT);
+  at(l, i)->b = l->f->args.len;
+  at(l, i)->c = slots.len;
+  for k in 0..slots.len {
+    l->f->args.push(slots.data[k]);
+  }
+  slots.release();
+}
+
+// the value a block ends with goes to `result` or out of the definition by `tail`
+fn lower_tail(l: Lower*, id: int32, result: int32, tail: int32) {
+  var n: Node* = nd(l, id);
+  if (n->kind == N_TABLE) {
+    var into: int32 = if (tail == TAIL_RET) { temp(l) } else { result };
+    lower_table(l, id, into, if (tail == TAIL_NONE) { TAIL_NONE } else { TAIL_VALUE });
+    if (tail == TAIL_RET) {
+      here(l, id);
+      var r: int32 = emit(l, OP_RET);
+      at(l, r)->a = into;
+    }
+    return;
+  }
+  if (n->kind == N_EXPR && tail == TAIL_VALUE) {
+    lower_into(l, n->a, result);
+    return;
+  }
+  if (n->kind == N_EXPR && tail == TAIL_RET) {
+    var v: Opnd = lower_expr(l, n->a);
+    here(l, id);
+    var r: int32 = emit(l, OP_RET);
+    set_a(l, r, v);
+    return;
+  }
+  if (n->kind == N_EXPR) {
+    err(l, id, "this value is not used, write nothing for a row that does no work");
+    return;
+  }
+  lower_statement(l, id);
+  if (tail != TAIL_NONE && n->kind != N_RETURN) {
+    err(l, id, "this block ends without a value, write the value on its last line");
+  }
+}
+
+fn lower_statement(l: Lower*, id: int32) {
+  var n: Node* = nd(l, id);
+  here(l, id);
+  if (n->kind == N_BIND) {
+    if (find_bind(l, n->name) >= 0 || find_def(l, n->name) >= 0) {
+      err(l, id, "'{name_of(l->ast, n->name)}' already names something else here");
+      return;
+    }
+    var dst: int32 = named(l, n->name);
+    if (nd(l, n->a)->kind == N_TABLE) {
+      lower_table(l, n->a, dst, TAIL_VALUE);
+    } else {
+      lower_into(l, n->a, dst);
+    }
+  } else if (n->kind == N_FOR_RANGE || n->kind == N_FOR_BITS || n->kind == N_REPEAT) {
+    lower_loop(l, id);
+  } else if (n->kind == N_TABLE) {
+    lower_table(l, id, NONE, TAIL_NONE);
+  } else if (n->kind == N_RETURN) {
+    var v: Opnd = lower_expr(l, n->a);
+    here(l, id);
+    var r: int32 = emit(l, OP_RET);
+    set_a(l, r, v);
+  } else if (n->kind == N_CHECK) {
+    var test: Opnd = lower_expr(l, n->a);
+    here(l, id);
+    var c: int32 = emit(l, OP_CHECK);
+    at(l, c)->a = in_a_slot(l, test);
+  } else if (n->kind == N_PRINT) {
+    lower_print(l, id);
+  } else if (n->kind == N_RULE) {
+    err(l, id, "where lines are the first lines of a definition");
+  } else if (n->kind != N_NOTHING) {
+    err(l, id, "this value is not used");
+  }
+}
+
+fn lower_block(l: Lower*, id: int32, result: int32, tail: int32) {
+  lower_list(l, id, nd(l, id)->first, result, tail);
+}
+
+// the statements of a block from `first` on
+fn lower_list(l: Lower*, id: int32, first: int32, result: int32, tail: int32) {
+  var k: int32 = first;
+  if (k < 0 && tail != TAIL_NONE) {
+    err(l, id, "this block ends without a value, write the value on its last line");
+  }
+  while (k >= 0 && !l->prog->failed) {
+    var next: int32 = nd(l, k)->next;
+    if (next < 0) {
+      lower_tail(l, k, result, tail);
+    } else {
+      lower_statement(l, k);
+    }
+    k = next;
+  }
+}
+
+// gives each step that opens a block the index of the step that closes it and back
+fn link(f: Func*) {
+  var open: Vec<int32>;
+  for i in 0..f->steps.len {
+    var s: Step* = &f->steps.data[i];
+    if (opens(s->op)) {
+      open.push(i);
+    } else if (s->op == OP_ELSE) {
+      var head: int32 = open.data[open.len - 1];
+      f->steps.data[head].aux = i;
+      open.data[open.len - 1] = i;
+    } else if (s->op == OP_END || s->op == OP_NEXT) {
+      var head: int32 = open.data[open.len - 1];
+      open.len = open.len - 1;
+      f->steps.data[head].aux = i;
+      s->aux = head;
+    }
+  }
+  open.len = 0;
+  for i in 0..f->steps.len {
+    var s: Step* = &f->steps.data[i];
+    if (opens(s->op)) {
+      open.push(i);
+    } else if (s->op == OP_END || s->op == OP_NEXT) {
+      open.len = open.len - 1;
+    } else if (s->op == OP_NEED || s->op == OP_DONE) {
+      var want: int32 = if (s->op == OP_NEED) { OP_ROW } else { OP_ROWS };
+      var k: int32 = open.len - 1;
+      while (k >= 0 && f->steps.data[open.data[k]].op != want) {
+        k = k - 1;
+      }
+      s->c = open.data[k];
+      s->aux = f->steps.data[open.data[k]].aux;
+    }
+  }
+  open.release();
+}
+
+fn new_func(l: Lower*, name: int32, line: int32) -> int32 {
+  var f: Func* = new Func;
+  f->name = name;
+  f->line = line;
+  return l->prog->funcs.push(f);
+}
+
+fn begin(l: Lower*, func: int32) {
+  l->f = l->prog->funcs.data[func];
+  l->vars.len = 0;
+  l->binds.len = 0;
+  l->scope = -1;
+}
+
+fn lower_def(l: Lower*, d: Def) {
+  begin(l, d.func);
+  var n: Node* = nd(l, d.node);
+  var p: int32 = n->first;
+  while (p >= 0) {
+    if (find_var(l, nd(l, p)->name) != NONE) {
+      err(l, p, "two parameters are named '{name_of(l->ast, nd(l, p)->name)}'");
+    }
+    l->f->params.push(named(l, nd(l, p)->name));
+    p = nd(l, p)->next;
+  }
+  var k: int32 = nd(l, n->b)->first;
+  while (k >= 0 && nd(l, k)->kind == N_RULE && !l->prog->failed) {
+    here(l, k);
+    lower_where(l, nd(l, k)->a);
+    k = nd(l, k)->next;
+  }
+  lower_list(l, n->b, k, NONE, TAIL_RET);
+  link(l->f);
+}
+
+// a name bound at the top level to a number known now becomes a constant
+fn top_constant(l: Lower*, id: int32) -> bool {
+  var n: Node* = nd(l, id);
+  if (n->kind != N_BIND || nd(l, n->a)->kind == N_TABLE) {
+    return false;
+  }
+  var ok: bool = true;
+  var value: int64 = const_eval(l, n->a, &ok);
+  if (!ok) {
+    return false;
+  }
+  var c: Constant;
+  c.name = n->name;
+  c.value = value;
+  l->consts.push(c);
+  n->op = 1;
+  return true;
+}
+
+fn declare(l: Lower*, root: int32) {
+  var k: int32 = nd(l, root)->first;
+  while (k >= 0 && !l->prog->failed) {
+    var n: Node* = nd(l, k);
+    if (n->kind == N_DEF) {
+      if (find_def(l, n->name) >= 0 || name_of(l->ast, n->name) == "len") {
+        err(l, k, "a definition is already named '{name_of(l->ast, n->name)}'");
+      }
+      var d: Def;
+      d.name = n->name;
+      d.node = k;
+      d.func = new_func(l, n->name, n->line);
+      l->defs.push(d);
+    } else if (n->kind == N_LAYOUT) {
+      declare_layout(l, k);
+    }
+    k = n->next;
+  }
+}
+
+export fn lower(ast: Ast*) -> Program* {
+  var prog: Program* = new Program;
+  prog->names = &ast->names;
+  prog->src = ast->src;
+  prog->file = ast->file;
+  var l: Lower;
+  l.ast = ast;
+  l.prog = prog;
+  l.scope = -1;
+  prog->main = new_func(&l, ast->names.intern("main"), 1);
+  begin(&l, prog->main);
+  var k: int32 = nd(&l, ast->root)->first;
+  while (k >= 0) {
+    top_constant(&l, k);
+    k = nd(&l, k)->next;
+  }
+  declare(&l, ast->root);
+  for i in 0..l.defs.len {
+    if (!prog->failed) {
+      lower_def(&l, l.defs.data[i]);
+    }
+  }
+  begin(&l, prog->main);
+  k = nd(&l, ast->root)->first;
+  while (k >= 0 && !prog->failed) {
+    var n: Node* = nd(&l, k);
+    var skip: bool = n->kind == N_DEF || n->kind == N_LAYOUT || (n->kind == N_BIND && n->op == 1);
+    if (!skip) {
+      lower_statement(&l, k);
+    }
+    k = n->next;
+  }
+  link(prog->funcs.data[prog->main]);
+  return prog;
+}
