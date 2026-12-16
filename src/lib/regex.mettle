@@ -1,614 +1,84 @@
-// The regex module: a pattern becomes a program that a Pike machine runs in linear time.
-import "std/conv";
+// the regex module over the regex package
+import "regex/regex";
 import "std/mem";
 import "../compile/bytecode";
 import "../common/interner";
-import "../common/vec";
 import "../runtime/heap";
 import "../runtime/maps";
 import "../runtime/natives";
 import "../runtime/value";
 
-const BYTE: int32 = 0;
-const SET: int32 = 1;
-const MATCH: int32 = 2;
-const JUMP: int32 = 3;
-const SPLIT: int32 = 4;
-const SAVE: int32 = 5;
-const AT_START: int32 = 6;
-const AT_END: int32 = 7;
-const AT_EDGE: int32 = 8;
-const NOT_EDGE: int32 = 9;
-
-const MAX_CODE: int32 = 10000;
-const MAX_COUNT: int32 = 1000;
-const MAX_CELLS: int32 = 262144;
-const MAX_TEXT: int64 = 1073741824;
 const KEPT: int32 = 8;
+const MOST_TEXT: float64 = 1073741824.0;
 
-// JUMP and SPLIT hold offsets from their own place, and SPLIT tries `x` first.
-struct Step {
-  op: int32;
-  x: int32;
-  y: int32;
-}
-
-// An open group. `jumps` is the last jump to its end, and each such jump names the one before.
-struct Group {
-  start: int32;
-  branch: int32;
-  jumps: int32;
-  index: int32;
-}
-
-struct Pattern {
-  src: string;
-  at: int64;
-  code: Vec<Step>;
-  sets: Vec<uint8>;
-  open: Vec<Group>;
-  groups: int32;
-  atom: int32;
-  error: string;
-}
-
-// A compiled pattern and the memory a search needs. `lists` holds two lists of threads, and a
-// thread is its place in the code and then a row of capture bounds.
-struct Regex {
+struct Kept {
   source: string;
-  code: Step*;
-  size: int32;
-  sets: uint8*;
-  groups: int32;
-  mark: int32;
-  marks: int32*;
-  stack: int32*;
-  lists: int32*;
-  found: int32*;
-  counts: int32*;
-  text: string;
-  slots: int32;
+  re: Regex*;
+  caps: RegexCaptures;
 }
 
-@noinline fn reject(p: Pattern*, why: string) {
-  if (p->error.length == 0) {
-    p->error = "{why} at byte {p->at}";
+fn scan(c: NativeCall*, text: string) -> bool = spend(c, (text.length >> 6) + 1);
+
+fn kept_list(c: NativeCall*) -> Kept* {
+  if (c->heap->regexes == 0) {
+    c->heap->regexes = grab_zero((int64)KEPT, sizeof(Kept));
   }
+  return (Kept*)c->heap->regexes;
 }
 
-// The byte `ahead` of the cursor, or -1 past the end of the pattern.
-@noinline fn peek(p: Pattern*, ahead: int64) -> int32 {
-  var at: int64 = p->at + ahead;
-  return if (at < p->src.length) { (int32)p->src[at] } else { -1 };
-}
-
-@noinline fn put(p: Pattern*, op: int32, x: int32, y: int32) -> int32 {
-  return p->code.push({ op: op, x: x, y: y });
-}
-
-fn is_word(b: int32) -> bool {
-  var small: int32 = b | 32;
-  return (small >= 'a' && small <= 'z') || (b >= '0' && b <= '9') || b == '_';
-}
-
-@noinline fn set_span(set: uint8*, lo: int32, hi: int32) {
-  for b in lo..hi + 1 {
-    set[b >> 3] = set[b >> 3] | (uint8)(1 << (b & 7));
+fn kept_free(k: Kept*) {
+  if (k->re != 0) {
+    regex_captures_free(&k->caps);
+    regex_free(k->re);
+    free(k->source.chars);
   }
 }
 
-// Adds the bytes that \d, \w or \s names, or every other byte for the capital letter.
-fn set_kind(set: uint8*, letter: int32) {
-  var small: int32 = letter | 32;
-  for b in 0..256 {
-    var inside: bool = is_word(b);
-    if (small == 'd') {
-      inside = b >= '0' && b <= '9';
-    }
-    if (small == 's') {
-      inside = b == ' ' || (b >= 9 && b <= 13);
-    }
-    if (inside == (letter >= 'a')) {
-      set_span(set, b, b);
-    }
-  }
-}
-
-fn hex_digit(b: int32) -> int32 {
-  var small: int32 = b | 32;
-  if (b >= '0' && b <= '9') {
-    return b - '0';
-  }
-  return if (small >= 'a' && small <= 'f') { small - 'a' + 10 } else { -1 };
-}
-
-// Reads the escape after a backslash. Gives its byte, or -1 after adding a kind to `set`.
-fn escape(p: Pattern*, set: uint8*) -> int32 {
-  var b: int32 = peek(p, 0);
-  var small: int32 = b | 32;
-  var high: int32 = hex_digit(peek(p, 1));
-  var low: int32 = hex_digit(peek(p, 2));
-  if (b < 0) {
-    reject(p, "the pattern ends early");
-    return 0;
-  }
-  p->at = p->at + 1;
-  if (b == 'n') {
-    return '\n';
-  }
-  if (b == 't') {
-    return '\t';
-  }
-  if (b == 'r') {
-    return '\r';
-  }
-  if (b == 'x' && high >= 0 && low >= 0) {
-    p->at = p->at + 2;
-    return high * 16 + low;
-  }
-  if (small == 'd' || small == 'w' || small == 's') {
-    set_kind(set, b);
-    return -1;
-  }
-  if (is_word(b) && b != '_') {
-    p->at = p->at - 1;
-    reject(p, "unknown escape");
-  }
-  return b;
-}
-
-// One byte of a class, or -1 after an escape that names a kind of byte.
-fn member(p: Pattern*, set: uint8*) -> int32 {
-  var b: int32 = peek(p, 0);
-  p->at = p->at + 1;
-  return if (b == '\\') { escape(p, set) } else { b };
-}
-
-// Reads a class after its '[' into `set`. A ']' that comes first is a member.
-fn bracket(p: Pattern*, set: uint8*) {
-  var negate: bool = peek(p, 0) == '^';
-  if (negate) {
-    p->at = p->at + 1;
-  }
-  var first: int64 = p->at;
-  while (peek(p, 0) != ']' || p->at == first) {
-    var from: int64 = p->at;
-    if (peek(p, 0) < 0) {
-      reject(p, "a class does not end");
-      return;
-    }
-    var lo: int32 = member(p, set);
-    var hi: int32 = lo;
-    if (lo >= 0 && peek(p, 0) == '-' && peek(p, 1) >= 0 && peek(p, 1) != ']') {
-      p->at = p->at + 1;
-      hi = member(p, set);
-      if (hi < 0) {
-        set_span(set, '-', '-');
-        hi = lo;
-      }
-    }
-    if (hi < lo) {
-      p->at = from;
-      reject(p, "a range is out of order");
-      return;
-    }
-    if (lo >= 0) {
-      set_span(set, lo, hi);
-    }
-  }
-  p->at = p->at + 1;
-  for i in 0..32 {
-    if (negate) {
-      set[i] = ~set[i];
-    }
-  }
-}
-
-// The number `*ahead` of the cursor, or -1 when no digit stands there.
-fn number(p: Pattern*, ahead: int64*) -> int32 {
-  var n = -1;
-  var b: int32 = peek(p, *ahead);
-  while (b >= '0' && b <= '9') {
-    if (n < 0) {
-      n = 0;
-    }
-    if (n <= MAX_COUNT) {
-      n = n * 10 + b - '0';
-    }
-    *ahead = *ahead + 1;
-    b = peek(p, *ahead);
-  }
-  return n;
-}
-
-// Reads a count such as {2,5} at the cursor and says in `stop` how far ahead its '}' is.
-fn count(p: Pattern*, min: int32*, max: int32*, stop: int64*) -> bool {
-  var i: int64 = 1;
-  var low: int32 = number(p, &i);
-  var high: int32 = low;
-  if (peek(p, i) == ',') {
-    i = i + 1;
-    high = number(p, &i);
-  }
-  if (low < 0 || peek(p, i) != '}') {
-    return false;
-  }
-  if (low > MAX_COUNT || high > MAX_COUNT) {
-    reject(p, "a count is above {MAX_COUNT}");
-  } else if (high >= 0 && high < low) {
-    reject(p, "a count is out of order");
-  }
-  *min = low;
-  *max = high;
-  *stop = i;
-  return true;
-}
-
-fn fork(p: Pattern*, go: int32, skip: int32, lazy: bool) {
-  put(p, SPLIT, if (lazy) { skip } else { go }, if (lazy) { go } else { skip });
-}
-
-fn append(p: Pattern*, body: Step*, size: int32) {
-  for i in 0..size {
-    put(p, body[i].op, body[i].x, body[i].y);
-  }
-}
-
-// Repeats the code from `from` on `min` to `max` times, or without end when `max` is negative.
-fn repeat(p: Pattern*, from: int32, min: int32, max: int32, lazy: bool) {
-  var size: int32 = p->code.len - from;
-  var copies: int32 = if (max < 0) { min + 1 } else { max };
-  if (from + copies * (size + 1) > MAX_CODE) {
-    reject(p, "the pattern is too large");
-    return;
-  }
-  var body: Step* = grab((int64)(size + 1) * sizeof(Step));
-  mem_copy((cstring)body, (cstring)(p->code.data + from), (int64)size * sizeof(Step));
-  p->code.len = from;
-  for i in 0..min {
-    append(p, body, size);
-  }
-  if (max < 0) {
-    if (min == 0) {
-      fork(p, 1, size + 2, lazy);
-      append(p, body, size);
-    }
-    fork(p, -size, 1, lazy);
-  }
-  var at: int32 = p->code.len;
-  for i in min..max {
-    fork(p, 1, 0, lazy);
-    append(p, body, size);
-  }
-  while (at < p->code.len) {
-    var skip: int32 = p->code.len - at;
-    if (lazy) {
-      p->code.data[at].x = skip;
-    } else {
-      p->code.data[at].y = skip;
-    }
-    at = at + size + 1;
-  }
-  free(body);
-}
-
-fn group_open(p: Pattern*, index: int32) {
-  var g: Group;
-  g.start = p->code.len;
-  g.index = index;
-  g.jumps = -1;
-  if (index >= 0) {
-    put(p, SAVE, index * 2, 0);
-  }
-  g.branch = p->code.len;
-  p->open.push(g);
-  p->atom = -1;
-}
-
-fn group_close(p: Pattern*) {
-  p->open.len = p->open.len - 1;
-  var g: Group = p->open.data[p->open.len];
-  var jump: int32 = g.jumps;
-  while (jump >= 0) {
-    var before: int32 = p->code.data[jump].x;
-    p->code.data[jump].x = p->code.len - jump;
-    jump = before;
-  }
-  if (g.index >= 0) {
-    put(p, SAVE, g.index * 2 + 1, 0);
-  }
-  p->atom = g.start;
-}
-
-// Ends a branch of the innermost group: a split goes in front of it and a jump to the end
-// of the group after it.
-fn branch(p: Pattern*) {
-  var g: Group* = &p->open.data[p->open.len - 1];
-  var at: int32 = put(p, MATCH, 0, 0);
-  while (at > g->branch) {
-    p->code.data[at] = p->code.data[at - 1];
-    at = at - 1;
-  }
-  p->code.data[at] = { op: SPLIT, x: 1, y: p->code.len - at + 1 };
-  g->jumps = put(p, JUMP, g->jumps, 0);
-  g->branch = p->code.len;
-  p->atom = -1;
-}
-
-// Compiles the byte, class, escape or anchor at the cursor.
-fn atom(p: Pattern*, b: int32) {
-  var set: uint8[32];
-  var op: int32 = BYTE;
-  var x: int32 = b;
-  mem_zero((cstring)&set[0], 32);
-  p->atom = p->code.len;
-  p->at = p->at + 1;
-  if (b == '^') {
-    op = AT_START;
-  } else if (b == '$') {
-    op = AT_END;
-  } else if (b == '.') {
-    set_span(&set[0], 0, 9);
-    set_span(&set[0], 11, 255);
-    x = -1;
-  } else if (b == '[') {
-    bracket(p, &set[0]);
-    x = -1;
-  } else if (b == '\\' && (peek(p, 0) | 32) == 'b') {
-    op = if (peek(p, 0) == 'b') { AT_EDGE } else { NOT_EDGE };
-    p->at = p->at + 1;
-  } else if (b == '\\') {
-    x = escape(p, &set[0]);
-  }
-  if (x < 0) {
-    op = SET;
-    x = p->sets.len / 32;
-    bytes_add(&p->sets, &set[0], 32);
-  }
-  put(p, op, x, 0);
-}
-
-fn parse(p: Pattern*) {
-  var b: int32 = peek(p, 0);
-  group_open(p, 0);
-  while (b >= 0 && p->error.length == 0) {
-    var min = 0;
-    var max = -1;
-    var stop: int64 = 0;
-    if (b == '*' || b == '+' || b == '?' || (b == '{' && count(p, &min, &max, &stop))) {
-      var lazy: bool = peek(p, stop + 1) == '?';
-      if (b == '+') {
-        min = 1;
-      }
-      if (b == '?') {
-        max = 1;
-      }
-      if (p->atom < 0) {
-        reject(p, "nothing to repeat");
-      }
-      if (p->error.length == 0) {
-        repeat(p, p->atom, min, max, lazy);
-        p->atom = -1;
-        p->at = p->at + stop + (if (lazy) { 2 } else { 1 });
-      }
-    } else if (b == '(') {
-      var index = -1;
-      p->at = p->at + 1;
-      if (peek(p, 0) != '?') {
-        p->groups = p->groups + 1;
-        index = p->groups;
-      } else if (peek(p, 1) == ':') {
-        p->at = p->at + 2;
-      } else {
-        reject(p, "unknown kind of group");
-      }
-      group_open(p, index);
-    } else if (b == ')' && p->open.len == 1) {
-      reject(p, "no group is open");
-    } else if (b == ')' || b == '|') {
-      if (b == '|') {
-        branch(p);
-      } else {
-        group_close(p);
-      }
-      p->at = p->at + 1;
-    } else {
-      atom(p, b);
-    }
-    if (p->code.len > MAX_CODE) {
-      reject(p, "the pattern is too large");
-    }
-    b = peek(p, 0);
-  }
-  if (p->open.len > 1) {
-    reject(p, "a group does not end");
-  }
-  group_close(p);
-  put(p, MATCH, 0, 0);
-  if (p->code.len * (p->groups * 2 + 3) > MAX_CELLS) {
-    reject(p, "the pattern is too large");
-  }
-}
-
-fn holds(re: Regex*, op: int32, at: int64) -> bool {
-  var bytes: uint8* = re->text.chars;
-  if (op == AT_START) {
-    return at == 0;
-  }
-  if (op == AT_END) {
-    return at == re->text.length;
-  }
-  var before: bool = at > 0 && is_word((int32)bytes[at - 1]);
-  var after: bool = at < re->text.length && is_word((int32)bytes[at]);
-  return (before != after) == (op == AT_EDGE);
-}
-
-// Puts on a list the thread at `start` and every thread it reaches without reading a byte.
-// A stack entry is a place to go on from, or below zero a capture to restore.
-fn add(re: Regex*, list: int32, start: int32, at: int64, caps: int32*) {
-  var stack: int32* = re->stack;
-  var width: int32 = re->slots;
-  var deep = 2;
-  stack[0] = start;
-  while (deep > 0) {
-    deep = deep - 2;
-    var pc: int32 = stack[deep];
-    if (pc < 0) {
-      caps[-1 - pc] = stack[deep + 1];
-    }
-    while (pc >= 0 && re->marks[pc] != re->mark) {
-      re->marks[pc] = re->mark;
-      var step: Step = re->code[pc];
-      if (step.op == JUMP) {
-        pc = pc + step.x;
-      } else if (step.op == SPLIT) {
-        stack[deep] = pc + step.y;
-        deep = deep + 2;
-        pc = pc + step.x;
-      } else if (step.op == SAVE) {
-        if (step.x < width) {
-          stack[deep] = -1 - step.x;
-          stack[deep + 1] = caps[step.x];
-          deep = deep + 2;
-          caps[step.x] = (int32)at;
-        }
-        pc = pc + 1;
-      } else if (step.op >= AT_START) {
-        pc = if (holds(re, step.op, at)) { pc + 1 } else { -1 };
-      } else {
-        var row: int32* = re->lists + (list * re->size + re->counts[list]) * (width + 1);
-        row[0] = pc;
-        for i in 0..width {
-          row[i + 1] = caps[i];
-        }
-        re->counts[list] = re->counts[list] + 1;
-        pc = -1;
-      }
-    }
-  }
-}
-
-// Finds the leftmost match at or after `from` and leaves `slots` capture bounds in `found`.
-// With `solid` set, a match that is empty at `from` does not count.
-fn search(re: Regex*, text: string, from: int64, slots: int32, solid: bool) -> bool {
-  var now = 0;
-  var at: int64 = from;
-  var matched = false;
-  if (re->mark > 2000000000 - (int32)text.length) {
-    mem_zero((cstring)re->marks, (int64)re->size * 4);
-    re->mark = 0;
-  }
-  re->text = text;
-  re->slots = slots;
-  re->counts[0] = 0;
-  re->mark = re->mark + 1;
-  for i in 0..slots {
-    re->found[i] = -1;
-  }
-  while (true) {
-    if (!matched) {
-      add(re, now, 0, at, re->found);
-    }
-    var threads: int32 = re->counts[now];
-    var row: int32* = re->lists + now * re->size * (slots + 1);
-    now = 1 - now;
-    re->counts[now] = 0;
-    re->mark = re->mark + 1;
-    for i in 0..threads {
-      var step: Step = re->code[row[0]];
-      if (step.op != MATCH) {
-        var b: int32 = if (at < text.length) { (int32)text.chars[at] } else { -1 };
-        var takes: bool = step.x == b;
-        if (step.op == SET && b >= 0) {
-          takes = (re->sets[step.x * 32 + (b >> 3)] & (uint8)(1 << (b & 7))) != 0;
-        }
-        if (takes) {
-          add(re, now, row[0] + 1, at + 1, row + 1);
-        }
-      } else if (at > from || !solid) {
-        if (slots == 0) {
-          return true;
-        }
-        matched = true;
-        mem_copy((cstring)re->found, (cstring)(row + 1), (int64)slots * 4);
-        break;
-      }
-      row = row + slots + 1;
-    }
-    if (at >= text.length || (matched && re->counts[now] == 0)) {
-      return matched;
-    }
-    at = at + 1;
-  }
-  return matched;
-}
-
-// Finds the match after the one in `found`. It may be empty only at a place past that match
-// or where that match was not empty.
-fn again(re: Regex*, text: string, slots: int32) -> bool {
-  var f: int32* = re->found;
-  return search(re, text, (int64)f[1], slots, f[1] == f[0]);
-}
-
-// The compiled pattern of argument 0, from the patterns the machine keeps or compiled and
-// kept in place of the one used longest ago. Gives 0 after failing the call for an argument
-// that is not a string or for a bad pattern.
-fn compiled(c: NativeCall*) -> Regex* {
+// argument 0 compiled, or the one kept from an earlier call; the entry is first in the list
+fn compiled(c: NativeCall*) -> Kept* {
   var source = "";
   if (!str_arg(c, 0, &source)) {
     return 0;
   }
-  if (c->heap->regexes == 0) {
-    c->heap->regexes = grab_zero((int64)KEPT, sizeof(Regex*));
-  }
-  var kept: Regex** = (Regex**)c->heap->regexes;
+  var list: Kept* = kept_list(c);
   var at = 0;
-  while (at < KEPT - 1 && (kept[at] == 0 || kept[at]->source != source)) {
+  while (at < KEPT && (list[at].re == 0 || list[at].source != source)) {
     at = at + 1;
   }
-  var re: Regex* = kept[at];
-  if (re == 0 || re->source != source) {
-    var p: Pattern;
-    p.src = source;
-    parse(&p);
-    p.open.release();
-    if (p.error.length > 0) {
-      p.code.release();
-      p.sets.release();
-      refuse(c, "syntax", p.error);
+  if (at == KEPT) {
+    var failed = false;
+    var fresh: Regex* = 0;
+    match (regex_new(source)) {
+      case Ok(re): {
+        fresh = re;
+      }
+      case Err(e): {
+        failed = true;
+        refuse(c, "syntax", "{e.msg} at byte {e.offset}");
+      }
+    }
+    if (failed || fresh == 0) {
       return 0;
     }
-    var size: int64 = (int64)p.code.len;
-    var width: int64 = (int64)p.groups * 2 + 2;
-    var block: int32* = grab_zero(size * 3 + 4 + width + size * 2 * (width + 1), 4);
+    at = KEPT - 1;
+    kept_free(&list[at]);
     var copy: uint8* = grab(source.length + 1);
     mem_copy((cstring)copy, (cstring)source.chars, source.length);
-    if (re == 0) {
-      re = grab_zero(1, sizeof(Regex));
-    } else {
-      free(re->source.chars);
-      free(re->code);
-      free(re->sets);
-      free(re->marks);
+    list[at].source = str_from_bytes((cstring)copy, source.length);
+    list[at].re = fresh;
+    list[at].caps = regex_captures_new(fresh);
+    var size: int64 = (int64)fresh->nfa.st.len + (int64)fresh->nfa.tr.len;
+    if (!spend(c, size)) {
+      return 0;
     }
-    re->source = str_from_bytes((cstring)copy, source.length);
-    re->code = p.code.data;
-    re->size = p.code.len;
-    re->sets = p.sets.data;
-    re->groups = p.groups;
-    re->mark = 0;
-    re->marks = block;
-    re->stack = block + size;
-    re->counts = block + size * 3 + 2;
-    re->found = re->counts + 2;
-    re->lists = re->found + width;
   }
+  var hit: Kept = list[at];
   while (at > 0) {
-    kept[at] = kept[at - 1];
+    list[at] = list[at - 1];
     at = at - 1;
   }
-  kept[0] = re;
-  return re;
+  list[0] = hit;
+  return &list[0];
 }
 
 fn key(c: NativeCall*, name: string) -> Value {
@@ -616,159 +86,221 @@ fn key(c: NativeCall*, name: string) -> Value {
   return v_str(strings->intern(name));
 }
 
-fn part(c: NativeCall*, text: string, from: int32, to: int32) -> Value {
-  return new_str(c->heap, text.chars + from, to - from);
+fn part(c: NativeCall*, text: string, from: int64, to: int64) -> Value {
+  return new_str(c->heap, text.chars + from, (int32)(to - from));
 }
 
-// The map for the match in `found`.
-fn found_value(c: NativeCall*, re: Regex*, text: string) -> Value {
-  var f: int32* = re->found;
-  var groups: int32 = new_array(c->heap, re->groups);
-  var out: Value = new_map(c->heap);
-  for g in 1..re->groups + 1 {
-    var group: Value = v_nil();
-    if (f[g * 2] >= 0) {
-      group = part(c, text, f[g * 2], f[g * 2 + 1]);
-    }
-    array_push(c->heap, groups, group);
+fn group_value(c: NativeCall*, caps: RegexCaptures*, text: string, g: int32) -> Value {
+  var m: RegexMatch;
+  if (!regex_group(caps, g, &m)) {
+    return v_nil();
   }
-  map_set(c->heap, out, key(c, "start"), v_num((float64)f[0]));
-  map_set(c->heap, out, key(c, "end"), v_num((float64)f[1]));
-  map_set(c->heap, out, key(c, "text"), part(c, text, f[0], f[1]));
+  return part(c, text, m.start, m.end);
+}
+
+// the map for the match held in the captures
+fn found_value(c: NativeCall*, caps: RegexCaptures*, text: string) -> Value {
+  var groups: int32 = new_array(c->heap, caps->n - 1);
+  var out: Value = new_map(c->heap);
+  for g in 1..caps->n {
+    array_push(c->heap, groups, group_value(c, caps, text, g));
+  }
+  var whole: RegexMatch;
+  regex_group(caps, 0, &whole);
+  map_set(c->heap, out, key(c, "start"), v_num((float64)whole.start));
+  map_set(c->heap, out, key(c, "end"), v_num((float64)whole.end));
+  map_set(c->heap, out, key(c, "text"), part(c, text, whole.start, whole.end));
   map_set(c->heap, out, key(c, "groups"), v_obj(groups));
   return out;
 }
 
-fn regex_test(c: NativeCall*) -> bool {
+fn regex_is_match_(c: NativeCall*) -> bool {
   var text = "";
-  var re: Regex* = compiled(c);
-  if (re == 0 || !str_arg(c, 1, &text)) {
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !scan(c, text)) {
     return false;
   }
-  c->out = v_bool(search(re, text, 0, 0, false));
+  c->out = v_bool(regex_is_match(k->re, text));
   return true;
 }
 
-fn regex_find(c: NativeCall*) -> bool {
+fn regex_find_(c: NativeCall*) -> bool {
   var text = "";
   var from = 0;
-  var re: Regex* = compiled(c);
-  if (re == 0 || !str_arg(c, 1, &text) || !int_arg(c, 2, true, 0, &from)) {
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !int_arg(c, 2, true, 0, &from)) {
     return false;
   }
   if (from < 0) {
     from = 0;
   }
-  if ((int64)from <= text.length && search(re, text, (int64)from, re->groups * 2 + 2, false)) {
-    c->out = found_value(c, re, text);
+  c->out = v_nil();
+  if ((int64)from > text.length) {
+    return true;
+  }
+  if (!spend(c, ((text.length - (int64)from) >> 6) + 1)) {
+    return false;
+  }
+  if (regex_captures_at(k->re, text, (int64)from, &k->caps)) {
+    c->out = found_value(c, &k->caps, text);
   }
   return true;
 }
 
-fn regex_all(c: NativeCall*) -> bool {
+fn regex_find_all_(c: NativeCall*) -> bool {
   var text = "";
-  var re: Regex* = compiled(c);
-  if (re == 0 || !str_arg(c, 1, &text)) {
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !scan(c, text)) {
     return false;
   }
   var out: int32 = new_array(c->heap, 0);
-  var width: int32 = re->groups * 2 + 2;
-  var more: bool = search(re, text, 0, width, false);
-  while (more) {
-    array_push(c->heap, out, found_value(c, re, text));
-    more = again(re, text, width);
+  var it: RegexIter = regex_iter(k->re, text);
+  while (regex_next_captures(&it, &k->caps)) {
+    if (!spend(c, 1)) {
+      return false;
+    }
+    array_push(c->heap, out, found_value(c, &k->caps, text));
   }
   c->out = v_obj(out);
   return true;
 }
 
-// Appends `n` bytes unless the result would pass the largest string.
-fn grow(out: Vec<uint8>*, src: uint8*, n: int64) -> bool {
-  if ((int64)out->len + n > MAX_TEXT) {
+fn regex_count_(c: NativeCall*) -> bool {
+  var text = "";
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !scan(c, text)) {
     return false;
   }
-  bytes_add(out, src, n);
+  c->out = v_num((float64)regex_count(k->re, text));
   return true;
 }
 
-// Appends the replacement for the match in `found`: $0 to $9 are groups and $$ is a dollar.
-fn expand(re: Regex*, text: string, with: string, out: Vec<uint8>*) -> bool {
-  var f: int32* = re->found;
-  var i: int64 = 0;
-  var ok = true;
-  while (i < with.length && ok) {
-    var b: uint8 = with.chars[i];
-    var g: int32 = if (i + 1 < with.length) { (int32)with.chars[i + 1] - '0' } else { -1 };
-    if (b == '$' && g >= 0 && g <= 9) {
-      if (g <= re->groups && f[g * 2] >= 0) {
-        ok = grow(out, text.chars + f[g * 2], (int64)(f[g * 2 + 1] - f[g * 2]));
-      }
-      i = i + 1;
-    } else {
-      ok = grow(out, with.chars + i, 1);
-      if (b == '$' && g == '$' - '0') {
-        i = i + 1;
-      }
+fn dollars(text: string) -> int64 {
+  var n: int64 = 0;
+  for i in 0..text.length {
+    if (text.chars[i] == '$') {
+      n = n + 1;
     }
+  }
+  return n;
+}
+
+// limit 0 replaces every match; the groups a replacement names never total more than the text
+fn replace_run(c: NativeCall*, k: Kept*, text: string, limit: int64, with: string) -> bool {
+  var most: int64 = text.length + 1;
+  if (limit > 0 && limit < most) {
+    most = limit;
+  }
+  var named: float64 = (float64)dollars(with) * (float64)text.length;
+  var bound: float64 = (float64)text.length + named + (float64)most * (float64)with.length;
+  if (bound > MOST_TEXT) {
+    var seen: int64 = regex_count(k->re, text);
+    if (limit > 0 && limit < seen) {
+      seen = limit;
+    }
+    bound = (float64)text.length + named + (float64)seen * (float64)with.length;
+  }
+  if (bound > MOST_TEXT) {
+    return bad(c, "the result is too large");
+  }
+  if (!scan(c, text)) {
+    return false;
+  }
+  var made: string = regex_replacen(k->re, text, limit, with);
+  var fits: bool = spend(c, made.length >> 6) && room(c, made.length);
+  if (fits) {
+    c->out = str_new_text(c->heap, made);
+  }
+  free(made.chars);
+  return fits;
+}
+
+fn replace_args(c: NativeCall*, first: bool) -> bool {
+  var text = "";
+  var with = "";
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !str_arg(c, 2, &with)) {
+    return false;
+  }
+  return replace_run(c, k, text, if (first) { 1 } else { 0 }, with);
+}
+
+fn regex_replace_(c: NativeCall*) -> bool = replace_args(c, true);
+
+fn regex_replace_all_(c: NativeCall*) -> bool = replace_args(c, false);
+
+fn regex_replacen_(c: NativeCall*) -> bool {
+  var text = "";
+  var with = "";
+  var limit: int64 = 0;
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !whole_arg(c, 2, &limit) || !str_arg(c, 3, &with)) {
+    return false;
+  }
+  return replace_run(c, k, text, limit, with);
+}
+
+fn split_run(c: NativeCall*, k: Kept*, text: string, limit: int64) -> bool {
+  if (!scan(c, text)) {
+    return false;
+  }
+  var pieces: RegexPieces = regex_splitn(k->re, text, limit);
+  var out: int32 = new_array(c->heap, (int32)pieces.len);
+  var ok: bool = spend(c, pieces.len);
+  var i: int64 = 0;
+  while (ok && i < pieces.len) {
+    var piece: string = pieces.data[i];
+    array_push(c->heap, out, new_str(c->heap, piece.chars, (int32)piece.length));
     i = i + 1;
+  }
+  regex_pieces_free(&pieces);
+  if (ok) {
+    c->out = v_obj(out);
   }
   return ok;
 }
 
-fn regex_replace(c: NativeCall*) -> bool {
+fn regex_split_(c: NativeCall*) -> bool {
   var text = "";
-  var with = "";
-  var re: Regex* = compiled(c);
-  if (re == 0 || !str_arg(c, 1, &text) || !str_arg(c, 2, &with)) {
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text)) {
     return false;
   }
-  var out: Vec<uint8>;
-  var width: int32 = re->groups * 2 + 2;
-  var last: int64 = 0;
-  var ok = true;
-  var more: bool = search(re, text, 0, width, false);
-  while (ok && more) {
-    ok = grow(&out, text.chars + last, (int64)re->found[0] - last) && expand(re, text, with, &out);
-    last = (int64)re->found[1];
-    more = again(re, text, width);
-  }
-  if (!ok || !grow(&out, text.chars + last, text.length - last)) {
-    out.release();
-    return bad(c, "the result is too large");
-  }
-  c->out = text_done(c->heap, &out);
-  return true;
+  return split_run(c, k, text, 0);
 }
 
-// An empty match cuts the text only between two bytes that no other match has cut apart.
-fn regex_split(c: NativeCall*) -> bool {
+fn regex_splitn_(c: NativeCall*) -> bool {
   var text = "";
-  var re: Regex* = compiled(c);
-  if (re == 0 || !str_arg(c, 1, &text)) {
+  var limit: int64 = 0;
+  var k: Kept* = compiled(c);
+  if (k == 0 || !str_arg(c, 1, &text) || !whole_arg(c, 2, &limit)) {
     return false;
   }
-  var out: int32 = new_array(c->heap, 0);
-  var last = 0;
-  var more: bool = search(re, text, 0, 2, false);
-  while (more) {
-    var from: int32 = re->found[0];
-    var to: int32 = re->found[1];
-    if (to > from || (from > last && (int64)from < text.length)) {
-      array_push(c->heap, out, part(c, text, last, from));
-      last = to;
-    }
-    more = again(re, text, 2);
+  return split_run(c, k, text, limit);
+}
+
+fn regex_escape_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text) || !scan(c, text)) {
+    return false;
   }
-  array_push(c->heap, out, part(c, text, last, (int32)text.length));
-  c->out = v_obj(out);
+  var made: string = regex_escape(text);
+  c->out = str_new_text(c->heap, made);
+  free(made.chars);
   return true;
 }
 
 export fn natives_regex(p: Program*) {
+  regex_unicode_version();
   module_add(p, "regex");
-  member_fn(p, "test", &regex_test);
-  member_fn(p, "find", &regex_find);
-  member_fn(p, "all", &regex_all);
-  member_fn(p, "replace", &regex_replace);
-  member_fn(p, "split", &regex_split);
+  member_fn(p, "is_match", &regex_is_match_);
+  member_fn(p, "find", &regex_find_);
+  member_fn(p, "find_all", &regex_find_all_);
+  member_fn(p, "count", &regex_count_);
+  member_fn(p, "replace", &regex_replace_);
+  member_fn(p, "replace_all", &regex_replace_all_);
+  member_fn(p, "replacen", &regex_replacen_);
+  member_fn(p, "split", &regex_split_);
+  member_fn(p, "splitn", &regex_splitn_);
+  member_fn(p, "escape", &regex_escape_);
 }

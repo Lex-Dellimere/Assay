@@ -126,6 +126,17 @@ fn cli_tests() {
     "1",
     "out of fuel"
   );
+  var wide = "use regex; let t = \"a\".repeat(100000); let w = \"^\" + \"(a*)\".repeat(20) + \"$\"";
+  var found = "print(regex.find(w, t)[\"end\"])";
+  var grown = "print(regex.replace_all(\"\", \"x\".repeat(40000), \"y\".repeat(40000)))";
+  cli("fuel_regex_groups", "assay --fuel 8000 -e '{wide}; {found}'", "0", "100000");
+  cli(
+    "fuel_regex_scan",
+    "assay --fuel 8000 -e '{wide}; for i in 0..10 {{ {found} }'",
+    "1",
+    "out of fuel"
+  );
+  cli("regex_result_large", "assay -e 'use regex; {grown}'", "1", "the result is too large");
   cli(
     "fuel_not_caught",
     "assay --fuel 1000 -e 'try {{ for {{ } } catch e {{ }'",

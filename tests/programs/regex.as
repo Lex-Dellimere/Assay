@@ -46,7 +46,7 @@ expect("\\t", "a\tb", "1 2")
 expect("\\r", "\r\n", "0 1")
 expect("\\x41", "xAy", "1 2")
 expect("\\x7f", "\x7F", "0 1")
-expect("\\xE9", "caf\xE9", "3 4")
+expect("(?-u)\\xE9", "caf\xE9", "3 4")
 expect("\\x00", "a\x00b", "1 2")
 
 # classes
@@ -74,12 +74,11 @@ expect("[^\\d\\s]+", "1 ab 2", "2 4")
 expect("[\\x41-\\x43]+", "xABCD", "1 4")
 expect("[\\n]", "a\nb", "1 2")
 expect("[\\t-\\r]+", "a\t\n\rb", "1 4")
-expect("[a-\\d]+", "x-a1-", "1 5")
 expect("[.]", "a.b", "1 2")
 expect("[*+?]+", "a+*?b", "1 4")
 expect("[(|)]+", "a(|)b", "1 4")
 expect("[$^]+", "a^$b", "1 3")
-expect("[\\xE0-\\xFF]+", "caf\xE9\xE8x", "3 5")
+expect("(?-u)[\\xE0-\\xFF]+", "caf\xE9\xE8x", "3 5")
 expect("[a-a]", "a", "0 1")
 
 # kinds of byte
@@ -240,15 +239,9 @@ expect("a\{2,3}?", "aaaa", "0 2")
 expect("a\{0,2}?b", "aab", "0 3")
 expect("(a\{1,2})\{2}", "aaaa", "0 4 <aa>")
 expect("(a\{1,2}?)\{2}", "aaaa", "0 2 <a>")
-expect("a\{,2}", "a\{,2}", "0 5")
-expect("a\{", "a\{", "0 2")
-expect("a\{x}", "a\{x}", "0 4")
-expect("\{", "\{", "0 1")
-expect("a\{1", "a\{1", "0 3")
-expect("a\{1,", "a\{1,", "0 4")
-expect("a\{1,2", "a\{1,2", "0 5")
 expect("}", "}", "0 1")
-expect("a\{2}\{", "aa\{", "0 3")
+expect("a\\\{", "a\{", "0 2")
+expect("a\\\{2\\}", "a\{2}", "0 4")
 expect("x\{10}", "xxxxxxxxxxx", "0 10")
 expect("x\{1,10}y", "xxxxxy", "0 6")
 
@@ -310,12 +303,25 @@ expect("(https?)://([^/:]+)(?::(\\d+))?", "https://host:8080/p", "0 17 <https> <
 expect("(https?)://([^/:]+)(?::(\\d+))?", "http://host/p", "0 11 <http> <host> -")
 
 # bytes above 127 and lines
-expect("\\xE9+", "\xE9\xE9a", "0 2")
+expect("(?-u)\\xE9+", "\xE9\xE9a", "0 2")
 expect("[^\\x00-\\x7F]+", "ab\xC3\xA9cd", "2 4")
-expect(".+", "\xFF\x00\xFE", "0 3")
+expect("(?-u).+", "\xFF\x00\xFE", "0 3")
 expect("a.*b", "a\nb", "none")
 expect("a[^x]*b", "a\nb", "0 3")
 expect("a\\sb", "a\nb", "0 3")
+
+# text is read as UTF-8 unless the pattern says (?-u)
+expect("\\w+", "café x", "0 5")
+expect("(?-u)\\w+", "caf\xC3\xA9 x", "0 3")
+expect(".", "é", "0 2")
+expect("(?-u).", "é", "0 1")
+expect("(?i)É", "café", "3 5")
+expect("\\p\{Greek}+", "ab αβγ cd", "3 9")
+expect("(?i)abc", "xABC", "1 4")
+expect("(?s)a.b", "a\nb", "0 3")
+expect("(?m)^b$", "a\nb\nc", "2 3")
+expect("(?P<year>\\d+)-(\\d+)", "on 2026-12", "3 10 <2026> <12>")
+expect("a**", "aaa", "0 3")
 
 # patterns that take a backtracking matcher exponential time
 expect("(a|b|c|d)+e", "abcde", "0 5 <d>")
@@ -371,124 +377,149 @@ assert(
     "Expected $ and . to be strict"
 )
 
-# test
+# is_match
 assert(
-    regex.test("b+", "abbc") and not regex.test("^b", "abbc"),
+    regex.is_match("b+", "abbc") and not regex.is_match("^b", "abbc"),
     "Expected test to give a boolean"
 )
-assert(regex.test("", "") and not regex.test("a", ""), "Expected test on the empty text")
+assert(regex.is_match("", "") and not regex.is_match("a", ""), "Expected test on the empty text")
 
-# all
+# find_all
 fn spans(pattern: str, subject: str) -> str {
     let places = []
-    for m in regex.all(pattern, subject) { places.push("{m["start"]}-{m["end"]}") }
+    for m in regex.find_all(pattern, subject) { places.push("{m["start"]}-{m["end"]}") }
     return places.join(" ")
 }
 assert(spans("\\d+", "a1 b22 c333") == "1-2 4-6 8-11", "Expected every match in order")
 assert(spans("aa", "aaaaa") == "0-2 2-4", "Expected matches not to overlap")
-assert(spans("x", "abc") == "" and len(regex.all("x", "")) == 0, "Expected no match")
-assert(spans("a*", "baac") == "0-0 1-3 3-3 4-4", "Expected empty matches between the others")
+assert(spans("x", "abc") == "" and len(regex.find_all("x", "")) == 0, "Expected no match")
+assert(spans("a*", "baac") == "0-0 1-3 4-4", "Expected no empty match right after a match")
 assert(spans("", "ab") == "0-0 1-1 2-2", "Expected an empty match at each place")
-assert(spans("a??", "aa") == "0-0 0-1 1-1 1-2 2-2", "Expected a longer match after an empty one")
+assert(spans("a??", "aa") == "0-0 1-1 2-2", "Expected the empty match each time")
 assert(
     spans("^a", "aaa") == "0-1" and spans("a$", "aaa") == "2-3",
     "Expected anchors to hold once"
 )
 assert(spans("\\b", "ab cd") == "0-0 2-2 3-3 5-5", "Expected each word edge")
-let pairs = regex.all("(\\w)=(\\d)?", "a=1 b=")
+assert(spans("", "éa") == "0-0 2-2 3-3", "Expected no empty match inside a character")
+let pairs = regex.find_all("(\\w)=(\\d)?", "a=1 b=")
 assert(len(pairs) == 2 and pairs[0]["text"] == "a=1", "Expected a map for each match")
 assert(
     pairs[0]["groups"][1] == "1" and pairs[1]["groups"][1] == nil,
     "Expected the groups of each match"
 )
+assert(regex.count("a", "banana") == 3 and regex.count("x", "banana") == 0, "Expected a count")
+assert(regex.count("", "ab") == 3, "Expected a match at each place")
 
-# replace
-assert(regex.replace("\\d+", "a1 b22", "#") == "a# b#", "Expected every match to be replaced")
+# replace_all and replace
+assert(regex.replace_all("\\d+", "a1 b22", "#") == "a# b#", "Expected every match to be replaced")
+assert(regex.replace("\\d+", "a1 b22", "#") == "a# b22", "Expected the first match to be replaced")
 assert(
-    regex.replace("(\\w+)@(\\w+)", "ann@home bob@work", "$2:$1") == "home:ann work:bob",
+    regex.replace_all("(\\w+)@(\\w+)", "ann@home bob@work", "$2:$1") == "home:ann work:bob",
     "Expected $1 and $2 to be the groups"
 )
-assert(regex.replace("b", "abc", "[$0$0]") == "a[bb]c", "Expected $0 to be the match")
-assert(regex.replace("b", "abc", "$$1") == "a$1c", "Expected $$ to be a dollar sign")
 assert(
-    regex.replace("(b)|(c)", "abc", "<$1|$2|$3>") == "a<b||><|c|>",
+    regex.replace("(\\w+)@(\\w+)", "ann@home bob@work", "$2:$1") == "home:ann bob@work",
+    "Expected only the first match to change"
+)
+assert(regex.replace_all("b", "abc", "[$0$0]") == "a[bb]c", "Expected $0 to be the match")
+assert(regex.replace_all("b", "abc", "$$1") == "a$1c", "Expected $$ to be a dollar sign")
+assert(
+    regex.replace_all("(b)|(c)", "abc", "<$1|$2|$3>") == "a<b||><|c|>",
     "Expected nothing for a group that took no part or does not exist"
 )
-assert(regex.replace("b", "abc", "$") == "a$c", "Expected a dollar at the end to stay")
-assert(regex.replace("b", "abc", "$x") == "a$xc", "Expected a dollar before a letter to stay")
+assert(regex.replace_all("b", "abc", "$") == "a$c", "Expected a dollar at the end to stay")
+assert(regex.replace_all("b", "abc", "$x") == "ac", "Expected nothing for a name that is no group")
 assert(
-    regex.replace("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$9$10") == "ia0",
-    "Expected one digit after a dollar"
+    regex.replace_all("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$9$10") == "ij",
+    "Expected $10 to be the tenth group"
 )
-assert(regex.replace("a*", "baac", "-") == "-b--c-", "Expected empty matches to be replaced")
-assert(regex.replace("", "ab", "-") == "-a-b-", "Expected the empty pattern at each place")
-assert(regex.replace("x", "abc", "y") == "abc", "Expected no change without a match")
-assert(regex.replace("^", "ab", ">") + regex.replace("$", "ab", "<") == ">abab<", "Expected ends")
-assert(regex.replace("\\s+", " a  b ", "") == "ab", "Expected an empty replacement")
-assert(regex.replace("(a+)(b*)", "aab ab a", "$2$1") == "baa ba a", "Expected swapped groups")
+assert(
+    regex.replace_all("(?P<w>b)", "abc", "[$w][$\{w}x][$wx]") == "a[b][bx][]c",
+    "Expected a name to take all the letters that follow"
+)
+assert(
+    regex.replace_all("(a+)(b*)", "aab ab a", "${2}${1}") == "baa ba a",
+    "Expected swapped groups"
+)
+assert(regex.replace_all("a*", "baac", "-") == "-b-c-", "Expected empty matches to be replaced")
+assert(regex.replace_all("", "ab", "-") == "-a-b-", "Expected the empty pattern at each place")
+assert(regex.replace_all("x", "abc", "y") == "abc", "Expected no change without a match")
+assert(
+    regex.replace_all("^", "ab", ">") + regex.replace_all("$", "ab", "<") == ">abab<",
+    "Expected ends"
+)
+assert(regex.replace_all("\\s+", " a  b ", "") == "ab", "Expected an empty replacement")
+assert(regex.replacen("a", "aaaa", 2, "b") == "bbaa", "Expected two matches to change")
+assert(regex.replacen("a", "aaaa", 0, "b") == "bbbb", "Expected 0 to change every match")
 
-# split
+# split and splitn
 assert(regex.split(",\\s*", "a, b,c").join("|") == "a|b|c", "Expected the pieces between matches")
 assert(regex.split(",", "a,,b,").join("|") == "a||b|", "Expected empty pieces to be kept")
 assert(regex.split(",", ",a").join("|") == "|a", "Expected an empty first piece")
 assert(regex.split("\\s+", "  two  words ").join("|") == "|two|words|", "Expected both ends")
-assert(regex.split("", "abc").join("|") == "a|b|c", "Expected the empty pattern to cut each byte")
-assert(regex.split("x*", "axbc").join("|") == "a|b|c", "Expected empty matches to cut once")
+assert(regex.split("", "abc").join("|") == "|a|b|c|", "Expected a cut at each place")
+assert(regex.split("", "éa").join("|") == "|é|a|", "Expected no cut inside a character")
 assert(
     len(regex.split(",", "")) == 1 and regex.split(",", "")[0] == "",
     "Expected one empty piece"
 )
 assert(len(regex.split("x", "abc")) == 1, "Expected the whole text without a match")
 assert(regex.split("(,)|(;)", "a,b;c").join("|") == "a|b|c", "Expected only the pieces")
+assert(regex.splitn(",", "a,b,c,d", 2).join("|") == "a|b,c,d", "Expected at most two pieces")
+assert(regex.splitn(",", "a,b,c,d", 0).join("|") == "a|b|c|d", "Expected 0 to cut every match")
+
+# escape
+assert(regex.escape("a.b*(c)") == "a\\.b\\*\\(c\\)", "Expected each meta byte to be escaped")
+assert(regex.is_match(regex.escape("1+1=[2]?"), "so 1+1=[2]? yes"), "Expected a literal match")
 
 # bad patterns
-fn reason(pattern: str) -> any { try regex.test(pattern, "") catch e { e.message } }
+fn reason(pattern: str) -> any { try regex.is_match(pattern, "") catch e { e.message } }
 let problems = [
-    ["a(b", "a group does not end at byte 3"],
-    ["a)b", "no group is open at byte 1"],
-    ["(?<n>a)", "unknown kind of group at byte 1"],
-    ["(?=a)", "unknown kind of group at byte 1"],
-    ["*a", "nothing to repeat at byte 0"],
-    ["a|+", "nothing to repeat at byte 2"],
-    ["(?)", "unknown kind of group at byte 1"],
-    ["(*)", "nothing to repeat at byte 1"],
-    ["a**", "nothing to repeat at byte 2"],
-    ["a+\{2}", "nothing to repeat at byte 2"],
-    ["a\{2}\{3}", "nothing to repeat at byte 4"],
-    ["a???", "nothing to repeat at byte 3"],
-    ["[a", "a class does not end at byte 2"],
-    ["[]", "a class does not end at byte 2"],
-    ["[^]", "a class does not end at byte 3"],
-    ["[z-a]", "a range is out of order at byte 1"],
-    ["[a-c-a]x[9-0]", "a range is out of order at byte 9"],
-    ["\\q", "unknown escape at byte 1"],
-    ["\\1", "unknown escape at byte 1"],
-    ["\\x4", "unknown escape at byte 1"],
-    ["\\xg0", "unknown escape at byte 1"],
-    ["[\\b]", "unknown escape at byte 2"],
-    ["a\\", "the pattern ends early at byte 2"],
-    ["[\\", "the pattern ends early at byte 2"],
-    ["a\{2,1}", "a count is out of order at byte 1"],
-    ["a\{1001}", "a count is above 1000 at byte 1"],
-    ["a\{1,99999999999}", "a count is above 1000 at byte 1"],
-    ["(a\{1000})\{11}", "the pattern is too large at byte 9"],
-    ["(a)".repeat(400), "the pattern is too large at byte 1200"]
+    ["a(b", "unclosed group at byte 1"],
+    ["a)b", "unopened group at byte 1"],
+    ["(?=a)", "look-around is not supported at byte 0"],
+    ["(?<=a)", "look-around is not supported at byte 0"],
+    ["(a)\\1", "backreferences are not supported at byte 3"],
+    ["*a", "repetition operator without anything to repeat at byte 0"],
+    ["a|+", "repetition operator without anything to repeat at byte 2"],
+    ["(?)", "empty flag group at byte 0"],
+    ["(?z)", "unrecognized flag at byte 2"],
+    ["(*)", "repetition operator without anything to repeat at byte 1"],
+    ["[a", "unclosed character class at byte 0"],
+    ["[]", "unclosed character class at byte 0"],
+    ["[z-a]", "range is out of order at byte 1"],
+    ["[a-\\d]", "a class cannot end a range at byte 1"],
+    ["\\q", "unrecognized escape at byte 0"],
+    ["\\x4", "invalid hex escape at byte 0"],
+    ["\\pX", "unknown Unicode property at byte 0"],
+    ["[\\b]", "assertion not allowed in a class at byte 1"],
+    ["a\\", "incomplete escape at end of pattern at byte 1"],
+    ["a\{2,1}", "repetition range is out of order at byte 1"],
+    ["a\{100001}", "repetition count is too big at byte 1"],
+    ["a\{", "unclosed counted repetition at byte 1"],
+    ["a\{x}", "invalid counted repetition at byte 1"],
+    ["(a\{1000})\{1000}", "compiled pattern is too big at byte 0"],
+    ["(".repeat(300) + ")".repeat(300), "groups nest too deeply at byte 250"]
 ]
 for problem in problems {
     let said = reason(problem[0])
-    assert(said == "regex.test: " + problem[1], "Expected {problem[1]}, not {said}")
+    assert(said == "regex.is_match: " + problem[1], "Expected {problem[1]}, not {said}")
 }
 assert(
     reason("a\{1000}") == false and reason("(a\{1000})\{9}") == false,
     "Expected patterns in range"
 )
 assert(try regex.find("(", "") catch e { e.data } == "syntax", "Expected the kind of the failure")
-assert(try regex.all("(", "") catch e { e.data } == "syntax", "Expected all to fail the same way")
-assert(try regex.replace(")", "", "") catch e { e.data } == "syntax", "Expected replace to fail")
+assert(try regex.find_all("(", "") catch e { e.data } == "syntax", "Expected find_all to fail")
+assert(try regex.replace_all(")", "", "") catch e { e.data } == "syntax", "Expected a failure")
+assert(try regex.replace("(?=a)", "", "") catch e { e.data } == "syntax", "Expected a failure")
+assert(try regex.count("[", "") catch e { e.data } == "syntax", "Expected count to fail")
+assert(try regex.splitn("[", "", 2) catch e { e.data } == "syntax", "Expected splitn to fail")
 assert(try regex.split("[", "") catch e { e.data } == "syntax", "Expected split to fail")
-assert(regex.test("^a\{1000}$", "a".repeat(1000)), "Expected the largest count to match")
+assert(regex.is_match("^a\{1000}$", "a".repeat(1000)), "Expected the largest count to match")
 assert(
-    not regex.test("^a\{1000}$", "a".repeat(999)),
+    not regex.is_match("^a\{1000}$", "a".repeat(999)),
     "Expected the largest count to need them all"
 )
 
@@ -496,7 +527,7 @@ assert(
 var kept = 0
 for round in 0..3 {
     for i in 0..20 {
-        when { regex.test("^n" + str(i) + "$", "n7") -> { kept += 1 } }
+        when { regex.is_match("^n" + str(i) + "$", "n7") -> { kept += 1 } }
     }
 }
 assert(kept == 3, "Expected each pattern to mean the same on every pass")
@@ -504,12 +535,30 @@ assert(kept == 3, "Expected each pattern to mean the same on every pass")
 # time grows with the text and never with the ways a pattern could match
 let started = time.mono_ns()
 let long = "a".repeat(30000)
-assert(not regex.test("(a*)*b", long), "Expected no match without a b")
-assert(not regex.test("(a+)+$", long + "b"), "Expected no match before the b")
-assert(not regex.test("(x+x+)+y", "x".repeat(30000)), "Expected no match without a y")
+assert(not regex.is_match("(a*)*b", long), "Expected no match without a b")
+assert(not regex.is_match("(a+)+$", long + "b"), "Expected no match before the b")
+assert(not regex.is_match("(x+x+)+y", "x".repeat(30000)), "Expected no match without a y")
 assert(regex.find("(a|aa)+$", long)["end"] == 30000, "Expected the whole text")
 assert(regex.find("^(a?)\{30}a\{30}$", "a".repeat(30))["end"] == 30, "Expected thirty bytes")
-assert(len(regex.all("a?", long)) == 30001, "Expected a match for each byte and one at the end")
-assert(len(regex.replace("a*?", long, "-")) == 60001, "Expected a dash around each byte")
-assert(len(regex.split("", long)) == 30000, "Expected a piece for each byte")
+assert(len(regex.find_all("a?", long)) == 30000, "Expected a match for each byte")
+assert(len(regex.replace_all("a*?", long, "-")) == 60001, "Expected a dash around each byte")
+assert(len(regex.split("", long)) == 30002, "Expected a piece for each byte and the two ends")
 assert(time.since_ns(started) < 500000000, "Expected linear time")
+
+# twenty groups on 100 KB of text
+let wide = "(a*)".repeat(20)
+let big = "a".repeat(100000)
+let wide_started = time.mono_ns()
+let whole = regex.find("^" + wide + "$", big)
+assert(whole["end"] == 100000 and len(whole["groups"]) == 20, "Expected twenty groups")
+assert(whole["groups"][0] == big and whole["groups"][19] == "", "Expected group 1 to take all")
+let ends = regex.find(wide + "b", big + "b")
+assert(ends["end"] == 100001 and ends["groups"][0] == big, "Expected a match that ends at the b")
+let twenty = "(a)(b)".repeat(10)
+let rows = regex.find_all(twenty, "ab".repeat(50000))
+assert(len(rows) == 5000 and rows[4999]["groups"][19] == "b", "Expected a match of twenty groups")
+assert(
+    len(regex.replace_all(twenty, "ab".repeat(50000), "$1")) == 5000,
+    "Expected a replacement that reads groups"
+)
+assert(time.since_ns(wide_started) < 5000000000, "Expected linear time with many groups")

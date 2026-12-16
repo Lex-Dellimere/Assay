@@ -2089,7 +2089,7 @@ use regex
 
 print(math.sqrt(16), math.max(3, 7))
 print(json.parse("[1, \{\"a\": true}]")[1]["a"])
-print(regex.replace("\\d+", "room 12, floor 3", "N"))
+print(regex.replace_all("\\d+", "room 12, floor 3", "N"))
 ```
 
 ```output

@@ -8,7 +8,7 @@ let [header, ...rows] = csv.parse(sales)
 let totals = [:]
 for row in rows {
     let [region, code, amount] = row
-    let fits = regex.test("^[A-Z]-\\d\{3}$", code)
+    let fits = regex.is_match("^[A-Z]-\\d\{3}$", code)
     when { fits -> { totals[region] = (totals[region] ?? 0) + num(amount) } }
 }
 
