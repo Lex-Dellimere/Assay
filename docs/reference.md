@@ -65,3 +65,8 @@ Operators bind as in Mettle, tightest first: `* / %`, `+ -`, `<< >>`, `< <= > >=
 A call fails, and the host's own function runs in its place, on division by zero, an index past
 the length, a field read or stored through a null pointer, running out of fuel and calls nested
 past the stack. A global initializer that fails makes `assay_load` give false.
+
+## Load limits
+
+Expressions and blocks nest at most 256 levels, counting each parenthesis and each unary operator,
+so a hostile script fails to load instead of exhausting the host's stack.
