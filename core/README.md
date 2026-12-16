@@ -72,6 +72,7 @@ knows that, and the `wrap 8` of that row costs nothing in the build.
 - `assay emit FILE` prints the Mettle. With `--lib` it leaves out `main`, so a Mettle program
   can import the result.
 - `assay build FILE -o OUT` writes `OUT.mettle` and builds `OUT` with `mettle --build --release`.
+- `assay prove FILE` has Mettle's prover check every fact Assay used.
 
 ## Documents
 

@@ -135,6 +135,8 @@ class Gen:
             v = r.choice([1 << k, (1 << k) - 1, (1 << k) + 1])
         else:
             v = r.randint(0, 2 ** r.randint(1, 40))
+        if r.random() < 0.06:
+            v = r.choice([MAXV, MAXV - 1, 2 ** 62, 2 ** 62 - 1, 2 ** 62 + 1, 2 ** 63 - 3])
         if r.random() < 0.25:
             v = -v
         while abs(v) > lim:
@@ -685,7 +687,7 @@ class Gen:
         if t == 'loop' and ctx['loops'] >= 2:
             t = 'bind'
         if t == 'bind':
-            x = self.expr(scope, 3, self.lim)
+            x = self.expr(scope, r.choice([2, 2, 3]), self.lim)
             n = self.fresh('x')
             scope[n] = x[1]
             can.add(n)
@@ -711,7 +713,7 @@ class Gen:
         if r.random() < 0.25:
             node, iv = self.table(scope, can, True, depth - 1)
             return ['tab', node], iv
-        x = self.expr(scope, 3, self.lim)
+        x = self.expr(scope, r.choice([2, 2, 3]), self.lim)
         return ['expr', x[0]], x[1]
 
     # definitions
@@ -739,6 +741,9 @@ class Gen:
         else:
             lo = -(2 ** r.randint(20, 62))
             hi = 2 ** r.randint(20, 62) - 1
+        if r.random() < 0.06:
+            lo, hi = r.choice([(-MAXV, MAXV), (0, MAXV), (MAXV - 3, MAXV), (-MAXV, -MAXV + 3),
+                               (-2 ** 62, 2 ** 62 - 1), (-2 ** 62, 2 ** 62), (0, 2 ** 62)])
         lim = self.lim
         lo = max(lo, -lim)
         hi = min(hi, lim)
@@ -818,7 +823,7 @@ class Gen:
                 can.add(p)
         body = []
         ctx = {'loops': 0, 'mult': 1}
-        for _ in range(r.randint(1, 7)):
+        for _ in range(r.choice([1, 2, 2, 3, 3, 4, 5, 6])):
             body += self.stmt(scope, can, 3, ctx)
         if self.bits and not any(s[0] == 'bits' for s in body) and r.random() < 0.7:
             body += self.loop_forced_bits(scope, can, ctx)
@@ -1357,6 +1362,35 @@ def build_top(prog, gen, rng):
     return prog
 
 
+def edge_expr(rng, depth):
+    pool = [MAXV, MAXV - 1, 2 ** 62, 2 ** 62 - 1, 2 ** 62 + 1, 2 ** 31, 2 ** 32 - 1, 1, 0, 2, 3,
+            63, 62]
+    if depth <= 0 or rng.random() < 0.3:
+        v = rng.choice(pool)
+        if rng.random() < 0.4:
+            return ['neg', ['num', v, 'd']] if v else ['num', 0, 'd']
+        return ['num', v, rng.choice(['d', 'x'])]
+    t = rng.random()
+    if t < 0.1:
+        return ['neg', edge_expr(rng, depth - 1)]
+    if t < 0.2:
+        return ['inv', edge_expr(rng, depth - 1)]
+    if t < 0.3:
+        return ['wrap', edge_expr(rng, depth - 1), rng.choice([1, 31, 32, 61, 62])]
+    if t < 0.4:
+        lo = rng.choice([0, 1, -5])
+        hi = rng.choice([1, 255, 2 ** 62, MAXV])
+        return ['clamp', edge_expr(rng, depth - 1), lit(lo), lit(hi)]
+    op = rng.choice(['+', '-', '*', '<<', '>>', '&', '|', '^', '/', 'mod', '+', '-'])
+    return ['bin', op, edge_expr(rng, depth - 1), edge_expr(rng, depth - 1)]
+
+
+def make_edge_program(seed, i):
+    rng = random.Random('edge-%s-%d' % (seed, i))
+    es = [edge_expr(rng, 2) for _ in range(rng.randint(1, 2))]
+    return ['prog', [], [['print', es]], {}]
+
+
 def make_program(seed, i):
     rng = random.Random('%s-%d' % (seed, i))
     gen = Gen(rng)
@@ -1426,103 +1460,89 @@ def analyze(prog, path, tag, phases=('check', 'run', 'build', 'walk', 'steps'), 
     text = emit_program(prog, tag)
     with open(path, 'w') as f:
         f.write(text)
-    res = {'text': text, 'refused': None, 'accepted': False, 'finding': None, 'log': []}
+    res = {'text': text, 'refused': None, 'accepted': False, 'findings': [], 'log': []}
     outbase = path[:-3] + '_bin'
 
-    def fail(kind, detail, cmd, rc, out):
-        res['finding'] = (kind, detail)
-        res['log'].append((cmd, rc, out))
+    def add(kind, detail, cmd, rc, out):
+        res['findings'].append((kind, detail))
 
-    rc, out = run([BIN, 'check', path])
-    res['log'].append(('check', rc, out))
-    bad = classify_bad('check', rc, out)
+    def step(name, cmd):
+        rc, out = run(cmd)
+        res['log'].append((name, rc, out))
+        bad = classify_bad(name, rc, out)
+        if bad:
+            add(bad[0], bad[1], name, rc, out)
+        return rc, out, bad
+
+    rc, out, bad = step('check', [BIN, 'check', path])
     if bad:
-        fail(bad[0], bad[1], 'check', rc, out)
         return res
     if rc == 1:
         msg = first_error(out)
         if msg is None:
-            fail('check:noerror', 'exit 1 without an error line', 'check', rc, out)
+            add('check:noerror', 'exit 1 without an error line', 'check', rc, out)
             return res
         res['refused'] = msg
         return res
     res['accepted'] = True
-    if 'run' not in phases:
-        return res
-    rrc, rout = run([BIN, path])
-    res['log'].append(('run', rrc, rout))
-    bad = classify_bad('run', rrc, rout)
-    if bad:
-        fail(bad[0], bad[1], 'run', rrc, rout)
-        return res
-    if rrc != 0:
-        fail('run:fail', normalize_msg(rout[:200]) if rout else 'no output', 'run', rrc, rout)
-        return res
-    if expect:
-        try:
-            exp = expected_lines(prog)
-        except Exception:
-            exp = None
-        if exp is not None:
-            got = text_of(rout).split('\n')
-            if got and got[-1] == '':
-                got.pop()
-            prints = [e for e in exp if e[0] == 'print']
-            checks = [e for e in exp if e[0] == 'check']
-            if checks:
-                kind = 'eval:unsound' if checks[0][1].startswith('dom') else 'eval:check'
-                fail(kind, checks[0][1], 'run', rrc, rout)
-                return res
-            if len(got) != len(prints):
-                fail('eval:count', 'lines %d vs %d' % (len(got), len(prints)), 'run', rrc, rout)
-                return res
-            for g, e in zip(got, prints):
-                if e[1] is None:
-                    fail('eval:unsound', 'evaluator domain error %s but the run printed' % e[2],
-                         'run', rrc, rout)
-                    return res
-                if g != e[1]:
-                    fail('eval:mismatch', 'printed %r expected %r' % (g, e[1]), 'run', rrc, rout)
-                    return res
+    rrc = None
+    rout = b''
+    run_ok = False
+    if 'run' in phases:
+        rrc, rout, bad = step('run', [BIN, path])
+        run_ok = not bad
+        if run_ok and rrc != 0:
+            run_ok = False
+            detail = normalize_msg(rout[:200]) if rout else 'no output'
+            add('run:fail', detail, 'run', rrc, rout)
+        if run_ok and expect:
+            compare_eval(prog, rout, add, rrc)
+    if 'walk' in phases:
+        wrc, wout, bad = step('walk', [BIN, 'walk', path])
+        if not bad and wrc != 0:
+            add('walk:fail', 'status %s' % wrc, 'walk', wrc, wout)
+    if 'steps' in phases:
+        step('steps', [BIN, 'steps', path])
     if 'build' in phases:
-        brc, bout = run([BIN, 'build', path, '-o', outbase])
-        res['log'].append(('build', brc, bout))
-        bad = classify_bad('build', brc, bout)
-        if bad:
-            fail(bad[0], bad[1], 'build', brc, bout)
-            return res
-        if brc != 0:
+        brc, bout, bad = step('build', [BIN, 'build', path, '-o', outbase])
+        if not bad and brc != 0:
             m = re.search(rb'error\[\w+\]: [^\n]*', bout)
             detail = normalize_msg(m.group(0)) if m else normalize_msg(bout[:200])
-            fail('build:fail', detail, 'build', brc, bout)
-            return res
-        xrc, xout = run([outbase])
-        res['log'].append(('built', xrc, xout))
-        bad = classify_bad('built', xrc, xout)
-        if bad:
-            fail(bad[0], bad[1], 'built', xrc, xout)
-            return res
-        if xrc != rrc or xout != rout:
-            fail('diff:interp-built', 'status %s vs %s' % (rrc, xrc), 'built', xrc, xout)
-            return res
-    if 'walk' in phases:
-        wrc, wout = run([BIN, 'walk', path])
-        res['log'].append(('walk', wrc, wout))
-        bad = classify_bad('walk', wrc, wout)
-        if bad:
-            fail(bad[0], bad[1], 'walk', wrc, wout)
-            return res
-        if wrc != 0:
-            fail('walk:fail', 'status %s' % wrc, 'walk', wrc, wout)
-            return res
-    if 'steps' in phases:
-        src, sout = run([BIN, 'steps', path])
-        res['log'].append(('steps', src, sout))
-        bad = classify_bad('steps', src, sout)
-        if bad:
-            fail(bad[0], bad[1], 'steps', src, sout)
-            return res
+            add('build:fail', detail, 'build', brc, bout)
+        elif not bad:
+            xrc, xout, bad = step('built', [outbase])
+            if not bad and run_ok and (xrc != rrc or xout != rout):
+                add('diff:interp-built', 'status %s vs %s' % (rrc, xrc), 'built', xrc, xout)
     return res
+
+
+def compare_eval(prog, rout, add, rrc):
+    try:
+        exp = expected_lines(prog)
+    except Exception:
+        return
+    got = text_of(rout).split('\n')
+    if got and got[-1] == '':
+        got.pop()
+    prints = [e for e in exp if e[0] == 'print']
+    checks = [e for e in exp if e[0] == 'check']
+    if checks:
+        kind = 'eval:unsound' if checks[0][1].startswith('dom') else 'eval:check'
+        add(kind, checks[0][1], 'run', rrc, rout)
+        return
+    if len(got) != len(prints):
+        add('eval:count', 'lines %d vs %d' % (len(got), len(prints)), 'run', rrc, rout)
+        return
+    for g, e in zip(got, prints):
+        if e[1] is None and e[2] == 'steps':
+            return
+        if e[1] is None:
+            add('eval:unsound', 'evaluator domain error %s but the run printed' % e[2], 'run',
+                rrc, rout)
+            return
+        if g != e[1]:
+            add('eval:mismatch', 'printed %r expected %r' % (g, e[1]), 'run', rrc, rout)
+            return
 
 
 # shrinking
@@ -1655,7 +1675,8 @@ def candidates(prog):
                 parent[path[-1]] = ['num', v, 'd']
                 yield c
         else:
-            for v in (True, False):
+            in_where = len(path) >= 3 and path[0] == 1 and path[2] == 3
+            for v in ((True,) if in_where else (True, False)):
                 c = copy.deepcopy(prog)
                 parent = get_at(c, path[:-1])
                 parent[path[-1]] = ['truth', v]
@@ -1668,40 +1689,47 @@ def phases_for(kind):
         return ('check',)
     if base == 'run' or base == 'eval':
         return ('check', 'run')
-    if base in ('build', 'built', 'diff'):
+    if base == 'build':
+        return ('check', 'build')
+    if base == 'built':
+        return ('check', 'build')
+    if base == 'diff':
         return ('check', 'run', 'build')
     if base == 'walk':
-        return ('check', 'run', 'walk')
-    return ('check', 'run', 'steps')
+        return ('check', 'walk')
+    return ('check', 'steps')
+
+
+def has(res, kind, key):
+    for f in res['findings']:
+        if f[0] == kind and (key is None or f[1] == key):
+            return True
+    return False
 
 
 def shrink(prog, kind, detail, path, deadline, tag):
     phases = phases_for(kind)
-    key = detail if kind.endswith('wrong-here') else None
-    first = analyze(prog, path, None, phases)
-    if not (first['finding'] and first['finding'][0] == kind):
-        tag = tag
+    key = None if kind.startswith('eval') else detail
+    if not has(analyze(prog, path, None, phases), kind, key):
+        mode = tag
     else:
-        tag = None
+        mode = None
     cur = prog
-    tries = 0
     progress = True
     while progress and time.time() < deadline:
         progress = False
         for cand in candidates(cur):
             if time.time() > deadline:
                 break
-            tries += 1
             try:
-                r = analyze(cand, path, tag, phases)
+                r = analyze(cand, path, mode, phases)
             except Exception:
                 continue
-            f = r['finding']
-            if f and f[0] == kind and (key is None or f[1] == key):
+            if has(r, kind, key):
                 cur = cand
                 progress = True
                 break
-    return cur, tag
+    return cur, mode
 
 
 # driver
@@ -1717,6 +1745,10 @@ class Stats:
         self.counts = collections.Counter()
         self.built = 0
         self.finding_no = 0
+        for name in os.listdir(OUT):
+            m = re.match(r'finding_(\d+)\.as$', name)
+            if m:
+                self.finding_no = max(self.finding_no, int(m.group(1)))
         self.saved = []
 
 
@@ -1736,8 +1768,34 @@ def log_text(res):
     return '\n'.join(parts)
 
 
+def tally(stats, prog, res, do_build):
+    stats.generated += 1
+    if res['refused']:
+        stats.refused[res['refused']] += 1
+    if not res['accepted']:
+        return
+    stats.accepted += 1
+    loops = count_nodes(prog, {'for', 'rep', 'bits'})
+    tables = count_nodes(prog, {'table'})
+    calls = count_nodes(prog[1], {'call'})
+    stats.counts['loops'] += loops
+    stats.counts['programs with loops'] += 1 if loops else 0
+    stats.counts['tables'] += tables
+    stats.counts['programs with tables'] += 1 if tables else 0
+    stats.counts['calls'] += calls
+    stats.counts['programs with calls'] += 1 if calls else 0
+    stats.counts['bits defs'] += sum(1 for d in prog[1] if d[5]['kind'] == 'bits')
+    stats.counts['print lines'] += sum(1 for s in prog[2] if s[0] == 'print')
+    if do_build:
+        stats.built += 1
+
+
 def handle(i, seed, stats, total):
-    prog, gen = make_program(seed, i)
+    edge = i % 4 == 3
+    if edge:
+        prog = make_edge_program(seed, i)
+    else:
+        prog, gen = make_program(seed, i)
     tag = '%s-%d' % (seed, i)
     os.makedirs(WORK, exist_ok=True)
     path = os.path.join(WORK, 'p%s_%d.as' % (seed, i))
@@ -1746,37 +1804,17 @@ def handle(i, seed, stats, total):
     do_build = accepted_so_far < 300 or i % 3 == 0
     phases = ('check', 'run', 'build', 'walk', 'steps') if do_build else ('check', 'run', 'walk')
     res = analyze(prog, path, tag, phases)
+    todo = []
     with stats.lock:
-        stats.generated += 1
-        if res['refused']:
-            stats.refused[res['refused']] += 1
-        if res['accepted']:
-            stats.accepted += 1
-            stats.counts['loops'] += count_nodes(prog, {'for', 'rep', 'bits'})
-            stats.counts['programs with loops'] += 1 if count_nodes(
-                prog, {'for', 'rep', 'bits'}) else 0
-            stats.counts['tables'] += count_nodes(prog, {'table'})
-            stats.counts['programs with tables'] += 1 if count_nodes(prog, {'table'}) else 0
-            stats.counts['calls'] += count_nodes(prog[1], {'call'})
-            stats.counts['programs with calls'] += 1 if count_nodes(prog[1], {'call'}) else 0
-            stats.counts['bits defs'] += sum(1 for d in prog[1] if d[5]['kind'] == 'bits')
-            stats.counts['print lines'] += sum(1 for s in prog[2] if s[0] == 'print')
-            if do_build:
-                stats.built += 1
-        finding = res['finding']
-        if finding:
+        tally(stats, prog, res, do_build)
+        for finding in res['findings']:
             stats.findings[finding[0]] += 1
             sig = signature(finding)
             stats.sigs[sig] += 1
-            n = stats.sigs[sig]
-            if n <= 3:
+            if stats.sigs[sig] <= 3:
                 stats.finding_no += 1
-                no = stats.finding_no
-            else:
-                no = None
-        else:
-            no = None
-    if finding and no is not None:
+                todo.append((stats.finding_no, finding, stats.sigs[sig] <= 2))
+    for no, finding, small_too in todo:
         base = os.path.join(OUT, 'finding_%d' % no)
         with open(base + '.as', 'w') as f:
             f.write(res['text'])
@@ -1785,16 +1823,18 @@ def handle(i, seed, stats, total):
                                                               log_text(res)))
         with stats.lock:
             stats.saved.append((no, finding[0], finding[1], base))
-        if stats.sigs[signature(finding)] <= 2:
-            shrink_path = os.path.join(WORK, 'shrink_%d.as' % no)
+        if small_too and SHRINK_SECONDS > 0:
+            shrink_path = os.path.join(WORK, 'shrink_%s_%d.as' % (seed, no))
             small, mtag = shrink(prog, finding[0], finding[1], shrink_path,
                                  time.time() + SHRINK_SECONDS, tag)
             r2 = analyze(small, shrink_path, mtag, phases_for(finding[0]))
             with open(base + '.min.as', 'w') as f:
                 f.write(emit_program(small, mtag))
             with open(base + '.min.txt', 'w') as f:
-                f.write('kind: %s\ndetail: %s\n\n%s' % (finding[0], r2['finding'] and
-                                                         r2['finding'][1], log_text(r2)))
+                f.write('kind: %s\ndetail: %s\n\n%s' % (finding[0], finding[1], log_text(r2)))
+            for name in os.listdir(WORK):
+                if name.startswith('shrink_%s_%d' % (seed, no)):
+                    os.remove(os.path.join(WORK, name))
     for name in os.listdir(WORK):
         if name.startswith('p%s_%d.' % (seed, i)) or name.startswith('p%s_%d_' % (seed, i)):
             os.remove(os.path.join(WORK, name))

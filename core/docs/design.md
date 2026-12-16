@@ -121,10 +121,14 @@ Every claim in this document rests on one of these checks, and each check is in 
 - Each idea was searched in published work before it was called new, and the search with its
   sources is in [prior work](prior-work.md).
 
-Mettle has a prover, and it accepts the facts of the checksum loop when they are written by
-hand as `invariant` and `prove` lines. With `i` the index of the byte, it proves the loop
-invariant `total <= i * 32768` in 0.2 seconds, and it rejects the same line with 32767 by a
-counterexample. `assay build --prove` does not write those lines yet.
+- `assay prove FILE` has Mettle's prover check the facts again. It writes a second form of
+  the program in which every number is 64 bits wide, each definition first tests that the
+  values given lie where the analysis took them to lie, each fact of a step is a `prove`
+  line, each call is preceded by `prove` lines for what it gives, and each loop starts with an
+  `invariant` line. Mettle proves all 12 facts of `tests/programs/crc.as` and all 12 of
+  `tests/programs/sum.as`, the checksum with its running total included, and these are tests
+  of the suite. A wrong fact is refused with the value that breaks it: with the bound of one
+  step lowered by 1, Mettle answers `prove in step_k does not hold; it fails at c = 255`.
 
 ## Measurements
 
@@ -167,5 +171,7 @@ and turns them back to bytes.
 - Registers at an address with read and write rules.
 - Writing bits through a layout.
 - Several fields of one word added by one instruction when the ranges allow.
-- `--prove`, which would write each fact as a `prove` or `invariant` line for Mettle.
+- `assay prove` for a loop that Assay solved pass by pass, for a name that two nested loops
+  both move, and for a call to a definition that holds a loop. Mettle does not prove those
+  from the lines Assay writes today.
 - Numbers of 64 bits without a sign.

@@ -40,6 +40,7 @@ fn usage() {
   println("  assay check FILE            check the file without running it");
   println("  assay emit FILE             print the file as Mettle");
   println("  assay build FILE [-o OUT]   build the file to a program through Mettle");
+  println("  assay prove FILE            have Mettle's prover check every fact again");
   println("");
   println("  --target x86_64|riscv64     the machine the Mettle is written for");
   println("  --prove                     hand every fact to Mettle's prover in the build");
@@ -182,8 +183,29 @@ fn build_file(fx: Facts*, o: Options*) -> int32 {
   return run_mettle(all);
 }
 
+// writes the proof build and has Mettle prove every fact in it
+fn prove_file(fx: Facts*, o: Options*) -> int32 {
+  var e: Emit* = emit_program(fx, o->target, true, false);
+  var out: string = if (o->out.length > 0) { o->out } else { stem(o->file) };
+  var source: string = "{out}.prove.mettle";
+  if (!write_file(source, emit_text(e))) {
+    return fail("cannot write {source}");
+  }
+  var words: string[3];
+  words[0] = "mettle";
+  words[1] = "check";
+  words[2] = source;
+  var all: string[] = { data: &words[0], length: 3 };
+  var status: int32 = run_mettle(all);
+  if (status == 0) {
+    var facts: string = if (e->proofs == 1) { "1 fact" } else { "{e->proofs} facts" };
+    println("mettle proved {facts} of {o->file}");
+  }
+  return status;
+}
+
 fn is_command(word: string) -> bool {
-  var plain: bool = word == "walk" || word == "steps" || word == "check";
+  var plain: bool = word == "walk" || word == "steps" || word == "check" || word == "prove";
   return plain || word == "emit" || word == "build" || word == "run";
 }
 
@@ -274,7 +296,14 @@ fn main() -> int32 {
     print(emit_text(e));
     return 0;
   }
+  if (o.command == "prove") {
+    return prove_file(fx, &o);
+  }
   if (o.command == "build") {
+    if (o.prove && prove_file(fx, &o) != 0) {
+      return 1;
+    }
+    o.prove = false;
     return build_file(fx, &o);
   }
   return run_file(fx, &o);

@@ -224,5 +224,7 @@ After a check, the lines below it know that it holds.
 - `assay check FILE` checks the file.
 - `assay emit FILE [--lib]` prints the Mettle, with or without `main`.
 - `assay build FILE [-o OUT]` builds a program through Mettle.
+- `assay prove FILE` writes the facts as `prove` and `invariant` lines and has Mettle's
+  prover check them. `assay build --prove` does that before it builds.
 - `--fuel N` stops a run after N steps.
 - `--target x86_64` or `--target riscv64` picks the register sizes of the Mettle.

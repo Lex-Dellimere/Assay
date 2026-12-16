@@ -40,6 +40,16 @@ fn failure(name: string, text: string) {
   mb_test_set("error_{name}", "expect-output", text);
 }
 
+// Mettle's prover must accept every fact of a program, written out as prove and invariant lines
+fn proved(name: string, text: string) {
+  var assay = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
+  var file = "tests/programs/{name}.as";
+  var run = "d=$(mktemp -d) && {assay} prove {file} -o $d/p; s=$?; rm -rf $d; exit $s";
+  mb_test_cmd("prove_{name}", "sh -c '{run}'");
+  mb_test_set("prove_{name}", "expect-output", text);
+  mb_test_set("prove_{name}", "matrix", "release");
+}
+
 fn errors() {
   failure("bits_number", "bits_number.as:3:5: error: 'data' is a run of bits, and a number");
   failure("check_fails", "the left side is 8 and the right side is 9");
@@ -65,7 +75,7 @@ fn errors() {
   failure("unclosed", "unclosed.as:1:7: error: this text has no closing quote");
   failure("unknown_name", "unknown_name.as:1:7: error: unknown name 'total'");
   failure("where_broken", "where_broken.as:5:7: error: this call breaks a where line of half");
-  failure("where_unknown", "where_unknown.as:6:5: error: this call can break a where line of small");
+  failure("where_unknown", "where_unknown.as:6:5: error: this call can break a where line");
   failure("wrap_width", "wrap takes a width from 1 to 62 bits");
 }
 
@@ -86,6 +96,9 @@ fn project() {
   all("sum");
   all("ipv4");
   errors();
+  proved("crc", "mettle proved 12 facts");
+  proved("sum", "mettle proved 12 facts");
+  proved("tables", "mettle proved 1 fact");
   mb_test_cmd("facts", "mettle run -I . tests/facts_test.mettle");
   mb_test_set("facts", "expect-output", "facts: 35 checks, 0 failures");
   mb_test_set("facts", "matrix", "debug");

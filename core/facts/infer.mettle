@@ -72,6 +72,7 @@ export struct Inst {
   trips_lo: Vec<int64>;
   trips_hi: Vec<int64>;
   target: Vec<int32>;
+  gains: Vec<Gain>;
   result: AVal;
   cost: int64;
 }
@@ -79,6 +80,15 @@ export struct Inst {
 struct Told {
   func: int32;
   step: int32;
+}
+
+// how far one pass of a loop can move a name that only gains or loses, from where it began
+export struct Gain {
+  head: int32;
+  slot: int32;
+  first: Desc;
+  down: int64;
+  up: int64;
 }
 
 export struct Facts {
@@ -1103,8 +1113,28 @@ fn tracked_slots(r: Run*, head: int32, start: State*, grown: State*, found: bool
   return tracked;
 }
 
+// keeps the gain of a slot in a loop for the proof build, widening one kept before
+fn keep_gain(inst: Inst*, head: int32, slot: int32, first: Desc, down: int64, up: int64) {
+  for i in 0..inst->gains.len {
+    var g: Gain* = &inst->gains.data[i];
+    if (g->head == head && g->slot == slot) {
+      g->first = d_join(g->first, first);
+      g->down = if (down < g->down) { down } else { g->down };
+      g->up = if (up > g->up) { up } else { g->up };
+      return;
+    }
+  }
+  var g: Gain;
+  g.head = head;
+  g.slot = slot;
+  g.first = first;
+  g.down = down;
+  g.up = up;
+  inst->gains.push(g);
+}
+
 // the range a tracked slot can reach in `most` passes, from the gains its steps recorded
-fn reach_of(r: Run*, head: int32, slot: int32, first: Desc, most: int64) -> Desc {
+fn reach_of(r: Run*, head: int32, slot: int32, first: Desc, most: int64, kept: bool) -> Desc {
   var end: int32 = step_at(r, head)->aux;
   var down: int64 = 0;
   var up: int64 = 0;
@@ -1113,6 +1143,9 @@ fn reach_of(r: Run*, head: int32, slot: int32, first: Desc, most: int64) -> Desc
       down = bound_plus(down, r->gain_lo[i]);
       up = bound_plus(up, r->gain_hi[i]);
     }
+  }
+  if (kept) {
+    keep_gain(r->inst, head, slot, first, down, up);
   }
   var hull: Desc = d_any();
   hull.lo = bound_plus(first.lo, bound_times(most, down));
@@ -1170,7 +1203,8 @@ fn gain_invariant(
   *found = *found && stable;
   for slot in 0..n {
     if (*found && tracked[slot]) {
-      top.vals[slot] = num(reach_of(r, head, slot, start->vals[slot].d, most));
+      var first: Desc = start->vals[slot].d;
+      top.vals[slot] = num(reach_of(r, head, slot, first, most, saved.record));
       clip[slot] = top.vals[slot];
     }
   }
