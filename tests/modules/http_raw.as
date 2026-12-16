@@ -3,7 +3,7 @@ use net
 use env
 
 let server = net.listen(num(env.args()[0]))
-net.timeout(server, 15)
+net.set_timeout(server, 15000)
 
 let pieces = "5\r\nhello\r\n6;a=b\r\n world\r\n0\r\nT: x\r\n\r\n"
 let answers = [
@@ -23,7 +23,7 @@ let answers = [
 for {
     let conn = try net.accept(server) catch e { nil }
     when { conn == nil -> { break } }
-    net.timeout(conn, 5)
+    net.set_timeout(conn, 5000)
     let line = try net.read_line(conn) catch e { nil }
     when {
         line == nil -> { net.close(conn); continue }
@@ -38,17 +38,17 @@ for {
     }
     let lengths = headers.filter(fn (h) { h.lower().starts("content-length:") })
     let size = when { len(lengths) > 0 -> num(lengths[0].slice(15).trim()), else -> 0 }
-    let body = when { size > 0 -> net.read(conn, size), else -> "" }
+    let body = when { size > 0 -> net.recv(conn, size), else -> "" }
     when {
         route == "/inspect" or route == "/" -> {
             let text = line + "|" + headers.join("|") + "|" + body
-            net.write(conn, "HTTP/1.1 200 OK\r\nContent-Length: " + str(len(text)) + "\r\n\r\n" +
+            net.send_all(conn, "HTTP/1.1 200 OK\r\nContent-Length: " + str(len(text)) + "\r\n\r\n" +
                     text)
         }
         words[0] == "HEAD" -> {
-            net.write(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+            net.send_all(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
         }
-        else -> { net.write(conn, answers[route] ?? answers["/missing"]) }
+        else -> { net.send_all(conn, answers[route] ?? answers["/missing"]) }
     }
     net.close(conn)
     when { route == "/quit" -> { break } }

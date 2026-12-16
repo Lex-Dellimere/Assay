@@ -85,7 +85,7 @@ fn read_exact(conn: int, count: int, who: str) -> str {
     let parts = []
     var left = count
     for left > 0 {
-        let piece = net.read(conn, when { left > 65536 -> 65536, else -> left })
+        let piece = net.recv(conn, when { left > 65536 -> 65536, else -> left })
         when { len(piece) == 0 -> { error(who + ": the body ends early", "closed") } }
         parts.push(piece)
         left -= len(piece)
@@ -97,7 +97,7 @@ fn read_rest(conn: int, who: str) -> str {
     let parts = []
     var total = 0
     for {
-        let piece = net.read(conn)
+        let piece = net.recv(conn)
         when { len(piece) == 0 -> { break } }
         total += len(piece)
         when { total > body_limit -> { error(who + ": the body is too large", "io") } }
@@ -199,9 +199,9 @@ pub fn request(options: map) -> map {
     let lines = [method + " " + target + " HTTP/1.1"]
     for k, v in out { lines.push(k + ": " + v) }
     let conn = net.connect(host, port)
-    net.timeout(conn, 30)
+    net.set_timeout(conn, 30000)
     let result = try {
-        net.write(conn, lines.join("\r\n") + "\r\n\r\n" + (body ?? ""))
+        net.send_all(conn, lines.join("\r\n") + "\r\n\r\n" + (body ?? ""))
         read_response(conn, method, who)
     } catch e { e }
     net.close(conn)
@@ -222,7 +222,7 @@ fn read_request(conn: int) -> map {
     let target = url.parse(words[1])
     when {
         (headers["expect"] ?? "").lower() == "100-continue" -> {
-            net.write(conn, "HTTP/1.1 100 Continue\r\n\r\n")
+            net.send_all(conn, "HTTP/1.1 100 Continue\r\n\r\n")
         }
     }
     let body = read_body(conn, headers, who, 16777216)
@@ -238,12 +238,12 @@ fn read_request(conn: int) -> map {
 pub fn accept(server: int) -> map {
     for {
         let conn = net.accept(server)
-        net.timeout(conn, 10)
+        net.set_timeout(conn, 10000)
         let got = try read_request(conn) catch e { e }
         when {
             type(got) == "map" -> { pending[got] = conn; return got }
             got.data == "syntax" -> {
-                try net.write(conn, refusal) catch e { nil }
+                try net.send_all(conn, refusal) catch e { nil }
             }
         }
         net.close(conn)
@@ -270,8 +270,8 @@ pub fn reply(asked: is_pending, status: status_code, headers: is_headers, body: 
     for k, v in out { lines.push(k + ": " + v) }
     let head = lines.join("\r\n") + "\r\n\r\n"
     let sent = when { bodiless or asked["method"] == "HEAD" -> head, else -> head + body }
-    net.timeout(conn, 10)
-    try net.write(conn, sent) catch e { nil }
+    net.set_timeout(conn, 10000)
+    try net.send_all(conn, sent) catch e { nil }
     net.close(conn)
 }
 

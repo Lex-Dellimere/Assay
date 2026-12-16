@@ -28,7 +28,7 @@ each read.
 ## Server
 
 - `http.listen(port, host)` starts a server and returns it. `host` is `"127.0.0.1"` when left
-  out. The server is a listener of [net](net.md), so `net.port` and `net.close` take it.
+  out. The server is a listener of [net](net.md), so `net.local_addr` and `net.close` take it.
 - `http.accept(server)` waits for a request and returns a map with `"method"`, `"path"`,
   `"query"`, `"headers"` and `"body"`. `"path"` keeps its escapes. `"query"` is the decoded map of
   [url](url.md). `"headers"` has lower case names. A request that is not well formed gets the
@@ -57,15 +57,15 @@ use http
 use net
 
 let server = http.listen(0)
-let port = net.port(server)
+let port = net.local_addr(server)["port"]
 
 let client = net.connect("127.0.0.1", port)
-net.write(client, "POST /greet?lang=en HTTP/1.1\r\nContent-Length: 4\r\n\r\nAnn!")
+net.send_all(client, "POST /greet?lang=en HTTP/1.1\r\nContent-Length: 4\r\n\r\nAnn!")
 
 let request = http.accept(server)
 print(request["method"], request["path"], request["query"], request["body"])
 http.reply(request, 200, ["Content-Type": "text/plain"], "hello " + request["body"])
-print(net.read(client).split("\r\n"))
+print(net.recv(client).split("\r\n"))
 
 net.close(client)
 net.close(server)

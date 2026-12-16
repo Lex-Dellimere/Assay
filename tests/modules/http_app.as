@@ -5,7 +5,7 @@ use env
 use json
 
 let server = http.listen(num(env.args()[0]))
-net.timeout(server, 15)
+net.set_timeout(server, 15000)
 
 for {
     let asked = try http.accept(server) catch e { nil }

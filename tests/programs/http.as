@@ -7,17 +7,17 @@ use time
 use json
 
 let server = http.listen(0)
-let port = net.port(server)
+let port = net.local_addr(server)["port"]
 
 fn dial() -> int {
     let conn = net.connect("127.0.0.1", port)
-    net.timeout(conn, 3)
+    net.set_timeout(conn, 3000)
     return conn
 }
 fn slurp(conn: int) -> str {
     let text = []
     for {
-        let piece = net.read(conn)
+        let piece = net.recv(conn)
         when { len(piece) == 0 -> { break } }
         text.push(piece)
     }
@@ -25,12 +25,12 @@ fn slurp(conn: int) -> str {
 }
 fn ask(text: str) -> array {
     let conn = dial()
-    net.write(conn, text)
+    net.send_all(conn, text)
     let got = http.accept(server)
     return [conn, got]
 }
 
-net.timeout(server, 3)
+net.set_timeout(server, 3000)
 let [c1, r1] = ask(
     "GET /a/b%20c?x=1&y=%20z&w HTTP/1.1\r\nHost: h\r\nX-Num: 1\r\nx-num: 2\r\n\r\n"
 )
@@ -89,7 +89,7 @@ assert(not no_body.has("content-length"), "Expected no length for 204")
 net.close(c5)
 
 let junk = dial()
-net.write(junk, "not a request\r\n\r\n")
+net.send_all(junk, "not a request\r\n\r\n")
 let gone = dial()
 net.close(gone)
 let [c7, r7] = ask("GET /after HTTP/1.1\r\n\r\n")
@@ -100,7 +100,7 @@ net.close(junk)
 net.close(c7)
 for bad in ["GET / HTTP/2.0\r\n\r\n", "G@T / HTTP/1.1\r\n\r\n", "GET x HTTP/1.1\r\n\r\n"] {
     let conn = dial()
-    net.write(conn, bad)
+    net.send_all(conn, bad)
     let good = ask("GET /ok HTTP/1.1\r\n\r\n")
     assert(good[1]["path"] == "/ok", "Expected a good request after a bad one")
     assert(slurp(conn).starts("HTTP/1.1 400"), "Expected 400 for " + bad)
@@ -109,7 +109,7 @@ for bad in ["GET / HTTP/2.0\r\n\r\n", "G@T / HTTP/1.1\r\n\r\n", "GET x HTTP/1.1\
     net.close(good[0])
 }
 let c8 = dial()
-net.write(c8, "POST /big HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")
+net.send_all(c8, "POST /big HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")
 let [c9, r9] = ask("GET /next HTTP/1.1\r\n\r\n")
 assert(
     r9["path"] == "/next" and slurp(c8).starts("HTTP/1.1 400"),
@@ -122,7 +122,7 @@ net.close(server)
 
 fn start(script: str) -> str {
     let spare = net.listen(0)
-    let at = net.port(spare)
+    let at = net.local_addr(spare)["port"]
     net.close(spare)
     let command = "{sys.exe()} {script} {at} > /dev/null 2>&1 &"
     os.run(["sh", "-c", command])
@@ -228,11 +228,11 @@ assert(
 let tail = http.request(["method": "HEAD", "url": app + "/hi"])
 assert(tail["status"] == 200 and tail["body"] == "", "Expected a HEAD to the server")
 let expecting = net.connect("127.0.0.1", num(app.slice(app.find(":", 7) + 1)))
-net.timeout(expecting, 3)
-net.write(expecting, "POST /echo HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n")
+net.set_timeout(expecting, 3000)
+net.send_all(expecting, "POST /echo HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n")
 assert(net.read_line(expecting) == "HTTP/1.1 100 Continue", "Expected 100 Continue")
 assert(net.read_line(expecting) == "", "Expected the end of the 100 head")
-net.write(expecting, "abc")
+net.send_all(expecting, "abc")
 let final = slurp(expecting)
 assert(
     final.starts("HTTP/1.1 201 Created\r\n") and final.ends("\r\n\r\nabc"),
@@ -256,7 +256,7 @@ assert(kind(fn () { http.get("/path") }) == "syntax", "Expected an address with 
 assert(kind(fn () { http.get("http://") }) == "syntax", "Expected an empty host to fail")
 assert(kind(fn () { http.get("http://a b/") }) == "syntax", "Expected a bad address to fail")
 let idle = net.listen(0)
-let closed_port = net.port(idle)
+let closed_port = net.local_addr(idle)["port"]
 net.close(idle)
 assert(
     kind(fn () { http.get("http://127.0.0.1:" + str(closed_port) + "/") }) == "refused",

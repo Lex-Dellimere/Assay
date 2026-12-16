@@ -2,6 +2,6 @@
 use net
 
 let server = net.listen(0)
-let client = net.connect("127.0.0.1", net.port(server))
+let client = net.connect("127.0.0.1", net.local_addr(server)["port"])
 net.close(client)
-net.write(client, "text")
+net.send_all(client, "text")
