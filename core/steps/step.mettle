@@ -49,13 +49,25 @@ export const OP_ROW: int32 = 44;
 export const OP_NEED: int32 = 45;
 export const OP_DONE: int32 = 46;
 export const OP_MUST: int32 = 47;
-export const OP_LAST: int32 = 47;
+export const OP_ROOM: int32 = 48;
+export const OP_PUT: int32 = 49;
+export const OP_FILL: int32 = 50;
+export const OP_KNOW: int32 = 51;
+export const OP_LAST: int32 = 51;
 
-const NAMES: string[48] = [
+// what a must step asks the facts to prove kept in kc of the step
+export const MUST_FIT: int64 = 0;
+export const MUST_RULE: int64 = 1;
+export const MUST_UNIT: int64 = 2;
+export const MUST_SIZE: int64 = 3;
+export const MUST_WORD: int64 = 4;
+
+const NAMES: string[52] = [
   "", "const", "copy", "add", "sub", "mul", "div", "mod", "and", "or", "xor", "shl", "shr",
   "neg", "not", "wrap", "clamp", "eq", "ne", "lt", "le", "gt", "ge", "lnot", "if", "else",
   "end", "for", "each", "repeat", "next", "ret", "call", "check", "print", "len", "lit",
-  "take", "slice", "miss", "where", "truth", "in", "rows", "row", "need", "done", "must"
+  "take", "slice", "miss", "where", "truth", "in", "rows", "row", "need", "done", "must",
+  "room", "put", "fill", "know"
 ];
 
 export fn op_name(op: int32) -> string {
@@ -89,6 +101,13 @@ export struct Slot {
   temp: int32;
 }
 
+// what a definition is for the tool writes three kinds for a layout so a mettle program can
+// use it the test that bits fit one reader for each field of bits that fit and a maker
+export const ROLE_PLAIN: int32 = 0;
+export const ROLE_FITS: int32 = 1;
+export const ROLE_MAKE: int32 = 2;
+export const ROLE_GET: int32 = 3;
+
 export struct Func {
   name: int32;
   line: int32;
@@ -97,6 +116,27 @@ export struct Func {
   steps: Vec<Step>;
   args: Vec<int32>;
   temps: int32;
+  role: int32;
+  api: int32;
+  field: int32;
+}
+
+// one field of a layout as a mettle program sees it getter is the definition that reads it
+// given says the maker takes it from its caller and top is the most its bits can hold
+export struct ApiField {
+  name: int32;
+  bits: bool;
+  getter: int32;
+  given: bool;
+  top: int64;
+}
+
+// a layout with the test the readers and the maker written for it
+export struct Api {
+  name: int32;
+  fits: int32;
+  maker: int32;
+  fields: Vec<ApiField>;
 }
 
 // a run of bytes written in the source
@@ -107,6 +147,7 @@ export struct Lit {
 
 export struct Program {
   funcs: Vec<Func*>;
+  apis: Vec<Api>;
   lits: Vec<Lit>;
   names: Interner*;
   src: string;
@@ -125,6 +166,11 @@ export fn is_compare(op: int32) -> bool {
 
 export fn is_loop(op: int32) -> bool {
   return op == OP_FOR || op == OP_EACH || op == OP_REPEAT;
+}
+
+// true for a step that writes into the bits its dst already holds
+export fn writes_into(op: int32) -> bool {
+  return op == OP_PUT || op == OP_FILL;
 }
 
 // true for a step that opens a block closed by a later end or next

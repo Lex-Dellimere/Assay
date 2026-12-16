@@ -111,6 +111,12 @@ export fn step_text(prog: Program*, f: Func*, i: int32) -> string {
   if (s->op == OP_SLICE) {
     return "{dst} = slice {a} {b} {operand_text(prog, f, s->c, s->kc)}";
   }
+  if (s->op == OP_PUT) {
+    return "put {dst} {a} at {b} {s->kc} {order_text((int64)s->aux)}";
+  }
+  if (s->op == OP_FILL) {
+    return "fill {dst} {a} at {b}";
+  }
   if (s->op == OP_EACH) {
     return "each {dst} in {a} by {s->kb} {order_text(s->kc)}";
   }

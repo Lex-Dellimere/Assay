@@ -38,7 +38,26 @@ shape(a, b) =
                 otherwise -> 40
     kind + a
 
+# rows that test one computed value each row reads the value the first row made
+quarter(x) =
+    where x >= 0 and x <= 1000
+    table
+        x mod 4 = 0 -> 1
+        x mod 4 = 1 -> 2
+        x mod 4 = 2 -> 3
+        x mod 4 = 3 -> 4
+
+# a test and its opposite cover every value
+over(a, b, c) =
+    where a >= 0 and a <= 100 and b >= 0 and b <= 100
+    where c >= 0 and c <= 200
+    table
+        a + b > c     -> 1
+        not a + b > c -> 0
+
 print parity(6), parity(7)
 print class(80), class(8080), class(60000)
 print grade(95, 0), grade(95, 3), grade(60, 3), grade(60, 9), grade(10, 0)
 print shape(0, 0), shape(1, 2), shape(2, 0), shape(3, 3)
+print quarter(8), quarter(9), quarter(10), quarter(11)
+print over(1, 2, 2), over(1, 1, 2), over(100, 100, 200)

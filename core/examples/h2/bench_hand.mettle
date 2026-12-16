@@ -1,0 +1,28 @@
+// reads frame headers with the code std/http2 writes by hand
+import "std/io";
+import "std/http2";
+
+COMMON
+
+fn read_hand(p: uint8*, n: int64) -> int64 {
+  if (n < 9) {
+    return 0;
+  }
+  var h: H2FrameHeader = h2_frame_header_read(p);
+  if (h.length > n - 9) {
+    return 0;
+  }
+  return h.length + (int64)h.type + (int64)h.flags + (int64)h.stream_id;
+}
+
+fn main() -> int32 {
+  fill();
+  var total: int64 = 0;
+  for rep in 0..40000 {
+    for k in 0..256 {
+      total = total + read_hand(&g_buf[k * 64], g_len[k]);
+    }
+  }
+  println("{total}");
+  return 0;
+}

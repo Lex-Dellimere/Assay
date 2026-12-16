@@ -1,0 +1,42 @@
+// reads and makes bits of the four layouts in wire.as through the module written from it
+import "std/io";
+import "wire";
+
+fn main() -> int32 {
+  var good: uint8[20] = [
+    0x45, 0, 0, 0x14, 0, 0, 0x40, 0, 0x40, 0x11,
+    0xb8, 0xc0, 0xc0, 0xa8, 0, 1, 0xc0, 0xa8, 0, 0xc7
+  ];
+  var src: uint8[] = { data: &good[0], length: 20 };
+  if (!ipv4_fits(src)) {
+    println("no fit");
+    return 1;
+  }
+  var p: Ipv4 = src;
+  var head: uint8[] = ipv4_header(&p);
+  print("{ipv4_version(&p)} {ipv4_ihl(&p)} {ipv4_length(&p)} {ipv4_ttl(&p)} ");
+  println("{ipv4_source(&p)} {head.length}");
+  var out: uint8[64];
+  var room: uint8[] = { data: &out[0], length: 64 };
+  var body: uint8[2] = [0x68, 0x69];
+  var none: uint8[] = { data: &body[0], length: 0 };
+  var data: uint8[] = { data: &body[0], length: 2 };
+  var n: int64 = ipv4_make(
+    0, 0, 2, 0, 1, 17, 0x65d5, 0x0a000001, 0x0a000002, none, data, room
+  );
+  print("{n}:");
+  for k in 0..n {
+    print(" {out[k]}");
+  }
+  println("");
+  var rec: int64 = record_make(2, data, room);
+  println("{rec}: {out[0]} {out[1]} {out[2]} {out[3]} {out[4]}");
+  var seen: int32[4];
+  var view: uint8[] = { data: &out[0], length: rec };
+  if (record_fits(view)) {
+    var r: Record = view;
+    seen[record_kind(&r)] = 9;
+    println("{record_kind(&r)} {record_size(&r)} {seen[2]}");
+  }
+  return 0;
+}

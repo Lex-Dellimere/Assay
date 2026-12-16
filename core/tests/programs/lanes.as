@@ -9,7 +9,7 @@ layout counts big
 add4(x, y) =
     where x >= 0 and x <= 0xffffffff and x & 0x80808080 = 0
     where y >= 0 and y <= 0xffffffff and y & 0x80808080 = 0
-    counts(
+    counts(0,
         a: counts.a(x) + counts.a(y),
         b: counts.b(x) + counts.b(y),
         c: counts.c(x) + counts.c(y),
@@ -19,7 +19,7 @@ add4(x, y) =
 both(x, y) =
     where x >= 0 and x <= 0xffffffff
     where y >= 0 and y <= 0xffffffff
-    counts(
+    counts(0,
         a: counts.a(x) & counts.a(y),
         b: counts.b(x) & counts.b(y),
         c: counts.c(x) & counts.c(y),
@@ -29,7 +29,7 @@ both(x, y) =
 make(a, b, c, d) =
     where a >= 0 and a <= 255 and b >= 0 and b <= 255
     where c >= 0 and c <= 255 and d >= 0 and d <= 255
-    counts(a: a, b: b, c: c, d: d)
+    counts(0, a: a, b: b, c: c, d: d)
 
 # the largest count of a pack
 top(x) =

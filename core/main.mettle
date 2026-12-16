@@ -53,15 +53,16 @@ fn fail(msg: string) -> int32 {
   return 2;
 }
 
-// the steps of a file or null after an error was printed
-fn load_steps(path: string) -> Program* {
+// the steps of a file or null after an error was printed with `api` set a reader and a maker
+// are written for each layout
+fn load_steps(path: string, api: bool) -> Program* {
   match (read_file(path)) {
     case Ok(src): {
       var ast: Ast* = parse(path, src);
       if (ast->failed) {
         return 0;
       }
-      var prog: Program* = lower(ast);
+      var prog: Program* = lower(ast, api);
       return if (prog->failed) { 0 } else { prog };
     }
     case Err(code): {
@@ -72,8 +73,8 @@ fn load_steps(path: string) -> Program* {
 }
 
 // the program of a file analysed or null after an error was printed
-fn load(path: string) -> Facts* {
-  var prog: Program* = load_steps(path);
+fn load(path: string, api: bool) -> Facts* {
+  var prog: Program* = load_steps(path, api);
   if (prog == 0) {
     return 0;
   }
@@ -273,14 +274,14 @@ fn main() -> int32 {
     return fail("name a file");
   }
   if (o.command == "steps") {
-    var prog: Program* = load_steps(o.file);
+    var prog: Program* = load_steps(o.file, o.lib);
     if (prog == 0) {
       return 1;
     }
     print_steps(prog);
     return 0;
   }
-  var fx: Facts* = load(o.file);
+  var fx: Facts* = load(o.file, o.lib);
   if (fx == 0) {
     return 1;
   }
