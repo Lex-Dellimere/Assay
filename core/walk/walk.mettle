@@ -13,7 +13,7 @@ import "emit/mettle";
 import "run/interp";
 
 const STEP_WIDTH: int32 = 30;
-const FACT_WIDTH: int32 = 34;
+const FACT_WIDTH: int32 = 28;
 const SPACES: string = "                                                                ";
 
 export struct Walk {
@@ -72,7 +72,10 @@ export fn value_fact(target: int32, v: AVal) -> string {
   if (!d_bounded(v.d)) {
     return desc_text(v.d);
   }
-  return "{desc_text(v.d)}, {d_width(v.d)} bits, {num_type(target, v.d)}";
+  if (d_width(v.d) == 1) {
+    return "{desc_text(v.d)}, 1 bit";
+  }
+  return "{desc_text(v.d)}, {d_width(v.d)} bits";
 }
 
 // what is known at a step: the description of its value, or how its test or loop goes
@@ -147,6 +150,9 @@ fn note_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
   if ((op == OP_CHECK || op == OP_WHERE) && verdict == YES) {
     return "proven before the run, so no code is built";
   }
+  if (op == OP_WHERE && w->e->code.data[w->id][i].length == 0) {
+    return "the register type of the value already says this, so no code is built";
+  }
   return "";
 }
 
@@ -194,18 +200,28 @@ fn gutter(line: int32) -> string {
   return "{str_slice(SPACES, 0, 4 - (int64)text.length)}{text} │ ";
 }
 
+fn trimmed(row: string) -> string {
+  var end: int64 = (int64)row.length;
+  while (end > 0 && row[end - 1] == ' ') {
+    end = end - 1;
+  }
+  return str_slice(row, 0, end);
+}
+
 fn step_row(w: Walk*, id: int32, f: Func*, i: int32, depth: int32) {
   var inst: Inst* = w->fx->insts.data[id];
   w->id = id;
   var text: string = "{indent(depth)}{step_text(w->fx->prog, f, i)}";
   var fact: string = fact_text(w, inst, f, i);
   var code: string = w->e->code.data[id][i];
-  var row: string = "{gutter(0)}  {pad(text, STEP_WIDTH)}{pad(fact, FACT_WIDTH)}{code}";
-  var end: int64 = (int64)row.length;
-  while (end > 0 && row[end - 1] == ' ') {
-    end = end - 1;
+  var left: string = "{gutter(0)}  {pad(text, STEP_WIDTH)}{pad(fact, FACT_WIDTH)}";
+  var row: string = "{left}{code}";
+  if (row.length > 102 && code.length > 0) {
+    println(trimmed(left));
+    println("{gutter(0)}  {indent(depth)}    {code}");
+  } else {
+    println(trimmed(row));
   }
-  println(str_slice(row, 0, end));
   var why: string = note_text(w, inst, f, i);
   if (why.length > 0) {
     println("{gutter(0)}  {indent(depth)}  {why}");
@@ -270,6 +286,10 @@ fn walk_inst(w: Walk*, id: int32) {
   println("");
 }
 
+fn counted(n: int32, word: string) -> string {
+  return if (n == 1) { "1 {word}" } else { "{n} {word}s" };
+}
+
 // prints the listing of every built definition, or of the one named `only`
 export fn walk(fx: Facts*, e: Emit*, m: Machine*, only: string) {
   var w: Walk;
@@ -293,6 +313,7 @@ export fn walk(fx: Facts*, e: Emit*, m: Machine*, only: string) {
     println("no definition named '{only}' is built");
     return;
   }
-  var checks: string = "{w.proven} checks proven, {w.tested} tested when run";
-  println("{shown} definitions, {checks}, {w.dropped} steps settled before the run");
+  var checks: string = "{counted(w.proven, "check")} proven, {w.tested} tested when run";
+  var settled: string = "{counted(w.dropped, "step")} settled before the run";
+  println("{counted(shown, "definition")}, {checks}, {settled}");
 }

@@ -5,7 +5,6 @@ import copy
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -13,15 +12,16 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(CORE, 'build/linux/release/assay')
-if not os.path.exists(BIN):
-    BIN = os.path.join(CORE, 'build/linux/debug/assay')
 OUT = '/tmp/claude-1000/assay-fuzz'
+SOURCE = os.path.join(CORE, 'build/linux/release/assay')
+if not os.path.exists(SOURCE):
+    SOURCE = os.path.join(CORE, 'build/linux/debug/assay')
+BIN = os.path.join(OUT, 'assay_%d' % os.getpid())
 WORK = os.path.join(OUT, 'work')
 TIMEOUT = 20
 MAXV = 2 ** 63 - 2
 STEP_LIMIT = 3000000
-SHRINK_SECONDS = 150
+SHRINK_SECONDS = int(os.environ.get('SHRINK_SECONDS', '90'))
 
 NUM_KINDS = {'num', 'name', 'len', 'bytes', 'bin', 'neg', 'inv', 'wrap', 'clamp', 'call'}
 TEST_KINDS = {'cmp', 'and', 'or', 'not', 'truth'}
@@ -274,7 +274,7 @@ class Gen:
         if lo <= x[1][0] and x[1][1] <= hi:
             return x
         r = self.rng
-        if lo == 0 and hi & (hi + 1) == 0 and r.random() < 0.5:
+        if lo == 0 and hi >= 1 and hi & (hi + 1) == 0 and r.random() < 0.5:
             n = hi.bit_length()
             return (['wrap', x[0], n], (0, hi))
         a = min(max(x[1][0], lo), hi)
@@ -775,7 +775,9 @@ class Gen:
         names = r.sample(['a', 'b', 'c', 'n', 'm', 'k', 'x', 'y', 'w', 'q'], 3)
         self.bits = None
         if r.random() < 0.3:
-            width = r.choice([1, 3, 4, 8, 8, 8, 12, 16, 16, 16, 24, 32])
+            width = r.choice([1, 2, 4, 8, 8, 8, 16, 16, 16, 32, 32])
+            if r.random() < 0.03:
+                width = r.choice([3, 12, 24])
             order = None
             if width > 8:
                 order = r.choice(['big', 'little']) if width % 8 == 0 else 'big'
@@ -1257,10 +1259,6 @@ def expected_lines(prog):
 
 # top level lines
 
-def gcd_units(bits):
-    return bits['unit']
-
-
 def hex_for(rng, nbytes):
     b = bytes(rng.choice([0, 1, 0x7f, 0x80, 0xff, rng.randrange(256)]) for _ in range(nbytes))
     parts = ['%02x' % x for x in b]
@@ -1411,10 +1409,6 @@ def text_of(out):
     return out.decode('utf-8', 'replace')
 
 
-def bad_status(rc):
-    return rc == 'timeout' or not isinstance(rc, int) or rc < 0 or rc > 1
-
-
 def classify_bad(phase, rc, out):
     if rc == 'timeout':
         return phase + ':timeout', 'timeout'
@@ -1498,8 +1492,9 @@ def analyze(prog, path, tag, phases=('check', 'run', 'build', 'walk', 'steps'), 
             fail(bad[0], bad[1], 'build', brc, bout)
             return res
         if brc != 0:
-            fail('build:fail', normalize_msg(bout[:300]) if bout else 'no output', 'build', brc,
-                 bout)
+            m = re.search(rb'error\[\w+\]: [^\n]*', bout)
+            detail = normalize_msg(m.group(0)) if m else normalize_msg(bout[:200])
+            fail('build:fail', detail, 'build', brc, bout)
             return res
         xrc, xout = run([outbase])
         res['log'].append(('built', xrc, xout))
@@ -1680,9 +1675,14 @@ def phases_for(kind):
     return ('check', 'run', 'steps')
 
 
-def shrink(prog, kind, detail, path, deadline):
+def shrink(prog, kind, detail, path, deadline, tag):
     phases = phases_for(kind)
     key = detail if kind.endswith('wrong-here') else None
+    first = analyze(prog, path, None, phases)
+    if not (first['finding'] and first['finding'][0] == kind):
+        tag = tag
+    else:
+        tag = None
     cur = prog
     tries = 0
     progress = True
@@ -1693,7 +1693,7 @@ def shrink(prog, kind, detail, path, deadline):
                 break
             tries += 1
             try:
-                r = analyze(cand, path, 'shrink', phases)
+                r = analyze(cand, path, tag, phases)
             except Exception:
                 continue
             f = r['finding']
@@ -1701,7 +1701,7 @@ def shrink(prog, kind, detail, path, deadline):
                 cur = cand
                 progress = True
                 break
-    return cur
+    return cur, tag
 
 
 # driver
@@ -1718,6 +1718,15 @@ class Stats:
         self.built = 0
         self.finding_no = 0
         self.saved = []
+
+
+def signature(finding):
+    kind, detail = finding
+    if kind.endswith('wrong-here') or kind.endswith('crash'):
+        return (kind, detail)
+    if kind.startswith('eval') or kind.startswith('diff'):
+        return (kind, '')
+    return (kind, detail[:60])
 
 
 def log_text(res):
@@ -1757,7 +1766,7 @@ def handle(i, seed, stats, total):
         finding = res['finding']
         if finding:
             stats.findings[finding[0]] += 1
-            sig = (finding[0], finding[1][:80])
+            sig = signature(finding)
             stats.sigs[sig] += 1
             n = stats.sigs[sig]
             if n <= 3:
@@ -1776,26 +1785,43 @@ def handle(i, seed, stats, total):
                                                               log_text(res)))
         with stats.lock:
             stats.saved.append((no, finding[0], finding[1], base))
-        if stats.sigs[(finding[0], finding[1][:80])] <= 2:
+        if stats.sigs[signature(finding)] <= 2:
             shrink_path = os.path.join(WORK, 'shrink_%d.as' % no)
-            small = shrink(prog, finding[0], finding[1], shrink_path,
-                           time.time() + SHRINK_SECONDS)
-            r2 = analyze(small, shrink_path, 'shrink', phases_for(finding[0]))
+            small, mtag = shrink(prog, finding[0], finding[1], shrink_path,
+                                 time.time() + SHRINK_SECONDS, tag)
+            r2 = analyze(small, shrink_path, mtag, phases_for(finding[0]))
             with open(base + '.min.as', 'w') as f:
-                f.write(emit_program(small, 'shrink'))
+                f.write(emit_program(small, mtag))
             with open(base + '.min.txt', 'w') as f:
                 f.write('kind: %s\ndetail: %s\n\n%s' % (finding[0], r2['finding'] and
                                                          r2['finding'][1], log_text(r2)))
-    for suffix in ('', '_bin', '_bin.mettle'):
-        p = path[:-3] + suffix + ('.as' if suffix == '' else '')
-        if os.path.exists(p):
-            os.remove(p)
+    for name in os.listdir(WORK):
+        if name.startswith('p%s_%d.' % (seed, i)) or name.startswith('p%s_%d_' % (seed, i)):
+            os.remove(os.path.join(WORK, name))
+
+
+def snapshot():
+    for _ in range(60):
+        try:
+            with open(SOURCE, 'rb') as f:
+                data = f.read()
+            if data[:4] != b'\x7fELF':
+                raise OSError('not an executable')
+            with open(BIN, 'wb') as f:
+                f.write(data)
+            os.chmod(BIN, 0o755)
+            r = subprocess.run([BIN, 'check', os.devnull], capture_output=True, timeout=20)
+            return
+        except (OSError, subprocess.SubprocessError):
+            time.sleep(1)
+    raise SystemExit('cannot copy the assay binary')
 
 
 def main():
     count = int(sys.argv[1])
     seed = sys.argv[2]
     os.makedirs(OUT, exist_ok=True)
+    snapshot()
     stats = Stats()
     start = time.time()
     with ThreadPoolExecutor(max_workers=4) as pool:

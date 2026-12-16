@@ -2,164 +2,190 @@
 0
 sum16(data)
     data    0..524272 step 16 bits long
-    gives   0..131071, 17 bits, uint32
+    gives   0..131071, 17 bits
     takes   at most 65551 steps
   20 │     where len(data) <= 65535 bytes
-     │   t1 = len data                 at least 0 step 8                 var t1: uint64 = (uint64)(data.n);
+     │   t1 = len data                 at least 0 step 8
+     │       var t1: uint64 = (uint64)(data.n);
      │     <- 160
      │   t2 = le t1 0x7fff8            yes or no
      │     <- yes
-     │   where t2                      given                             if (!(t1 <= (uint64)0x7fff8)) { assay_fail(20); }
+     │   where t2                      given
+     │       if (!(t1 <= (uint64)0x7fff8)) { assay_fail(20); }
   21 │     where len(data) mod 16 = 0
-     │   t3 = len data                 0..524280 step 8, 19 bits, uint32  var t3: uint32 = (uint32)(data.n);
+     │   t3 = len data                 0..524280 step 8, 19 bits
+     │       var t3: uint32 = (uint32)(data.n);
      │     <- 160
-     │   t4 = mod t3 16                0..8 step 8, 4 bits, uint32       var t4: uint32 = t3 % (uint32)16;
+     │   t4 = mod t3 16                0..8 step 8, 4 bits         var t4: uint32 = t3 % (uint32)16;
      │     <- 0
      │   t5 = eq t4 0                  yes or no
      │     <- yes
-     │   where t5                      given                             if (!(t4 == (uint32)0)) { assay_fail(21); }
+     │   where t5                      given
+     │       if (!(t4 == (uint32)0)) { assay_fail(21); }
   22 │     total = 0
-     │   total = 0                     0, 1 bits, uint32                 total = (uint32)0;
+     │   total = 0                     0, 1 bit                    total = (uint32)0;
      │     <- 0
   23 │     for word in data by 16 big
-     │   each word in data by 16 big   0..32767 passes                   while (i8 < n8) {
+     │   each word in data by 16 big   0..32767 passes             while (i8 < n8) {
      │     <- 17664, 20, 0, 16384, 16401, 47296, ... (10 times)
   24 │         total = total + word
-     │     total = add total word      0..2147385345, 31 bits, uint32    total = total + word;
+     │     total = add total word      0..2147385345, 31 bits      total = total + word;
      │       <- 17664, 17684, 17684, 34068, 50469, 97765, ... (10 times)
-     │   next                                                            }
+     │   next                                                      }
   25 │     total = (total & 0xffff) + (total >> 16)
-     │   t6 = and total 0xffff         0..65535, 16 bits, uint32         var t6: uint32 = total & (uint32)0xffff;
+     │   t6 = and total 0xffff         0..65535, 16 bits
+     │       var t6: uint32 = total & (uint32)0xffff;
      │     <- 65533
-     │   t7 = shr total 16             0..32766, 15 bits, uint32         var t7: uint32 = total >> (uint32)16;
+     │   t7 = shr total 16             0..32766, 15 bits
+     │       var t7: uint32 = total >> (uint32)16;
      │     <- 2
-     │   total = add t6 t7             0..98301, 17 bits, uint32         total = t6 + t7;
+     │   total = add t6 t7             0..98301, 17 bits           total = t6 + t7;
      │     <- 65535
   26 │     total = (total & 0xffff) + (total >> 16)
-     │   t8 = and total 0xffff         0..65535, 16 bits, uint32         var t8: uint32 = total & (uint32)0xffff;
+     │   t8 = and total 0xffff         0..65535, 16 bits
+     │       var t8: uint32 = total & (uint32)0xffff;
      │     <- 65535
-     │   t9 = shr total 16             0..1, 1 bits, uint32              var t9: uint32 = total >> (uint32)16;
+     │   t9 = shr total 16             0..1, 1 bit
+     │       var t9: uint32 = total >> (uint32)16;
      │     <- 0
-     │   total = add t8 t9             0..65536, 17 bits, uint32         total = t8 + t9;
+     │   total = add t8 t9             0..65536, 17 bits           total = t8 + t9;
      │     <- 65535
   27 │     total ^ 0xffff
-     │   t10 = xor total 0xffff        0..131071, 17 bits, uint32        var t10: uint32 = total ^ (uint32)0xffff;
+     │   t10 = xor total 0xffff        0..131071, 17 bits
+     │       var t10: uint32 = total ^ (uint32)0xffff;
      │     <- 0
-     │   ret t10                                                         return t10;
+     │   ret t10                                                   return t10;
 
 hops(packet)
     packet  0..12000 step 8 bits long
-    gives   0..255, 8 bits, uint32
+    gives   0..255, 8 bits
     takes   at most 118 steps
   31 │     where len(packet) <= 1500 bytes
-     │   t1 = len packet               at least 0 step 8                 var t1: uint64 = (uint64)(packet.n);
+     │   t1 = len packet               at least 0 step 8
+     │       var t1: uint64 = (uint64)(packet.n);
      │     <- 160, 160 (2 times)
      │   t2 = le t1 0x2ee0             yes or no
      │     <- yes, yes (2 times)
-     │   where t2                      given                             if (!(t1 <= (uint64)0x2ee0)) { assay_fail(31); }
+     │   where t2                      given
+     │       if (!(t1 <= (uint64)0x2ee0)) { assay_fail(31); }
   32 │     table packet
-     │   rows                                                            rows3: while (true) {
+     │   rows                                                      rows3: while (true) {
   33 │         ipv4(p) ->
      │     row
-     │       t4 = len packet           0..12000 step 8, 14 bits, uint32  var t4: uint32 = (uint32)(packet.n);
+     │       t4 = len packet           0..12000 step 8, 14 bits
+     │           var t4: uint32 = (uint32)(packet.n);
      │         <- 160, 160 (2 times)
      │       t5 = le 160 t4            yes or no
      │         <- yes, yes (2 times)
-     │       need t5                                                     if ((uint32)160 <= t4) {
-     │       t6 = take packet 0 8 big  0..255, 8 bits, uint32            var t6: uint32 = (uint32)packet.p[0];
+     │       need t5                                               if ((uint32)160 <= t4) {
+     │       t6 = take packet 0 8 big  0..255, 8 bits
+     │           var t6: uint32 = (uint32)packet.p[0];
      │         <- 69, 68 (2 times)
      │       t7 = in t6 69..79         yes or no
      │         <- yes, no (2 times)
-     │       need t7                                                     if ((t6 - (uint32)69) <= (uint32)10) {
-     │       t8 = shr t6 4             4, 3 bits, uint32
+     │       need t7
+     │           if ((t6 - (uint32)69) <= (uint32)10) {
+     │       t8 = shr t6 4             4, 3 bits
      │         nothing reads this value, so it is not built
      │         <- 4
-     │       p.version = t8            4, 3 bits, uint32
+     │       p.version = t8            4, 3 bits
      │         nothing reads this value, so it is not built
      │         <- 4
-     │       t9 = and t6 15            5..15, 4 bits, uint32             var t9: uint32 = t6 & (uint32)15;
+     │       t9 = and t6 15            5..15, 4 bits               var t9: uint32 = t6 & (uint32)15;
      │         <- 5
-     │       p.ihl = mul t9 32         160..480 step 32, 9 bits, uint32  var p_ihl: uint32 = t9 * (uint32)32;
+     │       p.ihl = mul t9 32         160..480 step 32, 9 bits
+     │           var p_ihl: uint32 = t9 * (uint32)32;
      │         <- 160
-     │       t10 = take packet 16 16 big  0..65535, 16 bits, uint32         var t10: uint32 = ((uint32)packet.p[2] << 8) | (uint32)packet.p[3];
+     │       t10 = take packet 16 16 big  0..65535, 16 bits
+     │           var t10: uint32 = ((uint32)packet.p[2] << 8) | (uint32)packet.p[3];
      │         <- 20
-     │       t11 = mul t10 8           0..524280 step 8, 19 bits, uint32  var t11: uint32 = t10 * (uint32)8;
+     │       t11 = mul t10 8           0..524280 step 8, 19 bits
+     │           var t11: uint32 = t10 * (uint32)8;
      │         <- 160
-     │       p.length = t11            0..524280 step 8, 19 bits, uint32  var p_length: uint32 = t11;
+     │       p.length = t11            0..524280 step 8, 19 bits   var p_length: uint32 = t11;
      │         <- 160
      │       t12 = ge p.length p.ihl   yes or no
      │         <- yes
-     │       need t12                                                    if (p_length >= p_ihl) {
-     │       t13 = sub p.ihl 160       0..320 step 32, 9 bits, uint32    var t13: uint32 = p_ihl - (uint32)160;
+     │       need t12                                              if (p_length >= p_ihl) {
+     │       t13 = sub p.ihl 160       0..320 step 32, 9 bits
+     │           var t13: uint32 = p_ihl - (uint32)160;
      │         <- 0
      │       t14 = ge t13 0            yes
      │         nothing reads this value, so it is not built
      │         <- yes
      │       need t14                  always
      │         the test always holds, so it is not built
-     │       t15 = add 160 t13         160..480 step 32, 9 bits, uint32  var t15: uint32 = (uint32)160 + t13;
+     │       t15 = add 160 t13         160..480 step 32, 9 bits
+     │           var t15: uint32 = (uint32)160 + t13;
      │         <- 160
-     │       t16 = sub p.length p.ihl  0..524120 step 8, 19 bits, uint32  var t16: uint32 = p_length - p_ihl;
+     │       t16 = sub p.length p.ihl  0..524120 step 8, 19 bits
+     │           var t16: uint32 = p_length - p_ihl;
      │         <- 0
      │       t17 = ge t16 0            yes
      │         nothing reads this value, so it is not built
      │         <- yes
      │       need t17                  always
      │         the test always holds, so it is not built
-     │       t18 = add t15 t16         160..524600 step 8, 20 bits, uint32  var t18: uint32 = t15 + t16;
+     │       t18 = add t15 t16         160..524600 step 8, 20 bits  var t18: uint32 = t15 + t16;
      │         <- 160
      │       t19 = le t18 t4           yes or no
      │         <- yes
-     │       need t19                                                    if (t18 <= t4) {
+     │       need t19                                              if (t18 <= t4) {
   34 │             table sum16(p.header)
-     │       t20 = add 160 t13         160..480 step 32, 9 bits, uint32  var t20: uint32 = (uint32)160 + t13;
+     │       t20 = add 160 t13         160..480 step 32, 9 bits
+     │           var t20: uint32 = (uint32)160 + t13;
      │         <- 160
-     │       t21 = slice packet 0 t20  160..480 step 32 bits long        var t21: AssayBits = assay_bits(packet.p, (int64)t20);
+     │       t21 = slice packet 0 t20  160..480 step 32 bits long
+     │           var t21: AssayBits = assay_bits(packet.p, (int64)t20);
      │         <- 160
-     │       t22 = call sum16 t21      0..131071, 17 bits, uint32        var t22: uint32 = sum16_in(t21);
+     │       t22 = call sum16 t21      0..131071, 17 bits          var t22: uint32 = sum16_in(t21);
      │         <- 0
      │       rows
   35 │                 0         -> p.ttl
      │         row
      │           t23 = eq t22 0        yes or no
      │             <- yes
-     │           need t23                                                if (t22 == (uint32)0) {
-     │           t3 = take packet 64 8 big  0..255, 8 bits, uint32            t3 = (uint32)packet.p[8];
+     │           need t23                                          if (t22 == (uint32)0) {
+     │           t3 = take packet 64 8 big  0..255, 8 bits              t3 = (uint32)packet.p[8];
      │             <- 64
      │           done
      │         end
   36 │                 otherwise -> 0
      │         row
-     │           t3 = 0                0, 1 bits, uint32                 t3 = (uint32)0;
+     │           t3 = 0                0, 1 bit                    t3 = (uint32)0;
      │           done
      │         end
      │       end
-     │       done                                                        break rows3;
+     │       done                                                  break rows3;
      │     end
   37 │         otherwise -> 0
      │     row
-     │       t3 = 0                    0, 1 bits, uint32                 t3 = (uint32)0;
+     │       t3 = 0                    0, 1 bit                    t3 = (uint32)0;
      │         <- 0
      │       done
      │     end
-     │   end                                                             }
-     │   ret t3                                                          return t3;
+     │   end                                                       }
+     │   ret t3                                                    return t3;
 
 the lines outside every definition
     takes   at most 242 steps
   39 │ good = hex "4500 0014 0000 4000 4011 b8c0 c0a8 0001 c0a8 00c7"
-     │   good = lit 160 bits           160 bits long                     var good: AssayBits = assay_bits(&ASSAY_LIT_0[0], 160);
+     │   good = lit 160 bits           160 bits long
+     │       var good: AssayBits = assay_bits(&ASSAY_LIT_0[0], 160);
      │     <- 160
   40 │ print hops(good)
-     │   t1 = call hops good           0..255, 8 bits, uint32            var t1: uint32 = hops_in(good);
+     │   t1 = call hops good           0..255, 8 bits              var t1: uint32 = hops_in(good);
      │     <- 64
-     │   print t1                                                        assay_put((int64)t1); assay_end();
+     │   print t1
+     │       assay_put((int64)t1); assay_end();
   41 │ bad = hex "4400 0014 0000 4000 4011 b8c0 c0a8 0001 c0a8 00c7"
-     │   bad = lit 160 bits            160 bits long                     var bad: AssayBits = assay_bits(&ASSAY_LIT_1[0], 160);
+     │   bad = lit 160 bits            160 bits long
+     │       var bad: AssayBits = assay_bits(&ASSAY_LIT_1[0], 160);
      │     <- 160
   42 │ print hops(bad)
-     │   t2 = call hops bad            0..255, 8 bits, uint32            var t2: uint32 = hops_in(bad);
+     │   t2 = call hops bad            0..255, 8 bits              var t2: uint32 = hops_in(bad);
      │     <- 0
-     │   print t2                                                        assay_put((int64)t2); assay_end();
+     │   print t2
+     │       assay_put((int64)t2); assay_end();
 
 3 definitions, 0 checks proven, 0 tested when run, 2 steps settled before the run

@@ -6,6 +6,11 @@ dir=$(mktemp -d)
 "$assay" "$file" > "$dir/run.txt" 2>&1
 ran=$?
 "$assay" build "$file" -o "$dir/prog" > "$dir/build.txt" 2>&1 || { cat "$dir/build.txt"; rm -rf "$dir"; exit 1; }
+if mettle --build --release --quiet "$dir/prog.mettle" -o "$dir/again" 2>&1 | grep -q "warning"; then
+  echo "mettle warns about the code written for $file"
+  rm -rf "$dir"
+  exit 1
+fi
 "$dir/prog" > "$dir/built.txt" 2>&1
 built=$?
 if [ "$ran" != "$built" ] || ! cmp -s "$dir/run.txt" "$dir/built.txt"; then

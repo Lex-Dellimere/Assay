@@ -1,0 +1,168 @@
+# Assay design
+
+## What Assay is for
+
+Assay is for the small pieces of a system that read bits at a boundary: a packet header, a
+device register, a framed record. An RFC or a datasheet gives each as fields with widths and
+rules. In Assay you write those fields and rules and nothing else. There are no declared
+types.
+
+A program runs in the interpreter, builds to a native binary through Mettle, or is written as
+a Mettle file that a larger Mettle program imports.
+
+## One description for the wire and for every value
+
+A description is a set of whole numbers: a range, and the bits that are known. A layout field
+is one. `ihl 4 of 4 bytes >= 20 bytes` describes the numbers 160 to 480 in steps of 32.
+
+Assay keeps the same kind of description for every value in the program. It computes them
+where you did not write them. The listing prints them in the words a layout uses:
+
+```text
+     │       t9 = and t6 15            5..15, 4 bits               var t9: uint32 = t6 & (uint32)15;
+     │       p.ihl = mul t9 32         160..480 step 32, 9 bits
+     │           var p_ihl: uint32 = t9 * (uint32)32;
+```
+
+A check is the question whether one description lies inside another. A width is the count of
+bits that holds a description. So the description does the work of a type, and nobody writes
+it except at the boundary.
+
+## The path of a program
+
+```mermaid
+flowchart LR
+  S[source] --> P[syntax tree]
+  P --> B[steps]
+  B --> F[run on descriptions]
+  B --> R[run on bits]
+  B --> M[Mettle, one line a step]
+  F -->|a fact for each step| R
+  F -->|widths and removed work| M
+  F --> W[listing]
+  R -->|values of the run| W
+  M -->|code of each step| W
+  M --> N[native binary]
+```
+
+The steps are a small bytecode. Each step is one line such as `t6 = shl c 1`. Blocks open and
+close in the list itself (`if`, `rows`, `row`, `for`, `each`, `repeat`, `end`, `next`), as in
+WebAssembly, so the list reads top to bottom and never jumps backward except at `next`.
+
+The same steps are used three times.
+
+- The facts pass runs them on descriptions. It gives each step the description of its value,
+  each test a verdict (always, never, either), each loop a count of passes, and each
+  definition the most steps it can take.
+- The interpreter runs them on bits.
+- The emitter writes one Mettle statement for each step.
+
+`assay walk` prints all three for each step, under the source line the step came from.
+
+## How facts are found
+
+- A step on numbers has a rule for ranges and a rule for known bits. The rules for known bits
+  are those of the Linux eBPF verifier (Vishwanathan and others 2022). After each step the
+  range and the bits tighten each other.
+- A test narrows what it read. Inside the row `0 -> ...` of `table c & 0x80`, `c` has bit 7
+  clear, so it is 0 to 127. The narrowing goes back through `and`, `mod`, `len`, a copy and a
+  constant offset.
+- A test between two values is kept as an order. After `length >= ihl` the difference
+  `length - ihl` is at least 0.
+- A table row that fails passes its narrowed state to the next row. A table with no
+  `otherwise` is complete when nothing reaches its end.
+- A loop is solved in one of three ways. Values that stop changing after a few passes are
+  done. A name that only gains or loses a bounded amount on each pass gets that amount times
+  the count of passes. A short loop is run pass by pass. Any other loop is an error that asks
+  for `wrap` or `clamp`.
+- A definition is analysed once for each different set of argument descriptions. A
+  definition with `where` lines is also analysed alone, for every value the lines allow, and
+  that analysis is the one the build uses.
+
+## What the facts change in the build
+
+Each item below shows in the listing at the step it touches.
+
+- Two rules on fields that share a byte become one range test. `version = 4` and
+  `ihl >= 20 bytes` become `(t6 - 69) <= 10` on the first byte. gcc 14.2 and clang 20.1 keep
+  two tests for the same C (see [prior work](prior-work.md), idea 6).
+- A test that always holds is not built. In the IPv4 layout the width of `options` is
+  `ihl - 20 bytes`, which the rule on `ihl` makes at least 0, and the width of `payload` is
+  `length - ihl`, which the rule `length >= ihl` makes at least 0. Neither test is in the
+  binary.
+- A `wrap` or `clamp` of a value already in range is a copy.
+- A value the facts know exactly is written as a constant.
+- A step whose value nothing reads is not built.
+- A call that passes the `where` lines of its target by proof skips their tests.
+- A local takes a 32 bit register on x86-64 when its range fits and a 64 bit register on
+  riscv64. A number is mathematical, so either width gives the same result.
+
+## How each part is checked
+
+Every claim in this document rests on one of these checks, and each check is in the tree.
+
+- The rules of the facts pass are tested against every case at small sizes.
+  `tests/facts_test.mettle` builds descriptions from ranges inside -9..9, from every pattern of
+  known bits over 4 bits, and from subsets of a few small sets, then checks every operator on
+  every pair: the result must hold what the real operator gives for every member. It also runs
+  1 000 000 to 5 000 000 random cases per operator near the 63 bit edges. It runs 35 checks
+  and 203 632 012 cases. Its first run found two faults in the rules, which are fixed.
+- The interpreter holds every value against its fact. A value outside its description stops
+  the run with `assay is wrong here`. It also holds the count of steps of each call against
+  the most the facts gave.
+- Every test program runs in the interpreter and as a built binary, and both must print the
+  same. The build must give no warning from Mettle. The same programs are built for riscv64
+  and run under qemu.
+- A fuzzer in `tools/fuzz.py` writes random programs, compares the interpreter with the build,
+  and compares both with its own evaluator.
+- Each idea was searched in published work before it was called new, and the search with its
+  sources is in [prior work](prior-work.md).
+
+Mettle has a prover, and it accepts the facts of the checksum loop when they are written by
+hand as `invariant` and `prove` lines. With `i` the index of the byte, it proves the loop
+invariant `total <= i * 32768` in 0.2 seconds, and it rejects the same line with 32767 by a
+counterexample. `assay build --prove` does not write those lines yet.
+
+## Measurements
+
+The test is `bench/run.sh`: check an IPv4 header (version, header length, total length,
+checksum) and return its hop count, 10 240 000 times over 256 headers of 20 to 60 bytes, a
+quarter of them spoiled. The count of instructions comes from valgrind and does not change
+with the load of the machine. Mettle is 0.18.0 and gcc is 14.2.0, on x86-64.
+
+- Assay through Mettle: 2 299 196 982 instructions, 225 a call.
+- The same work written by hand in Mettle: 2 076 356 976 instructions, 203 a call.
+- The same work in C with gcc -O2: 1 779 040 781 instructions, 174 a call.
+
+The checksum loop takes 1.64 billion instructions in the Assay build and 1.63 billion in the
+hand written Mettle, counted by source line. Outside the loop the Assay build does three
+things the hand written code does not: it tests the `where` line, it keeps sizes in bits and
+turns them back to bytes, and it forms the sum of the field widths.
+
+## Borrowed and new
+
+- Ranges with known bits come from the eBPF verifier, and the inclusion check for ranges
+  from Wuffs. No system found uses one notation for the wire layout and for the inferred
+  fact of every value.
+- Stepping through inferred facts comes from abstract debuggers (Holter and others 2024,
+  Mopsa). Running one definition on values and on descriptions comes from Darais and others
+  2017. No tool found lists the value, the fact and the written code of each step together.
+- Fusing equal tests on adjacent fields comes from DPF (Engler and Kaashoek 1996), and gcc and
+  LLVM do it for bit fields. A fixed field beside a range field as one range test was found
+  in no work read and in neither compiler tested.
+- Writing inferred facts for the prover of the target is the certifying compiler of Necula
+  and Lee 1998.
+- An error that names the condition that separates failing inputs is Extrapolate (Braquehais
+  and Runciman 2017).
+
+[Prior work](prior-work.md) has each source with its link and what was read of it.
+
+## Not built
+
+- Tables that hold state, with a row count and a rule for when they fill.
+- Reactions to a port or a timer, and a deadline checked against the step count.
+- Registers at an address with read and write rules.
+- Writing bits through a layout.
+- Several fields of one word added by one instruction when the ranges allow.
+- `--prove`, which would write each fact as a `prove` or `invariant` line for Mettle.
+- Numbers of 64 bits without a sign.

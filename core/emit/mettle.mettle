@@ -257,6 +257,57 @@ export fn is_folded(e: Emit*, i: int32) -> bool {
   return reader && next->a == st->dst && once && temp && !is_settled(e->inst, e->f, i);
 }
 
+// the range of every number a register type holds
+fn type_range(ty: string) -> Desc {
+  if (ty == "uint32") {
+    return d_range(0, 4294967295);
+  }
+  if (ty == "int32") {
+    return d_range(-2147483648, 2147483647);
+  }
+  if (ty == "uint64") {
+    var d: Desc = d_any();
+    d.lo = 0;
+    return d;
+  }
+  return d_any();
+}
+
+fn is_param(e: Emit*, slot: int32) -> bool {
+  for p in 0..e->f->params.len {
+    if (e->f->params.data[p] == slot) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// true when a where test already follows from the type of the parameter it bounds
+fn type_says(e: Emit*, i: int32) -> bool {
+  if (i == 0 || !e->live[i - 1] || !is_folded(e, i - 1)) {
+    return false;
+  }
+  var st: Step* = &e->f->steps.data[i - 1];
+  if (!is_compare(st->op) || st->a < 0 || st->b != IMM || !is_param(e, st->a)) {
+    return false;
+  }
+  var held: Desc = type_range(slot_type(e, st->a));
+  var limit: Desc = d_const(st->kb);
+  if (st->op == OP_GE) {
+    return d_le(limit, held) == YES;
+  }
+  if (st->op == OP_GT) {
+    return d_lt(limit, held) == YES;
+  }
+  if (st->op == OP_LE) {
+    return d_le(held, limit) == YES;
+  }
+  if (st->op == OP_LT) {
+    return d_lt(held, limit) == YES;
+  }
+  return false;
+}
+
 // the condition a test step reads: its slot, or the folded comparison before it
 fn condition(e: Emit*, i: int32) -> string {
   if (i > 0 && e->live[i - 1] && is_folded(e, i - 1)) {
@@ -438,6 +489,9 @@ fn step_code(e: Emit*, i: int32) -> string {
     }
     if (e->prove && op == OP_CHECK) {
       return "prove({condition(e, i)});";
+    }
+    if (op == OP_WHERE && type_says(e, i)) {
+      return "";
     }
     return "if (!({condition(e, i)})) {{ assay_fail({st->line}); }";
   }
@@ -664,7 +718,9 @@ fn loop_head(e: Emit*, i: int32) {
     line(e, "var n{i}: int64 = {last};");
     keep(e, i, "while (i{i} <= n{i}) {{");
     e->depth = e->depth + 1;
-    line(e, "{dst} = ({ty})i{i};");
+    if (e->reads[st->dst] > 0) {
+      line(e, "{dst} = ({ty})i{i};");
+    }
     e->depth = e->depth - 1;
     return;
   }
@@ -677,12 +733,16 @@ fn loop_head(e: Emit*, i: int32) {
     line(e, "var n{i}: int64 = {bits}.n >> 3;");
     keep(e, i, "while (i{i} < n{i}) {{");
     e->depth = e->depth + 1;
-    line(e, "{dst} = {cast(ty, w, joined(p, index, -1, st->kb / 8, (int32)st->kc, w))};");
+    if (e->reads[st->dst] > 0) {
+      line(e, "{dst} = {cast(ty, w, joined(p, index, -1, st->kb / 8, (int32)st->kc, w))};");
+    }
   } else {
     var helper: string = if (st->kc == BIG) { "assay_take_big" } else { "assay_take_little" };
     keep(e, i, "while (i{i} < {bits}.n) {{");
     e->depth = e->depth + 1;
-    line(e, "{dst} = ({ty}){helper}({p}, i{i}, {st->kb});");
+    if (e->reads[st->dst] > 0) {
+      line(e, "{dst} = ({ty}){helper}({p}, i{i}, {st->kb});");
+    }
   }
   e->depth = e->depth - 1;
 }
@@ -920,8 +980,9 @@ fn declare_slots(e: Emit*) {
     var written: bool = false;
     for i in 0..e->f->steps.len {
       var st: Step* = &e->f->steps.data[i];
-      var built: bool = e->live[i] || (e->inst->seen.data[i] && is_loop(st->op));
-      written = written || (st->dst == slot && built);
+      var looped: bool = e->inst->seen.data[i] && is_loop(st->op) && i < e->limit;
+      looped = looped && e->inst->verdict.data[i] != NO && e->reads[slot] > 0;
+      written = written || (st->dst == slot && (e->live[i] || looped));
     }
     if (!written || e->local[slot]) {
       v.kind = V_NONE;

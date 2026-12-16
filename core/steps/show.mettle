@@ -66,7 +66,10 @@ export fn step_text(prog: Program*, f: Func*, i: int32) -> string {
   var a: string = operand_text(prog, f, s->a, s->ka);
   var b: string = operand_text(prog, f, s->b, s->kb);
   var dst: string = if (s->dst >= 0) { slot_text(prog, f, s->dst) } else { "" };
-  if (s->op == OP_CONST || s->op == OP_COPY) {
+  if (s->op == OP_CONST) {
+    return "{dst} = {number_text(s->ka)}";
+  }
+  if (s->op == OP_COPY) {
     return "{dst} = {a}";
   }
   if (s->op == OP_TRUTH) {

@@ -3,19 +3,20 @@
 24 -1 -1 0
 baud(reg)
     reg     32 bits long
-    gives   0..115200, 17 bits, uint32
+    gives   0..115200, 17 bits
     takes   at most 23 steps
   36 │     where len(reg) = 32
-     │   t1 = len reg                  at least 0 step 8                 var t1: uint64 = (uint64)(reg.n);
+     │   t1 = len reg                  at least 0 step 8           var t1: uint64 = (uint64)(reg.n);
      │     <- 32, 32, 32 (3 times)
      │   t2 = eq t1 32                 yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t2                      given                             if (!(t1 == (uint64)32)) { assay_fail(36); }
+     │   where t2                      given
+     │       if (!(t1 == (uint64)32)) { assay_fail(36); }
   37 │     table reg
-     │   rows                                                            rows3: while (true) {
+     │   rows                                                      rows3: while (true) {
   38 │         status(s) -> 115200 / s.divisor
      │     row
-     │       t4 = len reg              32, 6 bits, uint32
+     │       t4 = len reg              32, 6 bits
      │         nothing reads this value, so it is not built
      │         <- 32, 32, 32 (3 times)
      │       t5 = le 32 t4             yes
@@ -23,304 +24,351 @@ baud(reg)
      │         <- yes, yes, yes (3 times)
      │       need t5                   always
      │         the test always holds, so it is not built
-     │       t6 = take reg 2 2 little  0..3, 2 bits, uint32              var t6: uint32 = (((uint32)reg.p[0]) >> 2) & (uint32)0x3;
+     │       t6 = take reg 2 2 little  0..3, 2 bits
+     │           var t6: uint32 = (((uint32)reg.p[0]) >> 2) & (uint32)0x3;
      │         <- 0, 0, 0 (3 times)
-     │       s.parity = t6             0..3, 2 bits, uint32              var s_parity: uint32 = t6;
+     │       s.parity = t6             0..3, 2 bits                var s_parity: uint32 = t6;
      │         <- 0, 0, 0 (3 times)
      │       t7 = le s.parity 2        yes or no
      │         <- yes, yes, yes (3 times)
-     │       need t7                                                     if (s_parity <= (uint32)2) {
-     │       t8 = take reg 4 4 little  0..15, 4 bits, uint32             var t8: uint32 = (((uint32)reg.p[0]) >> 4) & (uint32)0xf;
+     │       need t7                                               if (s_parity <= (uint32)2) {
+     │       t8 = take reg 4 4 little  0..15, 4 bits
+     │           var t8: uint32 = (((uint32)reg.p[0]) >> 4) & (uint32)0xf;
      │         <- 0, 0, 1 (3 times)
-     │       s.reserved = t8           0..15, 4 bits, uint32             var s_reserved: uint32 = t8;
+     │       s.reserved = t8           0..15, 4 bits               var s_reserved: uint32 = t8;
      │         <- 0, 0, 1 (3 times)
      │       t9 = eq s.reserved 0      yes or no
      │         <- yes, yes, no (3 times)
-     │       need t9                                                     if (s_reserved == (uint32)0) {
-     │       t10 = take reg 8 16 little  0..65535, 16 bits, uint32         var t10: uint32 = (uint32)reg.p[1] | ((uint32)reg.p[2] << 8);
+     │       need t9                                               if (s_reserved == (uint32)0) {
+     │       t10 = take reg 8 16 little  0..65535, 16 bits
+     │           var t10: uint32 = (uint32)reg.p[1] | ((uint32)reg.p[2] << 8);
      │         <- 12, 0 (2 times)
-     │       s.divisor = t10           0..65535, 16 bits, uint32         var s_divisor: uint32 = t10;
+     │       s.divisor = t10           0..65535, 16 bits           var s_divisor: uint32 = t10;
      │         <- 12, 0 (2 times)
      │       t11 = ge s.divisor 1      yes or no
      │         <- yes, no (2 times)
-     │       need t11                                                    if (s_divisor >= (uint32)1) {
-     │       t3 = div 0x1c200 s.divisor  1..115200, 17 bits, uint32        t3 = (uint32)0x1c200 / s_divisor;
+     │       need t11                                              if (s_divisor >= (uint32)1) {
+     │       t3 = div 0x1c200 s.divisor  1..115200, 17 bits
+     │           t3 = (uint32)0x1c200 / s_divisor;
      │         <- 9600
-     │       done                                                        break rows3;
+     │       done                                                  break rows3;
      │     end
   39 │         otherwise -> 0
      │     row
-     │       t3 = 0                    0, 1 bits, uint32                 t3 = (uint32)0;
+     │       t3 = 0                    0, 1 bit                    t3 = (uint32)0;
      │         <- 0, 0 (2 times)
      │       done
      │     end
-     │   end                                                             }
-     │   ret t3                                                          return t3;
+     │   end                                                       }
+     │   ret t3                                                    return t3;
 
 flag(segment)
     segment  0..12000 step 8 bits long
-    gives   0..255, 8 bits, uint32
+    gives   0..255, 8 bits
     takes   at most 32 steps
   42 │     where len(segment) <= 1500 bytes
-     │   t1 = len segment              at least 0 step 8                 var t1: uint64 = (uint64)(segment.n);
+     │   t1 = len segment              at least 0 step 8
+     │       var t1: uint64 = (uint64)(segment.n);
      │     <- 160, 32 (2 times)
      │   t2 = le t1 0x2ee0             yes or no
      │     <- yes, yes (2 times)
-     │   where t2                      given                             if (!(t1 <= (uint64)0x2ee0)) { assay_fail(42); }
+     │   where t2                      given
+     │       if (!(t1 <= (uint64)0x2ee0)) { assay_fail(42); }
   43 │     table segment
-     │   rows                                                            rows3: while (true) {
+     │   rows                                                      rows3: while (true) {
   44 │         tcp(t) -> t.flags & 0x12
      │     row
-     │       t4 = len segment          0..12000 step 8, 14 bits, uint32  var t4: uint32 = (uint32)(segment.n);
+     │       t4 = len segment          0..12000 step 8, 14 bits
+     │           var t4: uint32 = (uint32)(segment.n);
      │         <- 160, 32 (2 times)
      │       t5 = le 160 t4            yes or no
      │         <- yes, no (2 times)
-     │       need t5                                                     if ((uint32)160 <= t4) {
-     │       t6 = take segment 96 4 big  0..15, 4 bits, uint32             var t6: uint32 = (((uint32)segment.p[12]) >> 4) & (uint32)0xf;
+     │       need t5                                               if ((uint32)160 <= t4) {
+     │       t6 = take segment 96 4 big  0..15, 4 bits
+     │           var t6: uint32 = (((uint32)segment.p[12]) >> 4) & (uint32)0xf;
      │         <- 5
-     │       t7 = mul t6 32            0..480 step 32, 9 bits, uint32    var t7: uint32 = t6 * (uint32)32;
+     │       t7 = mul t6 32            0..480 step 32, 9 bits      var t7: uint32 = t6 * (uint32)32;
      │         <- 160
-     │       t.offset = t7             0..480 step 32, 9 bits, uint32    var t_offset: uint32 = t7;
+     │       t.offset = t7             0..480 step 32, 9 bits      var t_offset: uint32 = t7;
      │         <- 160
      │       t8 = ge t.offset 160      yes or no
      │         <- yes
-     │       need t8                                                     if (t_offset >= (uint32)160) {
-     │       t9 = take segment 100 4 big  0..15, 4 bits, uint32             var t9: uint32 = ((uint32)segment.p[12]) & (uint32)0xf;
+     │       need t8                                               if (t_offset >= (uint32)160) {
+     │       t9 = take segment 100 4 big  0..15, 4 bits
+     │           var t9: uint32 = ((uint32)segment.p[12]) & (uint32)0xf;
      │         <- 0
-     │       t.reserved = t9           0..15, 4 bits, uint32             var t_reserved: uint32 = t9;
+     │       t.reserved = t9           0..15, 4 bits               var t_reserved: uint32 = t9;
      │         <- 0
      │       t10 = eq t.reserved 0     yes or no
      │         <- yes
-     │       need t10                                                    if (t_reserved == (uint32)0) {
-     │       t11 = sub t.offset 160    0..320 step 32, 9 bits, uint32    var t11: uint32 = t_offset - (uint32)160;
+     │       need t10                                              if (t_reserved == (uint32)0) {
+     │       t11 = sub t.offset 160    0..320 step 32, 9 bits
+     │           var t11: uint32 = t_offset - (uint32)160;
      │         <- 0
      │       t12 = ge t11 0            yes
      │         nothing reads this value, so it is not built
      │         <- yes
      │       need t12                  always
      │         the test always holds, so it is not built
-     │       t13 = add 160 t11         160..480 step 32, 9 bits, uint32  var t13: uint32 = (uint32)160 + t11;
+     │       t13 = add 160 t11         160..480 step 32, 9 bits
+     │           var t13: uint32 = (uint32)160 + t11;
      │         <- 160
-     │       t14 = len segment         160..12000 step 8, 14 bits, uint32  var t14: uint32 = (uint32)(segment.n);
+     │       t14 = len segment         160..12000 step 8, 14 bits
+     │           var t14: uint32 = (uint32)(segment.n);
      │         <- 160
-     │       t15 = sub t14 t.offset    -320..11840 step 8, 15 bits, int32  var t15: int32 = (int32)t14 - (int32)t_offset;
+     │       t15 = sub t14 t.offset    -320..11840 step 8, 15 bits
+     │           var t15: int32 = (int32)t14 - (int32)t_offset;
      │         <- 0
      │       t16 = ge t15 0            yes or no
      │         <- yes
-     │       need t16                                                    if (t15 >= (int32)0) {
-     │       t17 = add t13 t15         160..12320 step 8, 14 bits, uint32  var t17: uint32 = (uint32)((int32)t13 + t15);
+     │       need t16                                              if (t15 >= (int32)0) {
+     │       t17 = add t13 t15         160..12320 step 8, 14 bits
+     │           var t17: uint32 = (uint32)((int32)t13 + t15);
      │         <- 160
      │       t18 = le t17 t4           yes or no
      │         <- yes
-     │       need t18                                                    if (t17 <= t4) {
-     │       t19 = take segment 104 8 big  0..255, 8 bits, uint32            var t19: uint32 = (uint32)segment.p[13];
+     │       need t18                                              if (t17 <= t4) {
+     │       t19 = take segment 104 8 big  0..255, 8 bits
+     │           var t19: uint32 = (uint32)segment.p[13];
      │         <- 2
-     │       t3 = and t19 18           0..18 step 2, 5 bits, uint32      t3 = t19 & (uint32)18;
+     │       t3 = and t19 18           0..18 step 2, 5 bits        t3 = t19 & (uint32)18;
      │         <- 2
-     │       done                                                        break rows3;
+     │       done                                                  break rows3;
      │     end
   45 │         otherwise -> 0xff
      │     row
-     │       t3 = 255                  255, 8 bits, uint32               t3 = (uint32)255;
+     │       t3 = 255                  255, 8 bits                 t3 = (uint32)255;
      │         <- 255
      │       done
      │     end
-     │   end                                                             }
-     │   ret t3                                                          return t3;
+     │   end                                                       }
+     │   ret t3                                                    return t3;
 
 port_sum(segment)
     segment  0..12000 step 8 bits long
-    gives   0..131070, 17 bits, uint32
+    gives   0..131070, 17 bits
     takes   at most 38 steps
   48 │     where len(segment) <= 1500 bytes
-     │   t1 = len segment              at least 0 step 8                 var t1: uint64 = (uint64)(segment.n);
+     │   t1 = len segment              at least 0 step 8
+     │       var t1: uint64 = (uint64)(segment.n);
      │     <- 160
      │   t2 = le t1 0x2ee0             yes or no
      │     <- yes
-     │   where t2                      given                             if (!(t1 <= (uint64)0x2ee0)) { assay_fail(48); }
+     │   where t2                      given
+     │       if (!(t1 <= (uint64)0x2ee0)) { assay_fail(48); }
   49 │     table segment
-     │   rows                                                            rows3: while (true) {
+     │   rows                                                      rows3: while (true) {
   50 │         tcp(t) ->
      │     row
-     │       t4 = len segment          0..12000 step 8, 14 bits, uint32  var t4: uint32 = (uint32)(segment.n);
+     │       t4 = len segment          0..12000 step 8, 14 bits
+     │           var t4: uint32 = (uint32)(segment.n);
      │         <- 160
      │       t5 = le 160 t4            yes or no
      │         <- yes
-     │       need t5                                                     if ((uint32)160 <= t4) {
-     │       t6 = take segment 96 4 big  0..15, 4 bits, uint32             var t6: uint32 = (((uint32)segment.p[12]) >> 4) & (uint32)0xf;
+     │       need t5                                               if ((uint32)160 <= t4) {
+     │       t6 = take segment 96 4 big  0..15, 4 bits
+     │           var t6: uint32 = (((uint32)segment.p[12]) >> 4) & (uint32)0xf;
      │         <- 5
-     │       t7 = mul t6 32            0..480 step 32, 9 bits, uint32    var t7: uint32 = t6 * (uint32)32;
+     │       t7 = mul t6 32            0..480 step 32, 9 bits      var t7: uint32 = t6 * (uint32)32;
      │         <- 160
-     │       t.offset = t7             0..480 step 32, 9 bits, uint32    var t_offset: uint32 = t7;
+     │       t.offset = t7             0..480 step 32, 9 bits      var t_offset: uint32 = t7;
      │         <- 160
      │       t8 = ge t.offset 160      yes or no
      │         <- yes
-     │       need t8                                                     if (t_offset >= (uint32)160) {
-     │       t9 = take segment 100 4 big  0..15, 4 bits, uint32             var t9: uint32 = ((uint32)segment.p[12]) & (uint32)0xf;
+     │       need t8                                               if (t_offset >= (uint32)160) {
+     │       t9 = take segment 100 4 big  0..15, 4 bits
+     │           var t9: uint32 = ((uint32)segment.p[12]) & (uint32)0xf;
      │         <- 0
-     │       t.reserved = t9           0..15, 4 bits, uint32             var t_reserved: uint32 = t9;
+     │       t.reserved = t9           0..15, 4 bits               var t_reserved: uint32 = t9;
      │         <- 0
      │       t10 = eq t.reserved 0     yes or no
      │         <- yes
-     │       need t10                                                    if (t_reserved == (uint32)0) {
-     │       t11 = sub t.offset 160    0..320 step 32, 9 bits, uint32    var t11: uint32 = t_offset - (uint32)160;
+     │       need t10                                              if (t_reserved == (uint32)0) {
+     │       t11 = sub t.offset 160    0..320 step 32, 9 bits
+     │           var t11: uint32 = t_offset - (uint32)160;
      │         <- 0
      │       t12 = ge t11 0            yes
      │         nothing reads this value, so it is not built
      │         <- yes
      │       need t12                  always
      │         the test always holds, so it is not built
-     │       t13 = add 160 t11         160..480 step 32, 9 bits, uint32  var t13: uint32 = (uint32)160 + t11;
+     │       t13 = add 160 t11         160..480 step 32, 9 bits
+     │           var t13: uint32 = (uint32)160 + t11;
      │         <- 160
-     │       t14 = len segment         160..12000 step 8, 14 bits, uint32  var t14: uint32 = (uint32)(segment.n);
+     │       t14 = len segment         160..12000 step 8, 14 bits
+     │           var t14: uint32 = (uint32)(segment.n);
      │         <- 160
-     │       t15 = sub t14 t.offset    -320..11840 step 8, 15 bits, int32  var t15: int32 = (int32)t14 - (int32)t_offset;
+     │       t15 = sub t14 t.offset    -320..11840 step 8, 15 bits
+     │           var t15: int32 = (int32)t14 - (int32)t_offset;
      │         <- 0
      │       t16 = ge t15 0            yes or no
      │         <- yes
-     │       need t16                                                    if (t15 >= (int32)0) {
-     │       t17 = add t13 t15         160..12320 step 8, 14 bits, uint32  var t17: uint32 = (uint32)((int32)t13 + t15);
+     │       need t16                                              if (t15 >= (int32)0) {
+     │       t17 = add t13 t15         160..12320 step 8, 14 bits
+     │           var t17: uint32 = (uint32)((int32)t13 + t15);
      │         <- 160
      │       t18 = le t17 t4           yes or no
      │         <- yes
-     │       need t18                                                    if (t17 <= t4) {
+     │       need t18                                              if (t17 <= t4) {
   51 │             sum = 0
-     │       sum = 0                   0, 1 bits, uint32                 sum = (uint32)0;
+     │       sum = 0                   0, 1 bit                    sum = (uint32)0;
      │         <- 0
   52 │             for port in t.ports by 16 big
-     │       t19 = slice segment 0 32  32 bits long                      var t19: AssayBits = assay_bits(segment.p, (int64)32);
+     │       t19 = slice segment 0 32  32 bits long
+     │           var t19: AssayBits = assay_bits(segment.p, (int64)32);
      │         <- 32
-     │       each port in t19 by 16 big  2 passes                          while (i30 < n30) {
+     │       each port in t19 by 16 big  2 passes                    while (i30 < n30) {
      │         <- 49152, 80 (2 times)
   53 │                 sum = sum + port
-     │         sum = add sum port      0..131070, 17 bits, uint32        sum = sum + port;
+     │         sum = add sum port      0..131070, 17 bits          sum = sum + port;
      │           <- 49152, 49232 (2 times)
-     │       next                                                        }
+     │       next                                                  }
   54 │             sum
-     │       t3 = sum                  0..131070, 17 bits, uint32        t3 = sum;
+     │       t3 = sum                  0..131070, 17 bits          t3 = sum;
      │         <- 49232
-     │       done                                                        break rows3;
+     │       done                                                  break rows3;
      │     end
   55 │         otherwise -> 0
      │     row
-     │       t3 = 0                    0, 1 bits, uint32                 t3 = (uint32)0;
+     │       t3 = 0                    0, 1 bit                    t3 = (uint32)0;
      │       done
      │     end
-     │   end                                                             }
-     │   ret t3                                                          return t3;
+     │   end                                                       }
+     │   ret t3                                                    return t3;
 
 size(run)
     run     0..2400 step 8 bits long
-    gives   -1..2040, 12 bits, int32
+    gives   -1..2040, 12 bits
     takes   at most 29 steps
   58 │     where len(run) <= 300 bytes
-     │   t1 = len run                  at least 0 step 8                 var t1: uint64 = (uint64)(run.n);
+     │   t1 = len run                  at least 0 step 8           var t1: uint64 = (uint64)(run.n);
      │     <- 48, 48, 24, 24 (4 times)
      │   t2 = le t1 0x960              yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t2                      given                             if (!(t1 <= (uint64)0x960)) { assay_fail(58); }
+     │   where t2                      given
+     │       if (!(t1 <= (uint64)0x960)) { assay_fail(58); }
   59 │     table run
-     │   rows                                                            rows3: while (true) {
+     │   rows                                                      rows3: while (true) {
   60 │         record(r) -> len(r.data)
      │     row
-     │       t4 = len run              0..2400 step 8, 12 bits, uint32   var t4: uint32 = (uint32)(run.n);
+     │       t4 = len run              0..2400 step 8, 12 bits     var t4: uint32 = (uint32)(run.n);
      │         <- 48, 48, 24, 24 (4 times)
      │       t5 = le 16 t4             yes or no
      │         <- yes, yes, yes, yes (4 times)
-     │       need t5                                                     if ((uint32)16 <= t4) {
-     │       t6 = take run 0 8 big     0..255, 8 bits, uint32            var t6: uint32 = (uint32)run.p[0];
+     │       need t5                                               if ((uint32)16 <= t4) {
+     │       t6 = take run 0 8 big     0..255, 8 bits
+     │           var t6: uint32 = (uint32)run.p[0];
      │         <- 1, 1, 9, 2 (4 times)
-     │       r.kind = t6               0..255, 8 bits, uint32            var r_kind: uint32 = t6;
+     │       r.kind = t6               0..255, 8 bits              var r_kind: uint32 = t6;
      │         <- 1, 1, 9, 2 (4 times)
      │       t7 = in r.kind 1..3       yes or no
      │         <- yes, yes, no, yes (4 times)
-     │       need t7                                                     if ((r_kind - (uint32)1) <= (uint32)2) {
-     │       t8 = take run 8 8 big     0..255, 8 bits, uint32            var t8: uint32 = (uint32)run.p[1];
+     │       need t7
+     │           if ((r_kind - (uint32)1) <= (uint32)2) {
+     │       t8 = take run 8 8 big     0..255, 8 bits
+     │           var t8: uint32 = (uint32)run.p[1];
      │         <- 3, 3, 0 (3 times)
-     │       t9 = mul t8 8             0..2040 step 8, 11 bits, uint32   var t9: uint32 = t8 * (uint32)8;
+     │       t9 = mul t8 8             0..2040 step 8, 11 bits     var t9: uint32 = t8 * (uint32)8;
      │         <- 24, 24, 0 (3 times)
-     │       r.size = t9               0..2040 step 8, 11 bits, uint32   var r_size: uint32 = t9;
+     │       r.size = t9               0..2040 step 8, 11 bits     var r_size: uint32 = t9;
      │         <- 24, 24, 0 (3 times)
      │       t10 = ge r.size 0         yes
      │         nothing reads this value, so it is not built
      │         <- yes, yes, yes (3 times)
      │       need t10                  always
      │         the test always holds, so it is not built
-     │       t11 = add 16 r.size       16..2056 step 8, 12 bits, uint32  var t11: uint32 = (uint32)16 + r_size;
+     │       t11 = add 16 r.size       16..2056 step 8, 12 bits
+     │           var t11: uint32 = (uint32)16 + r_size;
      │         <- 40, 40, 16 (3 times)
-     │       t12 = add t11 8           24..2064 step 8, 12 bits, uint32  var t12: uint32 = t11 + (uint32)8;
+     │       t12 = add t11 8           24..2064 step 8, 12 bits
+     │           var t12: uint32 = t11 + (uint32)8;
      │         <- 48, 48, 24 (3 times)
      │       t13 = le t12 t4           yes or no
      │         <- yes, yes, yes (3 times)
-     │       need t13                                                    if (t12 <= t4) {
-     │       t14 = take run t11 8 big  0..255, 8 bits, uint32            var t14: uint32 = (uint32)run.p[(t11 >> 3)];
+     │       need t13                                              if (t12 <= t4) {
+     │       t14 = take run t11 8 big  0..255, 8 bits
+     │           var t14: uint32 = (uint32)run.p[(t11 >> 3)];
      │         <- 255, 0, 255 (3 times)
-     │       r.mark = t14              0..255, 8 bits, uint32            var r_mark: uint32 = t14;
+     │       r.mark = t14              0..255, 8 bits              var r_mark: uint32 = t14;
      │         <- 255, 0, 255 (3 times)
      │       t15 = eq r.mark 255       yes or no
      │         <- yes, no, yes (3 times)
-     │       need t15                                                    if (r_mark == (uint32)255) {
-     │       t16 = slice run 16 r.size  0..2040 step 8 bits long          var t16: AssayBits = assay_bits(run.p + 2, (int64)r_size);
+     │       need t15                                              if (r_mark == (uint32)255) {
+     │       t16 = slice run 16 r.size  0..2040 step 8 bits long
+     │           var t16: AssayBits = assay_bits(run.p + 2, (int64)r_size);
      │         <- 24, 0 (2 times)
-     │       t3 = len t16              0..2040 step 8, 11 bits, uint32   t3 = (int32)(t16.n);
+     │       t3 = len t16              0..2040 step 8, 11 bits     t3 = (int32)(t16.n);
      │         <- 24, 0 (2 times)
-     │       done                                                        break rows3;
+     │       done                                                  break rows3;
      │     end
   61 │         otherwise -> 0 - 1
      │     row
-     │       t3 = -1                   -1, 1 bits, int32                 t3 = (int32)(-1);
+     │       t3 = -1                   -1, 1 bit                   t3 = (int32)(-1);
      │         <- -1, -1 (2 times)
      │       done
      │     end
-     │   end                                                             }
-     │   ret t3                                                          return t3;
+     │   end                                                       }
+     │   ret t3                                                    return t3;
 
 the lines outside every definition
     takes   at most 286 steps
   63 │ print baud(hex "02 0c 00 07"), baud(hex "02 00 00 07"), baud(hex "12 0c 00 07")
-     │   t1 = lit 32 bits              32 bits long                      var t1: AssayBits = assay_bits(&ASSAY_LIT_0[0], 32);
+     │   t1 = lit 32 bits              32 bits long
+     │       var t1: AssayBits = assay_bits(&ASSAY_LIT_0[0], 32);
      │     <- 32
-     │   t2 = call baud t1             0..115200, 17 bits, uint32        var t2: uint32 = baud_in(t1);
+     │   t2 = call baud t1             0..115200, 17 bits          var t2: uint32 = baud_in(t1);
      │     <- 9600
-     │   t3 = lit 32 bits              32 bits long                      var t3: AssayBits = assay_bits(&ASSAY_LIT_1[0], 32);
+     │   t3 = lit 32 bits              32 bits long
+     │       var t3: AssayBits = assay_bits(&ASSAY_LIT_1[0], 32);
      │     <- 32
-     │   t4 = call baud t3             0..115200, 17 bits, uint32        var t4: uint32 = baud_in(t3);
+     │   t4 = call baud t3             0..115200, 17 bits          var t4: uint32 = baud_in(t3);
      │     <- 0
-     │   t5 = lit 32 bits              32 bits long                      var t5: AssayBits = assay_bits(&ASSAY_LIT_2[0], 32);
+     │   t5 = lit 32 bits              32 bits long
+     │       var t5: AssayBits = assay_bits(&ASSAY_LIT_2[0], 32);
      │     <- 32
-     │   t6 = call baud t5             0..115200, 17 bits, uint32        var t6: uint32 = baud_in(t5);
+     │   t6 = call baud t5             0..115200, 17 bits          var t6: uint32 = baud_in(t5);
      │     <- 0
-     │   print t2 t4 t6                                                  assay_put((int64)t2); assay_gap(); assay_put((int64)t4); assay_gap(); assay_put((int64)t6); assay_end();
+     │   print t2 t4 t6
+     │       assay_put((int64)t2); assay_gap(); assay_put((int64)t4); assay_gap(); assay_put((int64)t6); assay_end();
   64 │ syn = hex "c000 0050 0000 0001 0000 0000 5002 ffff 0000 0000"
-     │   syn = lit 160 bits            160 bits long                     var syn: AssayBits = assay_bits(&ASSAY_LIT_3[0], 160);
+     │   syn = lit 160 bits            160 bits long
+     │       var syn: AssayBits = assay_bits(&ASSAY_LIT_3[0], 160);
      │     <- 160
   65 │ print flag(syn), port_sum(syn), flag(hex "c000 0050")
-     │   t7 = call flag syn            0..255, 8 bits, uint32            var t7: uint32 = flag_in(syn);
+     │   t7 = call flag syn            0..255, 8 bits              var t7: uint32 = flag_in(syn);
      │     <- 2
-     │   t8 = call port_sum syn        0..131070, 17 bits, uint32        var t8: uint32 = port_sum_in(syn);
+     │   t8 = call port_sum syn        0..131070, 17 bits
+     │       var t8: uint32 = port_sum_in(syn);
      │     <- 49232
-     │   t9 = lit 32 bits              32 bits long                      var t9: AssayBits = assay_bits(&ASSAY_LIT_4[0], 32);
+     │   t9 = lit 32 bits              32 bits long
+     │       var t9: AssayBits = assay_bits(&ASSAY_LIT_4[0], 32);
      │     <- 32
-     │   t10 = call flag t9            255, 8 bits, uint32               var t10: uint32 = flag_in(t9);
+     │   t10 = call flag t9            255, 8 bits                 var t10: uint32 = flag_in(t9);
      │     <- 255
-     │   print t7 t8 t10                                                 assay_put((int64)t7); assay_gap(); assay_put((int64)t8); assay_gap(); assay_put((int64)t10); assay_end();
+     │   print t7 t8 t10
+     │       assay_put((int64)t7); assay_gap(); assay_put((int64)t8); assay_gap(); assay_put((int64)t10); assay_end();
   66 │ print size(hex "01 03 aabbcc ff"), size(hex "01 03 aabbcc 00"), size(hex "09 00 ff"), size(hex "02 00 ff")
-     │   t11 = lit 48 bits             48 bits long                      var t11: AssayBits = assay_bits(&ASSAY_LIT_5[0], 48);
+     │   t11 = lit 48 bits             48 bits long
+     │       var t11: AssayBits = assay_bits(&ASSAY_LIT_5[0], 48);
      │     <- 48
-     │   t12 = call size t11           -1..2040, 12 bits, int32          var t12: int32 = size_in(t11);
+     │   t12 = call size t11           -1..2040, 12 bits           var t12: int32 = size_in(t11);
      │     <- 24
-     │   t13 = lit 48 bits             48 bits long                      var t13: AssayBits = assay_bits(&ASSAY_LIT_6[0], 48);
+     │   t13 = lit 48 bits             48 bits long
+     │       var t13: AssayBits = assay_bits(&ASSAY_LIT_6[0], 48);
      │     <- 48
-     │   t14 = call size t13           -1..2040, 12 bits, int32          var t14: int32 = size_in(t13);
+     │   t14 = call size t13           -1..2040, 12 bits           var t14: int32 = size_in(t13);
      │     <- -1
-     │   t15 = lit 24 bits             24 bits long                      var t15: AssayBits = assay_bits(&ASSAY_LIT_7[0], 24);
+     │   t15 = lit 24 bits             24 bits long
+     │       var t15: AssayBits = assay_bits(&ASSAY_LIT_7[0], 24);
      │     <- 24
-     │   t16 = call size t15           -1..2040, 12 bits, int32          var t16: int32 = size_in(t15);
+     │   t16 = call size t15           -1..2040, 12 bits           var t16: int32 = size_in(t15);
      │     <- -1
-     │   t17 = lit 24 bits             24 bits long                      var t17: AssayBits = assay_bits(&ASSAY_LIT_8[0], 24);
+     │   t17 = lit 24 bits             24 bits long
+     │       var t17: AssayBits = assay_bits(&ASSAY_LIT_8[0], 24);
      │     <- 24
-     │   t18 = call size t17           -1..2040, 12 bits, int32          var t18: int32 = size_in(t17);
+     │   t18 = call size t17           -1..2040, 12 bits           var t18: int32 = size_in(t17);
      │     <- 0
-     │   print t12 t14 t16 t18                                           assay_put((int64)t12); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t16); assay_gap(); assay_put((int64)t18); assay_end();
+     │   print t12 t14 t16 t18
+     │       assay_put((int64)t12); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t16); assay_gap(); assay_put((int64)t18); assay_end();
 
 5 definitions, 0 checks proven, 0 tested when run, 4 steps settled before the run

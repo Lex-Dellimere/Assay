@@ -9,148 +9,153 @@ yes no yes
 200 200000 -14
 52532
 half(x)
-    x       12000, 14 bits, uint32
-    gives   6000, 13 bits, uint32
+    x       12000, 14 bits
+    gives   6000, 13 bits
     takes   at most 2 steps
   11 │ half(x) = x / 2
-     │   t1 = div x 2                  6000, 13 bits, uint32             var t1: uint32 = (uint32)0x1770;
+     │   t1 = div x 2                  6000, 13 bits               var t1: uint32 = (uint32)0x1770;
      │     known before the run, so the value is written in
      │     <- 6000
-     │   ret t1                                                          return t1;
+     │   ret t1                                                    return t1;
 
 double(x)
-    x       100, 7 bits, uint32
-    gives   200, 8 bits, uint32
+    x       100, 7 bits
+    gives   200, 8 bits
     takes   at most 2 steps
   15 │ double(x) = x + x
-     │   t1 = add x x                  200, 8 bits, uint32               var t1: uint32 = (uint32)200;
+     │   t1 = add x x                  200, 8 bits                 var t1: uint32 = (uint32)200;
      │     known before the run, so the value is written in
      │     <- 200
-     │   ret t1                                                          return t1;
+     │   ret t1                                                    return t1;
 
 double(x)
-    x       100000, 17 bits, uint32
-    gives   200000, 18 bits, uint32
+    x       100000, 17 bits
+    gives   200000, 18 bits
     takes   at most 2 steps
   15 │ double(x) = x + x
-     │   t1 = add x x                  200000, 18 bits, uint32           var t1: uint32 = (uint32)0x30d40;
+     │   t1 = add x x                  200000, 18 bits             var t1: uint32 = (uint32)0x30d40;
      │     known before the run, so the value is written in
      │     <- 200000
-     │   ret t1                                                          return t1;
+     │   ret t1                                                    return t1;
 
 double(x)
-    x       -7, 4 bits, int32
-    gives   -14, 5 bits, int32
+    x       -7, 4 bits
+    gives   -14, 5 bits
     takes   at most 2 steps
   15 │ double(x) = x + x
-     │   t1 = add x x                  -14, 5 bits, int32                var t1: int32 = (int32)(-14);
+     │   t1 = add x x                  -14, 5 bits                 var t1: int32 = (int32)(-14);
      │     known before the run, so the value is written in
      │     <- -14
-     │   ret t1                                                          return t1;
+     │   ret t1                                                    return t1;
 
 mix(a, b)
-    a       4660, 13 bits, uint32
-    b       43981, 16 bits, uint32
-    gives   52532, 16 bits, uint32
+    a       4660, 13 bits
+    b       43981, 16 bits
+    gives   52532, 16 bits
     takes   at most 5 steps
   19 │     low = a & 0xff
-     │   low = and a 255               52, 6 bits, uint32
+     │   low = and a 255               52, 6 bits
      │     nothing reads this value, so it is not built
      │     <- 52
   20 │     high = (b & 0xff) << 8
-     │   t1 = and b 255                205, 8 bits, uint32
+     │   t1 = and b 255                205, 8 bits
      │     nothing reads this value, so it is not built
      │     <- 205
-     │   high = shl t1 8               52480, 16 bits, uint32
+     │   high = shl t1 8               52480, 16 bits
      │     nothing reads this value, so it is not built
      │     <- 52480
   21 │     high | low
-     │   t2 = or high low              52532, 16 bits, uint32            var t2: uint32 = (uint32)0xcd34;
+     │   t2 = or high low              52532, 16 bits              var t2: uint32 = (uint32)0xcd34;
      │     known before the run, so the value is written in
      │     <- 52532
-     │   ret t2                                                          return t2;
+     │   ret t2                                                    return t2;
 
 the lines outside every definition
     takes   at most 72 steps
    2 │ print 7 + 3 * 2, 7 - 10, 7 * -3
-     │   t1 =                          13, 4 bits, uint32                var t1: uint32 = (uint32)13;
+     │   t1 = 13                       13, 4 bits                  var t1: uint32 = (uint32)13;
      │     <- 13
-     │   t2 =                          -3, 3 bits, int32                 var t2: int32 = (int32)(-3);
+     │   t2 = -3                       -3, 3 bits                  var t2: int32 = (int32)(-3);
      │     <- -3
-     │   t3 =                          -21, 6 bits, int32                var t3: int32 = (int32)(-21);
+     │   t3 = -21                      -21, 6 bits                 var t3: int32 = (int32)(-21);
      │     <- -21
-     │   print t1 t2 t3                                                  assay_put((int64)t1); assay_gap(); assay_put((int64)t2); assay_gap(); assay_put((int64)t3); assay_end();
+     │   print t1 t2 t3
+     │       assay_put((int64)t1); assay_gap(); assay_put((int64)t2); assay_gap(); assay_put((int64)t3); assay_end();
    3 │ print 17 / 5, 17 mod 5, 1 << 10, 1024 >> 3
-     │   t4 =                          3, 2 bits, uint32                 var t4: uint32 = (uint32)3;
+     │   t4 = 3                        3, 2 bits                   var t4: uint32 = (uint32)3;
      │     <- 3
-     │   t5 =                          2, 2 bits, uint32                 var t5: uint32 = (uint32)2;
+     │   t5 = 2                        2, 2 bits                   var t5: uint32 = (uint32)2;
      │     <- 2
-     │   t6 =                          1024, 11 bits, uint32             var t6: uint32 = (uint32)0x400;
+     │   t6 = 0x400                    1024, 11 bits               var t6: uint32 = (uint32)0x400;
      │     <- 1024
-     │   t7 =                          128, 8 bits, uint32               var t7: uint32 = (uint32)128;
+     │   t7 = 128                      128, 8 bits                 var t7: uint32 = (uint32)128;
      │     <- 128
-     │   print t4 t5 t6 t7                                               assay_put((int64)t4); assay_gap(); assay_put((int64)t5); assay_gap(); assay_put((int64)t6); assay_gap(); assay_put((int64)t7); assay_end();
+     │   print t4 t5 t6 t7
+     │       assay_put((int64)t4); assay_gap(); assay_put((int64)t5); assay_gap(); assay_put((int64)t6); assay_gap(); assay_put((int64)t7); assay_end();
    4 │ print 0xff & 0x0f, 0xf0 | 0x0f, 0xff ^ 0x0f, ~5
-     │   t8 =                          15, 4 bits, uint32                var t8: uint32 = (uint32)15;
+     │   t8 = 15                       15, 4 bits                  var t8: uint32 = (uint32)15;
      │     <- 15
-     │   t9 =                          255, 8 bits, uint32               var t9: uint32 = (uint32)255;
+     │   t9 = 255                      255, 8 bits                 var t9: uint32 = (uint32)255;
      │     <- 255
-     │   t10 =                         240, 8 bits, uint32               var t10: uint32 = (uint32)240;
+     │   t10 = 240                     240, 8 bits                 var t10: uint32 = (uint32)240;
      │     <- 240
-     │   t11 =                         -6, 4 bits, int32                 var t11: int32 = (int32)(-6);
+     │   t11 = -6                      -6, 4 bits                  var t11: int32 = (int32)(-6);
      │     <- -6
-     │   print t8 t9 t10 t11                                             assay_put((int64)t8); assay_gap(); assay_put((int64)t9); assay_gap(); assay_put((int64)t10); assay_gap(); assay_put((int64)t11); assay_end();
+     │   print t8 t9 t10 t11
+     │       assay_put((int64)t8); assay_gap(); assay_put((int64)t9); assay_gap(); assay_put((int64)t10); assay_gap(); assay_put((int64)t11); assay_end();
    5 │ print 300 wrap 8, -1 wrap 8, 300 clamp 0..255, -5 clamp 0..255
-     │   t12 = wrap 0x12c 8            44, 6 bits, uint32                var t12: uint32 = (uint32)44;
+     │   t12 = wrap 0x12c 8            44, 6 bits                  var t12: uint32 = (uint32)44;
      │     known before the run, so the value is written in
      │     <- 44
-     │   t13 = wrap -1 8               255, 8 bits, uint32               var t13: uint32 = (uint32)255;
+     │   t13 = wrap -1 8               255, 8 bits                 var t13: uint32 = (uint32)255;
      │     known before the run, so the value is written in
      │     <- 255
-     │   t14 = clamp 0x12c 0..255      255, 8 bits, uint32               var t14: uint32 = (uint32)255;
+     │   t14 = clamp 0x12c 0..255      255, 8 bits                 var t14: uint32 = (uint32)255;
      │     known before the run, so the value is written in
      │     <- 255
-     │   t15 = clamp -5 0..255         0, 1 bits, uint32                 var t15: uint32 = (uint32)0;
+     │   t15 = clamp -5 0..255         0, 1 bit                    var t15: uint32 = (uint32)0;
      │     known before the run, so the value is written in
      │     <- 0
-     │   print t12 t13 t14 t15                                           assay_put((int64)t12); assay_gap(); assay_put((int64)t13); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t15); assay_end();
+     │   print t12 t13 t14 t15
+     │       assay_put((int64)t12); assay_gap(); assay_put((int64)t13); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t15); assay_end();
    6 │ print 2 < 3, 3 <= 3, 4 > 5, 5 >= 6, 7 = 7, 7 /= 7
-     │   t16 = lt 2 3                  yes                               var t16: bool = true;
+     │   t16 = lt 2 3                  yes                         var t16: bool = true;
      │     known before the run, so the value is written in
      │     <- yes
-     │   t17 = le 3 3                  yes                               var t17: bool = true;
+     │   t17 = le 3 3                  yes                         var t17: bool = true;
      │     known before the run, so the value is written in
      │     <- yes
-     │   t18 = gt 4 5                  no                                var t18: bool = false;
+     │   t18 = gt 4 5                  no                          var t18: bool = false;
      │     known before the run, so the value is written in
      │     <- no
-     │   t19 = ge 5 6                  no                                var t19: bool = false;
+     │   t19 = ge 5 6                  no                          var t19: bool = false;
      │     known before the run, so the value is written in
      │     <- no
-     │   t20 = eq 7 7                  yes                               var t20: bool = true;
+     │   t20 = eq 7 7                  yes                         var t20: bool = true;
      │     known before the run, so the value is written in
      │     <- yes
-     │   t21 = ne 7 7                  no                                var t21: bool = false;
+     │   t21 = ne 7 7                  no                          var t21: bool = false;
      │     known before the run, so the value is written in
      │     <- no
-     │   print t16 t17 t18 t19 t20 t21                                    assay_put_truth(t16); assay_gap(); assay_put_truth(t17); assay_gap(); assay_put_truth(t18); assay_gap(); assay_put_truth(t19); assay_gap(); assay_put_truth(t20); assay_gap(); assay_put_truth(t21); assay_end();
+     │   print t16 t17 t18 t19 t20 t21
+     │       assay_put_truth(t16); assay_gap(); assay_put_truth(t17); assay_gap(); assay_put_truth(t18); assay_gap(); assay_put_truth(t19); assay_gap(); assay_put_truth(t20); assay_gap(); assay_put_truth(t21); assay_end();
    7 │ print 1 < 2 and 2 < 3, 1 > 2 or 2 > 3, not 1 > 2
      │   t23 = lt 1 2                  yes
      │     <- yes
-     │   t22 = t23                     yes                               t22 = true;
+     │   t22 = t23                     yes                         t22 = true;
      │     known before the run, so the value is written in
      │     <- yes
      │   if t22                        always
      │     the test always holds, so no branch is built
      │     t24 = lt 2 3                yes
      │       <- yes
-     │     t22 = t24                   yes                               t22 = true;
+     │     t22 = t24                   yes                         t22 = true;
      │       known before the run, so the value is written in
      │       <- yes
      │   end
      │   t26 = gt 1 2                  no
      │     <- no
-     │   t25 = t26                     no                                t25 = false;
+     │   t25 = t26                     no                          t25 = false;
      │     known before the run, so the value is written in
      │     <- no
      │   t27 = lnot t25                yes
@@ -160,53 +165,62 @@ the lines outside every definition
      │     the test always holds, so no branch is built
      │     t28 = gt 2 3                no
      │       <- no
-     │     t25 = t28                   no                                t25 = false;
+     │     t25 = t28                   no                          t25 = false;
      │       known before the run, so the value is written in
      │       <- no
      │   end
      │   t29 = gt 1 2                  no
      │     <- no
-     │   t30 = lnot t29                yes                               var t30: bool = true;
+     │   t30 = lnot t29                yes                         var t30: bool = true;
      │     known before the run, so the value is written in
      │     <- yes
-     │   print t22 t25 t30                                               assay_put_truth(t22); assay_gap(); assay_put_truth(t25); assay_gap(); assay_put_truth(t30); assay_end();
+     │   print t22 t25 t30
+     │       assay_put_truth(t22); assay_gap(); assay_put_truth(t25); assay_gap(); assay_put_truth(t30); assay_end();
    8 │ print 10.0.0.1, 0b1010, 0x1_0000, 20 bytes
-     │   t31 =                         167772161, 28 bits, uint32        var t31: uint32 = (uint32)0xa000001;
+     │   t31 = 0xa000001               167772161, 28 bits
+     │       var t31: uint32 = (uint32)0xa000001;
      │     <- 167772161
-     │   t32 =                         10, 4 bits, uint32                var t32: uint32 = (uint32)10;
+     │   t32 = 10                      10, 4 bits                  var t32: uint32 = (uint32)10;
      │     <- 10
-     │   t33 =                         65536, 17 bits, uint32            var t33: uint32 = (uint32)0x10000;
+     │   t33 = 0x10000                 65536, 17 bits
+     │       var t33: uint32 = (uint32)0x10000;
      │     <- 65536
-     │   t34 =                         160, 8 bits, uint32               var t34: uint32 = (uint32)160;
+     │   t34 = 160                     160, 8 bits                 var t34: uint32 = (uint32)160;
      │     <- 160
-     │   print t31 t32 t33 t34                                           assay_put((int64)t31); assay_gap(); assay_put((int64)t32); assay_gap(); assay_put((int64)t33); assay_gap(); assay_put((int64)t34); assay_end();
+     │   print t31 t32 t33 t34
+     │       assay_put((int64)t31); assay_gap(); assay_put((int64)t32); assay_gap(); assay_put((int64)t33); assay_gap(); assay_put((int64)t34); assay_end();
   12 │ print half(mtu)
-     │   t35 =                         12000, 14 bits, uint32            var t35: uint32 = (uint32)0x2ee0;
+     │   t35 = 0x2ee0                  12000, 14 bits              var t35: uint32 = (uint32)0x2ee0;
      │     <- 12000
-     │   t36 = call half t35           6000, 13 bits, uint32             var t36: uint32 = half_1(t35);
+     │   t36 = call half t35           6000, 13 bits               var t36: uint32 = half_1(t35);
      │     <- 6000
-     │   print t36                                                       assay_put((int64)t36); assay_end();
+     │   print t36
+     │       assay_put((int64)t36); assay_end();
   16 │ print double(100), double(100000), double(-7)
-     │   t37 =                         100, 7 bits, uint32               var t37: uint32 = (uint32)100;
+     │   t37 = 100                     100, 7 bits                 var t37: uint32 = (uint32)100;
      │     <- 100
-     │   t38 = call double t37         200, 8 bits, uint32               var t38: uint32 = double_2(t37);
+     │   t38 = call double t37         200, 8 bits                 var t38: uint32 = double_2(t37);
      │     <- 200
-     │   t39 =                         100000, 17 bits, uint32           var t39: uint32 = (uint32)0x186a0;
+     │   t39 = 0x186a0                 100000, 17 bits
+     │       var t39: uint32 = (uint32)0x186a0;
      │     <- 100000
-     │   t40 = call double t39         200000, 18 bits, uint32           var t40: uint32 = double_3(t39);
+     │   t40 = call double t39         200000, 18 bits             var t40: uint32 = double_3(t39);
      │     <- 200000
-     │   t41 =                         -7, 4 bits, int32                 var t41: int32 = (int32)(-7);
+     │   t41 = -7                      -7, 4 bits                  var t41: int32 = (int32)(-7);
      │     <- -7
-     │   t42 = call double t41         -14, 5 bits, int32                var t42: int32 = double_4(t41);
+     │   t42 = call double t41         -14, 5 bits                 var t42: int32 = double_4(t41);
      │     <- -14
-     │   print t38 t40 t42                                               assay_put((int64)t38); assay_gap(); assay_put((int64)t40); assay_gap(); assay_put((int64)t42); assay_end();
+     │   print t38 t40 t42
+     │       assay_put((int64)t38); assay_gap(); assay_put((int64)t40); assay_gap(); assay_put((int64)t42); assay_end();
   22 │ print mix(0x1234, 0xabcd)
-     │   t43 =                         4660, 13 bits, uint32             var t43: uint32 = (uint32)0x1234;
+     │   t43 = 0x1234                  4660, 13 bits               var t43: uint32 = (uint32)0x1234;
      │     <- 4660
-     │   t44 =                         43981, 16 bits, uint32            var t44: uint32 = (uint32)0xabcd;
+     │   t44 = 0xabcd                  43981, 16 bits              var t44: uint32 = (uint32)0xabcd;
      │     <- 43981
-     │   t45 = call mix t43 t44        52532, 16 bits, uint32            var t45: uint32 = mix_5(t43, t44);
+     │   t45 = call mix t43 t44        52532, 16 bits
+     │       var t45: uint32 = mix_5(t43, t44);
      │     <- 52532
-     │   print t45                                                       assay_put((int64)t45); assay_end();
+     │   print t45
+     │       assay_put((int64)t45); assay_end();
 
 6 definitions, 0 checks proven, 0 tested when run, 2 steps settled before the run
