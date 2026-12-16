@@ -99,12 +99,17 @@ fn cli_tests() {
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
   cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
   cli("dump", "assay -d examples/mandelbrot.as", "0", "CallFn");
-  cli("values_where", "assay tests/errors/where_values.as", "1", "│  │  │ │   │ │  5");
+  cli("values_where", "assay tests/errors/where_values.as", "1", "x is 9 and hi is 5");
   cli("values_where_call", "assay tests/errors/where_values.as", "1", "------ called here");
-  cli("values_gives", "assay tests/errors/gives_values.as", "1", "│   │  │  4");
-  cli("values_gives_check", "assay tests/errors/gives_broken.as", "1", "│ │ 10");
-  cli("values_check", "assay tests/errors/check_values.as", "1", "│         │   │  │         14");
-  cli("values_check_all_row", "assay tests/errors/check_all_values.as", "1", "│ │ │ │    false");
+  cli("values_gives", "assay tests/errors/gives_values.as", "1", "len(r) is 2 and width is 4");
+  cli("values_gives_check", "assay tests/errors/gives_broken.as", "1", "r is 5 and n is 5");
+  cli(
+    "values_check",
+    "assay tests/errors/check_values.as",
+    "1",
+    "triple(4) + 1 is 13 and triple(5) - 1 is 14"
+  );
+  cli("values_check_all_row", "assay tests/errors/check_all_values.as", "1", "a - b is -1");
   cli("fuel", "assay --fuel 1000 -e 'for {{ }'", "1", "out of fuel");
   cli(
     "fuel_repeat",
@@ -467,7 +472,7 @@ fn project() {
   failure("check_any", "the check pass called size(nil) before the program started");
   failure("check_claim", "check_claim.as:4:7: error: this check does not hold");
   failure("check_function", "index 0 is out of range (it is empty)");
-  failure("check_property", "this check does not hold for a = 0, b = 1");
+  failure("check_property", "this check does not hold when a is less than b");
   failure("condition", "a condition must be true or false, not 3");
   failure("constant", "cannot assign to 'limit': define it with var to change it");
   failure("fault_not_caught", "index 2 is out of range (0 to 1)");
@@ -527,8 +532,34 @@ fn project() {
   failure("check_values", "check_values.as:5:7: error: this check does not hold");
   failure(
     "check_all_values",
-    "check_all_values.as:3:29: error: this check does not hold for a = -1, b = 0"
+    "check_all_values.as:3:29: error: this check does not hold for a = 0, b = 1"
   );
+  failure(
+    "ledger_same",
+    "ledger_same.as:14:14: error: transfer breaks its gives test when from and to are equal"
+  );
+  cli(
+    "ledger_same_sentence",
+    "assay tests/errors/ledger_same.as",
+    "1",
+    "total(r) is 2 and total(b) is 1"
+  );
+  cli(
+    "ledger_same_call",
+    "assay tests/errors/ledger_same.as",
+    "1",
+    "the check pass called transfer([\"a\": 1], \"a\", \"a\", 1)"
+  );
+  failure("why_zero", "why_zero.as:4:14: error: bump breaks its gives test when n is 0");
+  failure("why_empty", "count_up breaks its gives test when xs is empty");
+  failure("why_false", "negate breaks its gives test when on is false");
+  failure("why_nil", "size breaks its gives test when text is nil");
+  failure("why_negative", "magnitude breaks its gives test when n is negative");
+  failure("why_less", "span breaks its gives test when hi is less than lo");
+  failure("why_none", "why_none.as:4:14: error: the result of total breaks r > 0");
+  cli("why_none_call", "assay tests/errors/why_none.as", "1", "the check pass called total(0, 0)");
+  failure("why_call", "why_call.as:6:14: error: the result of keep breaks positive(r)");
+  cli("why_call_values", "assay tests/errors/why_call.as", "1", "r is 0 and positive(r) is false");
   failure("where_condition", "a condition must be true or false, not number");
   failure("fn_untyped", "the function 'add' needs a type for its parameter 'a', which may be any");
   failure("check_literal_number", "index 0 is out of range (it is empty)");
