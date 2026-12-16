@@ -73,8 +73,17 @@ export struct Inst {
   trips_hi: Vec<int64>;
   target: Vec<int32>;
   gains: Vec<Gain>;
+  passes: Vec<PassFact>;
   result: AVal;
   cost: int64;
+}
+
+// what a slot holds at the start of one pass of a loop that was solved pass by pass
+export struct PassFact {
+  head: int32;
+  slot: int32;
+  pass: int32;
+  d: Desc;
 }
 
 struct Told {
@@ -83,12 +92,14 @@ struct Told {
 }
 
 // how far one pass of a loop can move a name that only gains or loses from where it began
+// inner is set when the bounds are those of one pass of a loop inside the loop that found them
 export struct Gain {
   head: int32;
   slot: int32;
   first: Desc;
   down: int64;
   up: int64;
+  inner: bool;
 }
 
 export struct Facts {
@@ -120,10 +131,14 @@ struct Run {
   tracked: bool*;
   gain_lo: int64*;
   gain_hi: int64*;
+  raw_lo: int64*;
+  raw_hi: int64*;
+  most: int64*;
   scale: int64;
 }
 
 const UNROLL_BUDGET: int64 = 2000000;
+const PASSES_KEPT: int64 = 64;
 const COST_MOST: int64 = 4000000000000000000;
 
 fn none() -> AVal {
@@ -1104,6 +1119,12 @@ fn note_gain(r: Run*, s: State*, i: int32) {
   if (up > r->gain_hi[i]) {
     r->gain_hi[i] = up;
   }
+  if (e.lo == NEG || e.lo < r->raw_lo[i]) {
+    r->raw_lo[i] = e.lo;
+  }
+  if (e.hi == POS || e.hi > r->raw_hi[i]) {
+    r->raw_hi[i] = e.hi;
+  }
 }
 
 // the slots a loop carries from pass to pass that only gain or found false when another changes
@@ -1144,7 +1165,56 @@ fn keep_gain(inst: Inst*, head: int32, slot: int32, first: Desc, down: int64, up
   g.first = first;
   g.down = down;
   g.up = up;
+  g.inner = false;
   inst->gains.push(g);
+}
+
+// how many times a step inside the loop at `head` can run in one pass of that loop
+fn runs_in_pass(r: Run*, head: int32, i: int32) -> int64 {
+  var times: int64 = 1;
+  for h in head + 1..i {
+    var st: Step* = step_at(r, h);
+    if (is_loop(st->op) && st->aux > i) {
+      times = if (r->most[h] == POS) { POS } else { sat_mul(times, r->most[h]) };
+    }
+  }
+  return times;
+}
+
+// keeps for each loop inside the loop at `head` how far one of its passes moves each tracked slot
+fn keep_inner(r: Run*, head: int32) {
+  var end: int32 = step_at(r, head)->aux;
+  for m in head + 1..end {
+    if (!is_loop(step_at(r, m)->op)) {
+      continue;
+    }
+    for slot in 0..r->f->slots.len {
+      var down: int64 = 0;
+      var up: int64 = 0;
+      var moved: bool = false;
+      for i in m + 1..step_at(r, m)->aux {
+        if (step_at(r, i)->dst == slot && r->tracked[slot]) {
+          var times: int64 = runs_in_pass(r, m, i);
+          down = bound_plus(down, bound_times(times, r->raw_lo[i]));
+          up = bound_plus(up, bound_times(times, r->raw_hi[i]));
+          moved = true;
+        }
+      }
+      if (moved) {
+        keep_gain(r->inst, m, slot, d_none(), down, up);
+        r->inst->gains.data[gain_at(r->inst, m, slot)].inner = true;
+      }
+    }
+  }
+}
+
+fn gain_at(inst: Inst*, head: int32, slot: int32) -> int32 {
+  for i in 0..inst->gains.len {
+    if (inst->gains.data[i].head == head && inst->gains.data[i].slot == slot) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 // the range a tracked slot can reach in `most` passes from the gains its steps recorded
@@ -1194,6 +1264,9 @@ fn gain_invariant(
   r->tracked = tracked;
   r->gain_lo = (int64*)grab_zero(steps, sizeof(int64));
   r->gain_hi = (int64*)grab_zero(steps, sizeof(int64));
+  r->raw_lo = (int64*)grab_zero(steps, sizeof(int64));
+  r->raw_hi = (int64*)grab_zero(steps, sizeof(int64));
+  r->most = (int64*)grab_zero(steps, sizeof(int64));
   r->record = false;
   r->scale = 1;
   var stable: bool = false;
@@ -1222,8 +1295,14 @@ fn gain_invariant(
       clip[slot] = top.vals[slot];
     }
   }
+  if (*found && saved.record) {
+    keep_inner(r, head);
+  }
   free(r->gain_lo);
   free(r->gain_hi);
+  free(r->raw_lo);
+  free(r->raw_hi);
+  free(r->most);
   free(tracked);
   *r = saved;
   if (*found) {
@@ -1234,6 +1313,46 @@ fn gain_invariant(
   return top;
 }
 
+// true when a step inside the loop at `head` writes the slot
+fn loop_writes(r: Run*, head: int32, slot: int32) -> bool {
+  for i in head + 1..step_at(r, head)->aux {
+    if (step_at(r, i)->dst == slot) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// keeps what each name the loop writes holds when pass `pass` starts for the proof build
+fn keep_pass(r: Run*, s: State*, head: int32, pass: int64, most: int64) {
+  if (!r->record || s->dead || most > PASSES_KEPT) {
+    return;
+  }
+  for slot in 0..s->n {
+    var named: bool = r->f->slots.data[slot].name >= 0 && s->vals[slot].kind == V_NUM;
+    if (!named || !loop_writes(r, head, slot)) {
+      continue;
+    }
+    var at: int32 = -1;
+    for i in 0..r->inst->passes.len {
+      var pf: PassFact* = &r->inst->passes.data[i];
+      if (pf->head == head && pf->slot == slot && (int64)pf->pass == pass) {
+        at = i;
+      }
+    }
+    if (at >= 0) {
+      r->inst->passes.data[at].d = d_join(r->inst->passes.data[at].d, s->vals[slot].d);
+      continue;
+    }
+    var fresh: PassFact;
+    fresh.head = head;
+    fresh.slot = slot;
+    fresh.pass = (int32)pass;
+    fresh.d = s->vals[slot].d;
+    r->inst->passes.push(fresh);
+  }
+}
+
 // runs the body once for each pass which is exact when the count of passes is small
 fn unroll(r: Run*, s: State*, head: int32, least: int64, most: int64) -> int64 {
   var end: int32 = step_at(r, head)->aux;
@@ -1241,6 +1360,7 @@ fn unroll(r: Run*, s: State*, head: int32, least: int64, most: int64) -> int64 {
   out.dead = least > 0;
   var cost: int64 = 0;
   var k: int64 = 0;
+  keep_pass(r, s, head, 0, most);
   while (k < most && !s->dead) {
     bind_loop(r, s, head);
     var body: int64 = run_block(r, s, head + 1, end, 0);
@@ -1248,6 +1368,7 @@ fn unroll(r: Run*, s: State*, head: int32, least: int64, most: int64) -> int64 {
       cost = body;
     }
     k = k + 1;
+    keep_pass(r, s, head, k, most);
     if (k >= least) {
       var copy: State = state_copy(s);
       state_join(&out, &copy);
@@ -1274,6 +1395,9 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   var least: int64 = 0;
   var most: int64 = 0;
   trips(r, s, head, &least, &most);
+  if (r->most != 0 && (most == POS || most > r->most[head])) {
+    r->most[head] = most;
+  }
   if (r->record) {
     r->inst->trips_lo.data[head] = least;
     r->inst->trips_hi.data[head] = most;
@@ -1632,6 +1756,9 @@ fn analyse(
   r.tracked = 0;
   r.gain_lo = 0;
   r.gain_hi = 0;
+  r.raw_lo = 0;
+  r.raw_hi = 0;
+  r.most = 0;
   r.scale = 1;
   var s: State = state_new(f->slots.len);
   for i in 0..f->params.len {

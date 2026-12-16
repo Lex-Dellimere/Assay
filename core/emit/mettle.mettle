@@ -110,6 +110,15 @@ fn cf(e: Emit*, i: int32) -> string {
   return made_name(e->prog, e->f, "f{i}");
 }
 
+fn cb(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "b{i}");
+}
+
+// the name that holds what a slot held when the loop at `i` began
+fn centry(e: Emit*, i: int32, slot: int32) -> string {
+  return made_name(e->prog, e->f, "e{i}_{slot}");
+}
+
 fn crows(e: Emit*, i: int32) -> string {
   return made_name(e->prog, e->f, "rows{i}");
 }
@@ -939,6 +948,26 @@ fn passes(e: Emit*, head: int32) -> string {
   return "({ci(e, head)} / {if (bytes) { st->kb / 8 } else { st->kb }})";
 }
 
+// for a loop the facts solved pass by pass what the slot holds at the start of each pass
+// with `most` set to the last pass kept
+fn pass_tests(e: Emit*, head: int32, slot: int32, most: int32*) -> string {
+  var out: string = "";
+  var count: string = passes(e, head);
+  for k in 0..e->inst->passes.len {
+    var pf: PassFact = e->inst->passes.data[k];
+    var test: string = range_test(slot_code(e, slot), pf.d);
+    if (pf.head != head || pf.slot != slot || test.length == 0) {
+      continue;
+    }
+    var one: string = "({count} != {pf.pass} || ({test}))";
+    out = if (out.length == 0) { one } else { "{out} && {one}" };
+    if (pf.pass > *most) {
+      *most = pf.pass;
+    }
+  }
+  return out;
+}
+
 // what holds at the top of every pass of a loop for the prover
 fn invariant(e: Emit*, head: int32) {
   if (!e->prove) {
@@ -946,6 +975,7 @@ fn invariant(e: Emit*, head: int32) {
   }
   var st: Step* = &e->f->steps.data[head];
   var counter: string = if (st->op == OP_REPEAT) { cr(e, head) } else { ci(e, head) };
+  var bounded: bool = false;
   var all: string = "{counter} >= 0";
   if (st->op == OP_FOR) {
     all = "{counter} >= {cf(e, head)}";
@@ -971,26 +1001,84 @@ fn invariant(e: Emit*, head: int32) {
     var test: string = range_test(name, v.d);
     for g in 0..e->inst->gains.len {
       var gain: Gain = e->inst->gains.data[g];
-      if (gain.head == head && gain.slot == slot && d_bounded(gain.first)) {
-        var count: string = passes(e, head);
+      var mine: bool = gain.head == head && gain.slot == slot;
+      var count: string = passes(e, head);
+      if (mine && gain.inner && gain.down != NEG && gain.up != POS) {
+        var from: string = centry(e, head, slot);
+        test = "{name} >= {from} + {count} * ({gain.down}) && {name} <= {from} + {count} * {gain.up}";
+        bounded = true;
+      } else if (mine && !gain.inner && d_bounded(gain.first)) {
         var low: string = "{name} >= {literal(gain.first.lo, "int64")} + {count} * ({gain.down})";
         var high: string = "{name} <= {literal(gain.first.hi, "int64")} + {count} * {gain.up}";
         test = "{low} && {high}";
       }
     }
+    var last: int32 = -1;
+    var each: string = pass_tests(e, head, slot, &last);
+    if (each.length > 0) {
+      test = "{passes(e, head)} <= {last} && {each}";
+    }
     if (test.length > 0) {
       all = "{all} && {test}";
     }
+  }
+  if (bounded && st->op == OP_FOR) {
+    all = "({counter} <= {cn(e, head)} + 1 || {counter} == {cf(e, head)}) && {all}";
+  } else if (bounded && st->op == OP_REPEAT) {
+    all = "({counter} <= {repeat_count(e, head)} || {counter} == 0) && {all}";
   }
   line(e, "invariant({all});");
   e->proofs = e->proofs + 1;
 }
 
+// true when a step inside the loop at `head` writes the slot
+fn written_in(e: Emit*, head: int32, slot: int32) -> bool {
+  if (slot < 0) {
+    return false;
+  }
+  for i in head + 1..e->f->steps.data[head].aux {
+    if (e->f->steps.data[i].dst == slot) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// the count of a repeat as the build reads it
+fn repeat_count(e: Emit*, head: int32) -> string {
+  var st: Step* = &e->f->steps.data[head];
+  if (written_in(e, head, st->a)) {
+    return cn(e, head);
+  }
+  return operand(e, st->a, st->ka, "int64");
+}
+
+// in a proof build keeps what each slot held at the start of a loop that is inside the loop
+// whose passes bound it so the invariant of the inner loop can count from there
+fn entry_values(e: Emit*, head: int32) {
+  if (!e->prove) {
+    return;
+  }
+  for g in 0..e->inst->gains.len {
+    var gain: Gain = e->inst->gains.data[g];
+    if (gain.head == head && gain.inner && gain.down != NEG && gain.up != POS) {
+      var from: string = centry(e, head, gain.slot);
+      line(e, "var {from}: int64 = {slot_code(e, gain.slot)};");
+    }
+  }
+}
+
+// a loop reads its count and its bits once before the first pass
 fn loop_head(e: Emit*, i: int32) {
   var st: Step* = &e->f->steps.data[i];
+  entry_values(e, i);
   if (st->op == OP_REPEAT) {
     line(e, "var {cr(e, i)}: int64 = 0;");
     var count: string = operand(e, st->a, st->ka, "int64");
+    if (written_in(e, i, st->a)) {
+      line(e, "var {cn(e, i)}: int64 = {count};");
+      count = cn(e, i);
+    }
     keep(e, i, "while ({cr(e, i)} < {count}) {{");
     e->depth = e->depth + 1;
     invariant(e, i);
@@ -1017,6 +1105,10 @@ fn loop_head(e: Emit*, i: int32) {
     return;
   }
   var bits: string = slot_code(e, st->a);
+  if (written_in(e, i, st->a)) {
+    line(e, "var {cb(e, i)}: AssayBits = {bits};");
+    bits = cb(e, i);
+  }
   var p: string = "{bits}.p";
   line(e, "var {ci(e, i)}: int64 = 0;");
   if (st->kb % 8 == 0 && st->kb <= 56) {
@@ -1381,25 +1473,35 @@ fn want(e: Emit*, id: int32) {
   mark_calls(e, id);
 }
 
+// true when a built step binds a parameter that holds bits again
+fn rebinds_bits(e: Emit*, p: int32) -> bool {
+  var slot: int32 = e->f->params.data[p];
+  if (e->inst->hull.data[slot].kind != V_BITS) {
+    return false;
+  }
+  for i in 0..e->limit {
+    if (e->f->steps.data[i].dst == slot && e->live[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// the name a parameter has in the signature which differs when the body binds its bits again
+// since mettle warns about a write to its own copy of a struct the caller gave
+fn param_name(e: Emit*, p: int32) -> string {
+  if (rebinds_bits(e, p)) {
+    return made_name(e->prog, e->f, "given{p}");
+  }
+  return slot_code(e, e->f->params.data[p]);
+}
+
 fn function(e: Emit*, id: int32) {
   e->id = id;
   e->inst = e->fx->insts.data[id];
   e->f = e->prog->funcs.data[e->inst->func];
-  var params: string = "";
-  for p in 0..e->f->params.len {
-    var one: string = "{slot_code(e, e->f->params.data[p])}: {param_type(e, e->inst, p)}";
-    params = if (p == 0) { one } else { "{params}, {one}" };
-  }
   var is_main: bool = e->inst->func == e->prog->main;
   var is_entry: bool = e->fx->entry.data[e->inst->func] == id;
-  var head: string = if (is_entry && !e->inner) { "export fn" } else { "fn" };
-  var small: bool = e->f->steps.len <= 96 && !is_main;
-  if (small) {
-    head = "@inline {head}";
-  }
-  var name: string = if (e->inner) { "{inst_name(e, id)}_in" } else { inst_name(e, id) };
-  line(e, "{head} {name}({params}) -> {result_type(e, e->inst)} {{");
-  e->depth = 1;
   e->limit = e->f->steps.len;
   var guard: int32 = 0;
   for i in 0..e->f->steps.len {
@@ -1413,6 +1515,24 @@ fn function(e: Emit*, id: int32) {
   e->chain = (bool*)grab_zero((int64)e->f->steps.len + 1, sizeof(bool));
   e->opened = 0;
   find_live(e);
+  var params: string = "";
+  for p in 0..e->f->params.len {
+    var one: string = "{param_name(e, p)}: {param_type(e, e->inst, p)}";
+    params = if (p == 0) { one } else { "{params}, {one}" };
+  }
+  var head: string = if (is_entry && !e->inner) { "export fn" } else { "fn" };
+  var small: bool = e->f->steps.len <= 96 && !is_main;
+  if (small) {
+    head = "@inline {head}";
+  }
+  var name: string = if (e->inner) { "{inst_name(e, id)}_in" } else { inst_name(e, id) };
+  line(e, "{head} {name}({params}) -> {result_type(e, e->inst)} {{");
+  e->depth = 1;
+  for p in 0..e->f->params.len {
+    if (rebinds_bits(e, p)) {
+      line(e, "var {slot_code(e, e->f->params.data[p])}: AssayBits = {param_name(e, p)};");
+    }
+  }
   if (e->prove) {
     proof_guards(e);
   }
