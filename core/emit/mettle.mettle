@@ -817,6 +817,16 @@ fn proof_guards(e: Emit*) {
   }
 }
 
+// an exported definition refuses a run of bits whose length is below 0 or a part of a byte
+fn whole_bytes_guard(e: Emit*) {
+  for p in 0..e->f->params.len {
+    if (e->inst->given.data[p].kind == V_BITS) {
+      var n: string = "{slot_code(e, e->f->params.data[p])}.n";
+      line(e, "if ({n} < 0 || ({n} & 7) != 0) {{ assay_fail({e->f->line}); }");
+    }
+  }
+}
+
 // the passes a loop has made so far, as an expression of its counter
 fn passes(e: Emit*, head: int32) -> string {
   var st: Step* = &e->f->steps.data[head];
@@ -1245,6 +1255,9 @@ fn function(e: Emit*, id: int32) {
   find_live(e);
   if (e->prove) {
     proof_guards(e);
+  }
+  if (is_entry && !e->inner && !e->prove) {
+    whole_bytes_guard(e);
   }
   declare_slots(e);
   block(e, 0, e->limit);
