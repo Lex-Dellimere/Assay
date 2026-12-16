@@ -321,7 +321,7 @@ fn fault_text(t: Typing*, fault: LayoutFault) -> string {
     return "the field '{name}' of {owner} must hold items that are whole bytes of a fixed size";
   }
   if (fault.kind == FAULT_DEEP) {
-    return "{owner} holds records nested more than 9 deep";
+    return "{owner} holds records nested more than 64 deep";
   }
   var wide: string = type_text(t->prog, f.guard);
   return "{owner} holds {wide} {name}, so say big or little after its braces";

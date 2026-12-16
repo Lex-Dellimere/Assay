@@ -8,8 +8,6 @@ import "calc";
 import "heap";
 import "value";
 
-const MAX_FRAMES: int32 = 10;
-
 // What a decode came to: a value, a number that its type cannot hold, or bytes that end before
 // a size says.
 export const WIRE_OK: int32 = 0;
@@ -133,7 +131,7 @@ fn encode_step(e: Encoder*, s: Step, frames: Value*, depth: int32*, base: int32)
 // Writes the value `v`, of the type of the layout, from byte `at`. The bytes that it leaves
 // unwritten stay 0. A `marks` that is not 0 gets the byte of each step.
 fn encode_run(e: Encoder*, lay: Layout, v: Value, at: int32, marks: int32*) {
-  var frames: Value[10];
+  var frames: Value[65];
   var depth = 0;
   var base: int32 = at;
   frames[0] = v;
@@ -198,8 +196,8 @@ struct Decoder {
   heap: Heap*;
   data: uint8*;
   len: int32;
-  props: Value*[10];
-  shapes: int32[10];
+  props: Value*[65];
+  shapes: int32[65];
   depth: int32;
   end: int32;
   result: Value;

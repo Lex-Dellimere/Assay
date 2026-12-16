@@ -409,7 +409,7 @@ fn project() {
   failure("type_test", "type_test.as:5:5: error: 'n' of half must be even, not 3");
   failure("type_kind", "'n' of next must be nat, not \"one\"");
   failure("type_loop", "the type 'a' is defined by itself");
-  failure("deep_layout", "r9 holds records nested more than 9 deep");
+  failure("deep_layout", "r64 holds records nested more than 64 deep");
   failure("type_inside", "a type must stand at the top level of a file");
   failure("suggest_member", "math has no pub 'flor', did you mean 'floor'?");
   failure("suggest_method", "array has no property 'psuh', did you mean 'push'?");

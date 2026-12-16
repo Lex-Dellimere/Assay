@@ -83,9 +83,63 @@ type r5 = { b: r4 } big
 type r6 = { b: r5 } big
 type r7 = { b: r6 } big
 type r8 = { b: r7 } big
+type r9 = { b: r8 } big
+type r10 = { b: r9 } big
+type r11 = { b: r10 } big
+type r12 = { b: r11 } big
+type r13 = { b: r12 } big
+type r14 = { b: r13 } big
+type r15 = { b: r14 } big
+type r16 = { b: r15 } big
+type r17 = { b: r16 } big
+type r18 = { b: r17 } big
+type r19 = { b: r18 } big
+type r20 = { b: r19 } big
+type r21 = { b: r20 } big
+type r22 = { b: r21 } big
+type r23 = { b: r22 } big
+type r24 = { b: r23 } big
+type r25 = { b: r24 } big
+type r26 = { b: r25 } big
+type r27 = { b: r26 } big
+type r28 = { b: r27 } big
+type r29 = { b: r28 } big
+type r30 = { b: r29 } big
+type r31 = { b: r30 } big
+type r32 = { b: r31 } big
+type r33 = { b: r32 } big
+type r34 = { b: r33 } big
+type r35 = { b: r34 } big
+type r36 = { b: r35 } big
+type r37 = { b: r36 } big
+type r38 = { b: r37 } big
+type r39 = { b: r38 } big
+type r40 = { b: r39 } big
+type r41 = { b: r40 } big
+type r42 = { b: r41 } big
+type r43 = { b: r42 } big
+type r44 = { b: r43 } big
+type r45 = { b: r44 } big
+type r46 = { b: r45 } big
+type r47 = { b: r46 } big
+type r48 = { b: r47 } big
+type r49 = { b: r48 } big
+type r50 = { b: r49 } big
+type r51 = { b: r50 } big
+type r52 = { b: r51 } big
+type r53 = { b: r52 } big
+type r54 = { b: r53 } big
+type r55 = { b: r54 } big
+type r56 = { b: r55 } big
+type r57 = { b: r56 } big
+type r58 = { b: r57 } big
+type r59 = { b: r58 } big
+type r60 = { b: r59 } big
+type r61 = { b: r60 } big
+type r62 = { b: r61 } big
+type r63 = { b: r62 } big
 
-assert(r8.size == 1, "expected the size of a deep layout")
-let v = r8 {
-    b: r7 { b: r6 { b: r5 { b: r4 { b: r3 { b: r2 { b: r1 { b: r0 { a: 7 } } } } } } } }
-}
-assert(r8.decode(r8.encode(v)) == v, "expected a deep layout to round trip")
+assert(r63.size == 1, "expected the size of a deep layout")
+let v = r63.decode("\x07")
+assert(r63.encode(v) == "\x07", "expected a deep layout to encode")
+assert(r63.decode(r63.encode(v)) == v, "expected a deep layout to round trip")

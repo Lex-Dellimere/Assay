@@ -7,7 +7,7 @@ import "../common/vec";
 import "../runtime/shape";
 import "../runtime/value";
 
-const MAX_NEST: int32 = 9;
+const MAX_NEST: int32 = 64;
 
 const SIGNED: int32 = 1;
 const FLOAT: int32 = 2;
