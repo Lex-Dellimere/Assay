@@ -409,6 +409,7 @@ fn project() {
   failure("assert_failed", "error: Expected 2 to equal 3");
   failure("assign_call", "cannot assign to this expression");
   failure("bad_argument", "string.repeat: argument 1 must be a whole number, not string");
+  failure("math_is_nan_text", "math.is_nan: argument 1 must be a number, not string");
   failure("compare_function", "cannot compare function and number");
   failure("hex_empty", "hex_empty.as:1:7: error: this literal has no digits");
   failure("hex_long", "hex_long.as:1:7: error: this literal does not fit in 32 bits");

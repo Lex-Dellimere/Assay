@@ -28,7 +28,19 @@ assert(
 assert(near(math.asin(1), math.pi / 2) and near(math.acos(1), 0), "Expected asin and acos")
 assert(near(math.atan2(1, -1), 3 * math.pi / 4), "Expected atan2 to use both signs")
 assert(math.inf > 1e308 and -math.inf < -1e308, "Expected infinity")
-assert(math.is_nan(math.nan) and not math.is_nan(1) and not math.is_nan("x"), "Expected is_nan")
+assert(math.is_nan(math.nan) and not math.is_nan(1), "Expected is_nan")
+assert(math.pow(5, 0) == 1 and math.pow(math.nan, 0) == 1, "Expected a power of 0 to be 1")
+assert(math.is_nan(math.pow(1, math.nan)), "Expected a nan power to be nan")
+assert(
+    math.min(math.nan, 2) == 2 and math.max(2, math.nan) == 2,
+    "Expected min and max to skip nan"
+)
+assert(math.is_nan(math.min(math.nan)), "Expected min of nan alone to be nan")
+for limit in [-1, math.inf, -math.inf, math.nan, 1.5, 9007199254740994] {
+    let why = try math.random(limit) catch e { e.data }
+    assert(why == "the limit must be a whole number from 0 to 9007199254740992", "Expected refusal")
+}
+assert(math.random(0) == 0, "Expected a limit of 0 to give 0")
 
 math.seed(7)
 let first = [math.random(), math.random(), math.random(10)]

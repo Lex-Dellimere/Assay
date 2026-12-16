@@ -1,6 +1,6 @@
-// The math module.
+// the math module over std math and std random
 import "std/math";
-import "std/time";
+import "std/random";
 import "../compile/bytecode";
 import "../runtime/natives";
 import "../runtime/value";
@@ -56,7 +56,6 @@ fn math_pow(c: NativeCall*) -> bool = apply2(c, &pow);
 
 fn math_atan2(c: NativeCall*) -> bool = apply2(c, &atan2);
 
-// The least of the arguments, or the greatest when `most` is set.
 fn extreme(c: NativeCall*, most: bool) -> bool {
   var best = 0.0;
   if (!num_arg(c, 0, &best)) {
@@ -67,9 +66,7 @@ fn extreme(c: NativeCall*, most: bool) -> bool {
     if (!num_arg(c, i, &x)) {
       return false;
     }
-    if (x != x || (most && x > best) || (!most && x < best)) {
-      best = x;
-    }
+    best = if (most) { fmax(best, x) } else { fmin(best, x) };
   }
   c->out = v_num(best);
   return true;
@@ -80,34 +77,45 @@ fn math_min(c: NativeCall*) -> bool = extreme(c, false);
 fn math_max(c: NativeCall*) -> bool = extreme(c, true);
 
 fn math_is_nan(c: NativeCall*) -> bool {
-  c->out = v_bool(c->argc > 0 && is_num(c->args[0]) && as_num(c->args[0]) != as_num(c->args[0]));
+  var x = 0.0;
+  if (!num_arg(c, 0, &x)) {
+    return false;
+  }
+  c->out = v_bool(is_nan(x) != 0);
   return true;
 }
 
-// xorshift64*, seeded on first use from the clock and the place of the machine.
-fn next_random(c: NativeCall*) -> uint64 {
+const MOST_LIMIT: float64 = 9007199254740992.0;
+
+// a seeded machine steps xorshift64* and an unseeded one asks std random
+fn seeded_unit(c: NativeCall*) -> float64 {
   var x: uint64 = c->random;
-  if (x == 0) {
-    x = ((uint64)time_unix_ns() ^ ((uint64)(int64)(rawptr)c * 2654435761)) | 1;
-  }
   x = x ^ (x >> 12);
   x = x ^ (x << 25);
   x = x ^ (x >> 27);
   c->random = x;
-  return x * 2685821657736338717;
+  return (float64)((x * 2685821657736338717) >> 11) / MOST_LIMIT;
 }
 
-// random() is a number from 0 up to 1, and random(n) a whole number from 0 up to n.
 fn math_random(c: NativeCall*) -> bool {
-  var unit: float64 = (float64)(next_random(c) >> 11) / 9007199254740992.0;
-  var limit = 1.0;
-  if (has_arg(c, 0)) {
-    if (!num_arg(c, 0, &limit)) {
-      return false;
-    }
-    unit = floor(unit * limit);
+  var seeded = c->random != 0;
+  if (!has_arg(c, 0)) {
+    c->out = v_num(if (seeded) { seeded_unit(c) } else { random_float64() });
+    return true;
   }
-  c->out = v_num(unit);
+  var limit = 0.0;
+  if (!num_arg(c, 0, &limit)) {
+    return false;
+  }
+  if (!(limit >= 0.0 && limit <= MOST_LIMIT) || floor(limit) != limit) {
+    var why = "the limit must be a whole number from 0 to 9007199254740992";
+    return refuse(c, why, why);
+  }
+  if (seeded) {
+    c->out = v_num(floor(seeded_unit(c) * limit));
+  } else {
+    c->out = v_num((float64)random_below((uint64)limit));
+  }
   return true;
 }
 
@@ -117,7 +125,7 @@ fn math_seed(c: NativeCall*) -> bool {
     return false;
   }
   c->random = ((uint64)f64_bits(x) * 2654435761) | 1;
-  next_random(c);
+  seeded_unit(c);
   return true;
 }
 
