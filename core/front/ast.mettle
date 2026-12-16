@@ -1,4 +1,4 @@
-// the syntax tree: one flat list of nodes that point at each other by index
+// the syntax tree one flat list of nodes that point at each other by index
 import "common/vec";
 import "common/interner";
 
@@ -35,7 +35,7 @@ export const N_FIELD: int32 = 40;
 export const N_NAMED: int32 = 41;
 export const N_PICK: int32 = 42;
 
-// a row whose pattern is a..b has op ROW_RANGE, and otherwise has a of -1
+// a row whose pattern is a range has op row_range and an otherwise row has a of minus one
 export const ROW_PLAIN: int32 = 0;
 export const ROW_RANGE: int32 = 1;
 

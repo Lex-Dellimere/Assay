@@ -1,4 +1,4 @@
-# every loop ends: it runs over a range of numbers, a count, or the pieces of a run of bits
+# every loop ends it runs over a range of numbers a count or the pieces of a run of bits
 
 total(n) =
     where n >= 0 and n <= 1000
@@ -15,7 +15,7 @@ power(base, n) =
         p = (p * base) clamp 0..3486784401
     p
 
-# the first place of a byte in a run, counted from 1, or 0
+# the first place of a byte in a run counted from 1 or 0
 find(data, wanted) =
     where len(data) <= 64 bytes
     where wanted >= 0 and wanted <= 255

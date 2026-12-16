@@ -1,4 +1,4 @@
-// soundness of facts/desc over every small input, plus random cases near the int64 edges
+// soundness of facts/desc over every small input plus random cases near the int64 edges
 import "std/io";
 import "std/mem";
 import "std/linux_sys";
@@ -976,7 +976,7 @@ fn run_case(op: int32, n: int64, c: Check*) {
 }
 
 fn check_large(op: int32, t: Totals*) {
-  // each batch runs in a forked child so a runaway recursion in desc is counted, not fatal
+  // each batch runs in a forked child so a runaway recursion in desc is counted not fatal
   var c: Check* = (Check*)syscall(LINUX_SYS_MMAP, 0, 4096, 3, 0x21, -1, 0);
   c->name = big_name(op);
   var crashes: int32 = 0;
@@ -987,7 +987,7 @@ fn check_large(op: int32, t: Totals*) {
     var pid: int64 = syscall(LINUX_SYS_CLONE, 17, 0, 0, 0, 0);
     if (pid == 0) {
       syscall(LINUX_SYS_CLOSE, 2);
-      // setrlimit(RLIMIT_STACK) on x86_64, so a runaway recursion dies in milliseconds
+      // setrlimit(rlimit_stack) on x86_64 so a runaway recursion dies in milliseconds
       var limit: uint64[64];
       limit[0] = 262144;
       limit[1] = 0xFFFFFFFFFFFFFFFF;

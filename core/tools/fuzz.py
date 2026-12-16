@@ -111,7 +111,7 @@ class Gen:
         self.counter = 0
         self.rets = []
         self.bits = None
-        self.avoid = rng.random() < 0.6
+        self.avoid = rng.random() < float(os.environ.get('FUZZ_AVOID', '0.6'))
         self.bool_names = []
 
     def fresh(self, prefix):

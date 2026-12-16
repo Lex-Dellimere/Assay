@@ -1,4 +1,4 @@
-// Maps byte strings to small integer ids and back.
+// maps byte strings to small integer ids and back
 import "std/hash";
 import "std/mem";
 import "vec";
@@ -48,7 +48,7 @@ export struct Interner {
     return id;
   }
 
-  // Id of a text that was interned before, or -1.
+  // id of a text that was interned before or -1
   method lookup(text: string) -> int32 {
     return if (this.mask == 0) { -1 } else { this.slots[this.find(text)] };
   }

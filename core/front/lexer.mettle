@@ -1,4 +1,4 @@
-// source text to tokens, with line breaks and indentation as tokens
+// source text to tokens with line breaks and indentation as tokens
 import "std/conv";
 import "common/vec";
 
@@ -145,7 +145,7 @@ fn digit_of(c: int32) -> int32 {
 
 const MOST: uint64 = 0x7FFFFFFFFFFFFFFE;
 
-// digits of one base with _ between them, or -1 when there are none or the value is too big
+// digits of one base with _ between them or -1 when there are none or the value is too big
 fn digits(lx: Lexer*, base: int32) -> int64 {
   var total: uint64 = 0;
   var count: int32 = 0;
@@ -167,7 +167,7 @@ fn digits(lx: Lexer*, base: int32) -> int64 {
   return (int64)total;
 }
 
-// the rest of an address such as 10.0.0.1 after its first number
+// the rest of a dotted address after its first number
 fn address(lx: Lexer*, first: int64, start: int32, col: int32) {
   var value: int64 = first;
   var ok: bool = first <= 255;

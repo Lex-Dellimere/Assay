@@ -1,4 +1,4 @@
-# numbers are whole and exact, and each operator has one meaning
+# numbers are whole and exact and each operator has one meaning
 print 7 + 3 * 2, 7 - 10, 7 * -3
 print 17 / 5, 17 mod 5, 1 << 10, 1024 >> 3
 print 0xff & 0x0f, 0xf0 | 0x0f, 0xff ^ 0x0f, ~5
@@ -11,7 +11,7 @@ mtu = 1500 bytes
 half(x) = x / 2
 print half(mtu)
 
-# the same definition serves numbers of any size, each use with its own widths
+# the same definition serves numbers of any size each use with its own widths
 double(x) = x + x
 print double(100), double(100000), double(-7)
 

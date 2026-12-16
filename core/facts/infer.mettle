@@ -1,4 +1,4 @@
-// runs the steps on descriptions, so every value gets a range and known bits before the run
+// runs the steps on descriptions so every value gets a range and known bits before the run
 import "std/conv";
 import "std/io";
 import "std/mem";
@@ -16,13 +16,13 @@ export const V_NUM: int32 = 2;
 export const V_TRUTH: int32 = 3;
 export const V_BITS: int32 = 4;
 
-// what is known of one value: for bits, d describes the length in bits
+// what is known of one value for bits d describes the length in bits
 export struct AVal {
   kind: int32;
   d: Desc;
 }
 
-// the test that made a truth, kept while its operands still hold what it read
+// the test that made a truth kept while its operands still hold what it read
 struct Cause {
   step: int32;
   flip: bool;
@@ -30,7 +30,7 @@ struct Cause {
   ver_b: int32;
 }
 
-// a comparison between two slots that is known to hold: hi >= lo, or hi > lo when strict
+// a comparison between two slots that is known to hold hi >= lo or hi > lo when strict
 struct Order {
   hi: int32;
   lo: int32;
@@ -82,7 +82,7 @@ struct Told {
   step: int32;
 }
 
-// how far one pass of a loop can move a name that only gains or loses, from where it began
+// how far one pass of a loop can move a name that only gains or loses from where it began
 export struct Gain {
   head: int32;
   slot: int32;
@@ -238,7 +238,7 @@ fn has_order(s: State*, o: Order) -> bool {
   return false;
 }
 
-// records that slot hi is at least slot lo, for as long as neither is written again
+// records that slot hi is at least slot lo for as long as neither is written again
 fn note_order(s: State*, hi: int32, lo: int32, strict: bool) {
   if (hi < 0 || lo < 0) {
     return;
@@ -259,7 +259,7 @@ fn note_order(s: State*, hi: int32, lo: int32, strict: bool) {
   }
 }
 
-// narrows a - b by what is known of the order of the two slots
+// narrows a minus b by what is known of the order of the two slots
 fn order_bound(s: State*, st: Step*, d: Desc) -> Desc {
   var out: Desc = d;
   if (st->a < 0 || st->b < 0) {
@@ -280,7 +280,7 @@ fn order_bound(s: State*, st: Step*, d: Desc) -> Desc {
   return out;
 }
 
-// the answer of a comparison between two slots whose order is known, or BOTH
+// the answer of a comparison between two slots whose order is known or both
 fn order_verdict(s: State*, st: Step*) -> int32 {
   if (st->a < 0 || st->b < 0) {
     return BOTH;
@@ -362,7 +362,7 @@ fn told_before(fx: Facts*, func: int32, step: int32) -> bool {
   return false;
 }
 
-// reports an error at a step, once, and only in a run whose states are final
+// reports an error at a step once and only in a run whose states are final
 fn fault(r: Run*, i: int32, msg: string, note: string) {
   if (!r->record || r->fx->quiet > 0) {
     return;
@@ -512,7 +512,7 @@ fn is_power(k: int64) -> bool {
   return k > 0 && (k & (k - 1)) == 0;
 }
 
-// narrows a slot to `d`, and the slot its value was made from when that still holds
+// narrows a slot to `d` and the slot its value was made from when that still holds
 fn refine(r: Run*, s: State*, slot: int32, d: Desc) {
   if (slot < 0) {
     return;
@@ -610,7 +610,7 @@ fn assume_compare(r: Run*, s: State*, op: int32, st: Step*) {
   }
 }
 
-// narrows a number known to lie in a range, or known to lie outside it
+// narrows a number known to lie in a range or known to lie outside it
 fn assume_in(r: Run*, s: State*, st: Step*, inside: bool) {
   if (st->a < 0) {
     return;
@@ -985,7 +985,7 @@ fn run_where(r: Run*, s: State*, i: int32) {
   }
 }
 
-// the count of passes of a loop, from the description of what it runs over
+// the count of passes of a loop from the description of what it runs over
 fn trips(r: Run*, s: State*, i: int32, lo: int64*, hi: int64*) {
   var st: Step* = step_at(r, i);
   *lo = 0;
@@ -1102,7 +1102,7 @@ fn note_gain(r: Run*, s: State*, i: int32) {
   }
 }
 
-// the slots a loop carries from pass to pass that only gain, or found false when another changes
+// the slots a loop carries from pass to pass that only gain or found false when another changes
 fn tracked_slots(r: Run*, head: int32, start: State*, grown: State*, found: bool*) -> bool* {
   var n: int32 = start->n;
   var tracked: bool* = (bool*)grab_zero((int64)n + 1, sizeof(bool));
@@ -1123,7 +1123,7 @@ fn tracked_slots(r: Run*, head: int32, start: State*, grown: State*, found: bool
   return tracked;
 }
 
-// keeps the gain of a slot in a loop for the proof build, widening one kept before
+// keeps the gain of a slot in a loop for the proof build widening one kept before
 fn keep_gain(inst: Inst*, head: int32, slot: int32, first: Desc, down: int64, up: int64) {
   for i in 0..inst->gains.len {
     var g: Gain* = &inst->gains.data[i];
@@ -1143,7 +1143,7 @@ fn keep_gain(inst: Inst*, head: int32, slot: int32, first: Desc, down: int64, up
   inst->gains.push(g);
 }
 
-// the range a tracked slot can reach in `most` passes, from the gains its steps recorded
+// the range a tracked slot can reach in `most` passes from the gains its steps recorded
 fn reach_of(r: Run*, head: int32, slot: int32, first: Desc, most: int64, kept: bool) -> Desc {
   var end: int32 = step_at(r, head)->aux;
   var down: int64 = 0;
@@ -1163,7 +1163,7 @@ fn reach_of(r: Run*, head: int32, slot: int32, first: Desc, most: int64, kept: b
   return d_sync(hull);
 }
 
-// the state at the head of a loop whose changing slots only gain, or found false
+// the state at the head of a loop whose changing slots only gain or found false
 fn gain_invariant(
   r: Run*,
   head: int32,
@@ -1230,7 +1230,7 @@ fn gain_invariant(
   return top;
 }
 
-// runs the body once for each pass, which is exact, when the count of passes is small
+// runs the body once for each pass which is exact when the count of passes is small
 fn unroll(r: Run*, s: State*, head: int32, least: int64, most: int64) -> int64 {
   var end: int32 = step_at(r, head)->aux;
   var out: State = state_copy(s);
@@ -1264,7 +1264,7 @@ fn name_changing(r: Run*, start: State*, grown: State*) -> string {
   return "a value";
 }
 
-// a loop: finds what holds at the head of every pass, then runs the body once on it
+// a loop finds what holds at the head of every pass then runs the body once on it
 fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   var end: int32 = step_at(r, head)->aux;
   var least: int64 = 0;
@@ -1342,7 +1342,7 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   return sat_add(1, sat_mul(most, sat_add(body, 1)));
 }
 
-// an if with its else: each side runs on a copy narrowed by the test
+// an if with its else each side runs on a copy narrowed by the test
 fn run_if(r: Run*, s: State*, i: int32, ex: Exits*) -> int64 {
   var st: Step* = step_at(r, i);
   var t: Desc = truth(r, s, i, st->a);
@@ -1398,7 +1398,7 @@ fn run_ret(r: Run*, s: State*, i: int32) {
   s->dead = true;
 }
 
-// a test of a row: the state where it fails leaves the row, and the rest goes on knowing it holds
+// a test of a row the state where it fails leaves the row and the rest goes on knowing it holds
 fn run_need(r: Run*, s: State*, i: int32, ex: Exits*) {
   var st: Step* = step_at(r, i);
   var t: Desc = truth(r, s, i, st->a);
@@ -1422,7 +1422,7 @@ fn run_need(r: Run*, s: State*, i: int32, ex: Exits*) {
   }
 }
 
-// a table: rows run in order, each on the states that left the rows before it
+// a table rows run in order each on the states that left the rows before it
 fn run_rows(r: Run*, s: State*, i: int32, ex: Exits*) -> int64 {
   var end: int32 = step_at(r, i)->aux;
   var done: State = state_copy(s);
@@ -1453,7 +1453,7 @@ fn run_rows(r: Run*, s: State*, i: int32, ex: Exits*) -> int64 {
   return cost;
 }
 
-// runs the steps from `from` up to `to`, and returns the most steps they can take
+// runs the steps from `from` up to `to` and returns the most steps they can take
 fn run_block(r: Run*, s: State*, from: int32, to: int32, ex: Exits*) -> int64 {
   var cost: int64 = 0;
   var i: int32 = from;
@@ -1531,7 +1531,7 @@ fn run_block(r: Run*, s: State*, from: int32, to: int32, ex: Exits*) -> int64 {
   return cost;
 }
 
-// for each slot, the one step that writes it, or -1 when several do
+// for each slot the one step that writes it or -1 when several do
 fn single_defs(f: Func*) -> int32* {
   var n: int32 = f->slots.len;
   var defs: int32* = (int32*)grab_zero((int64)n + 1, sizeof(int32));
@@ -1575,7 +1575,7 @@ fn find_inst(fx: Facts*, func: int32, args: Vec<AVal>*, assumed: bool) -> int32 
   return -1;
 }
 
-// analyses a definition for these arguments, or finds the analysis made before
+// analyses a definition for these arguments or finds the analysis made before
 fn analyse(
   fx: Facts*,
   func: int32,
@@ -1652,7 +1652,7 @@ fn analyse(
   return id;
 }
 
-// the instance whose code a call runs: the described one when the definition has where lines
+// the instance whose code a call runs the described one when the definition has where lines
 export fn built_for(fx: Facts*, id: int32) -> int32 {
   var func: int32 = fx->insts.data[id]->func;
   if (fx->entry.data[func] >= 0) {

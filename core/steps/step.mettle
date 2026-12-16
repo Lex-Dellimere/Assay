@@ -1,4 +1,4 @@
-// the bytecode: one small step a line, with blocks that open and close in the list itself
+// the bytecode one small step a line with blocks that open and close in the list itself
 import "common/vec";
 import "common/interner";
 
@@ -62,7 +62,7 @@ export fn op_name(op: int32) -> string {
   return NAMES[op];
 }
 
-// an operand that is the number in ka, kb or kc of its step
+// an operand that is the number in ka kb or kc of its step
 export const IMM: int32 = -2;
 export const NONE: int32 = -1;
 

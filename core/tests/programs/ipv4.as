@@ -1,4 +1,4 @@
-# the header of the internet protocol, version 4
+# the header of the internet protocol version 4
 layout ipv4 big
     version    4               = 4
     ihl        4 of 4 bytes    >= 20 bytes
@@ -26,7 +26,7 @@ sum16(data) =
     total = (total & 0xffff) + (total >> 16)
     total ^ 0xffff
 
-# the count of hops a packet has left, or 0 for bytes that are no good packet
+# the count of hops a packet has left or 0 for bytes that are no good packet
 hops(packet) =
     where len(packet) <= 1500 bytes
     table packet

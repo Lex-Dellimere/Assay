@@ -1,4 +1,4 @@
-// errors with their place in the source, labels on other lines, values under a test and notes
+// errors with their place in the source labels on other lines values under a test and notes
 import "std/conv";
 import "std/env";
 import "std/io";
@@ -29,7 +29,7 @@ export struct Report {
   notes: Vec<string>;
 }
 
-// The text of line `line` of `src`, counting from 1, without its line break.
+// the text of line `line` of `src` counting from 1 without its line break
 export fn source_line(src: string, line: int32) -> string {
   var at: int64 = 0;
   var n: int64 = (int64)src.length;
@@ -113,7 +113,7 @@ fn spaces(n: int32) {
   }
 }
 
-// moves from column `from` to column `to` of `text`, keeping its tabs so marks line up
+// moves from column `from` to column `to` of `text` keeping its tabs so marks line up
 fn walk(text: string, from: int32, to: int32) {
   var i: int32 = from;
   while (i < to) {
@@ -170,7 +170,7 @@ fn sort_marks(r: Report*) {
   }
 }
 
-// draws a bar under each mark, then one row for each value from the right
+// draws a bar under each mark then one row for each value from the right
 fn draw_marks(r: Report*, color: bool, w: int32, text: string) {
   sort_marks(r);
   for row in 0..r->marks.len + 1 {

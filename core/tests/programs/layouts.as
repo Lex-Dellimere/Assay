@@ -1,6 +1,6 @@
-# a layout describes bits once, and a table row reads bits through it
+# a layout describes bits once and a table row reads bits through it
 
-# a register of a serial port, as a datasheet draws it: bit 0 is the lowest bit
+# a register of a serial port as a datasheet draws it bit 0 is the lowest bit
 layout status little
     rx_ready   1
     tx_empty   1
@@ -9,7 +9,7 @@ layout status little
     divisor    16   >= 1
     count      8
 
-# the header of a tcp segment, as its rfc draws it: the first bit is the highest
+# the header of a tcp segment as its rfc draws it the first bit is the highest
 layout tcp big
     source     16
     target     16
@@ -25,7 +25,7 @@ layout tcp big
     body       len(this) - offset
     ports = source..target
 
-# a record with a length byte, then that many bytes, then a mark
+# a record with a length byte then that many bytes then a mark
 layout record big
     kind       8    in 1..3
     size       8 of bytes

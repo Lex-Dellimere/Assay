@@ -1,4 +1,4 @@
-// tokens to the syntax tree, stopping at the first error
+// tokens to the syntax tree stopping at the first error
 import "std/conv";
 import "common/vec";
 import "common/interner";
@@ -103,7 +103,7 @@ fn name_here(p: Parser*, msg: string) -> int32 {
   return id;
 }
 
-// adds `item` to the list of `owner`, keeping the order
+// adds `item` to the list of `owner` keeping the order
 fn append(p: Parser*, owner: int32, last: int32*, item: int32) {
   if (item < 0) {
     return;
@@ -128,7 +128,7 @@ fn close(p: Parser*, id: int32) {
   }
 }
 
-// one value of a call, which is name: value when a layout packs its fields
+// one value of a call which is name value when a layout packs its fields
 fn arg(p: Parser*) -> int32 {
   if (kind(p) != T_NAME || ahead(p, 1) != T_COLON) {
     return expr(p);
@@ -400,7 +400,7 @@ fn block(p: Parser*) -> int32 {
   return id;
 }
 
-// one statement as a block, for the part of a row after ->
+// one statement as a block for the part of a row after ->
 fn inline_block(p: Parser*) -> int32 {
   var id: int32 = make(p, N_BLOCK, cur(p));
   node(p, id)->first = statement(p);

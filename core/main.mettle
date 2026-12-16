@@ -53,7 +53,7 @@ fn fail(msg: string) -> int32 {
   return 2;
 }
 
-// the steps of a file, or null after an error was printed
+// the steps of a file or null after an error was printed
 fn load_steps(path: string) -> Program* {
   match (read_file(path)) {
     case Ok(src): {
@@ -71,7 +71,7 @@ fn load_steps(path: string) -> Program* {
   }
 }
 
-// the program of a file, analysed, or null after an error was printed
+// the program of a file analysed or null after an error was printed
 fn load(path: string) -> Facts* {
   var prog: Program* = load_steps(path);
   if (prog == 0) {
@@ -183,7 +183,7 @@ fn build_file(fx: Facts*, o: Options*) -> int32 {
   return run_mettle(all);
 }
 
-// writes the proof build and has Mettle prove every fact in it
+// writes the proof build and has mettle prove every fact in it
 fn prove_file(fx: Facts*, o: Options*) -> int32 {
   var e: Emit* = emit_program(fx, o->target, true, false);
   var out: string = if (o->out.length > 0) { o->out } else { stem(o->file) };

@@ -1,4 +1,4 @@
-// a Mettle program that calls a definition written in Assay
+// a mettle program that calls a definition written in assay
 import "std/io";
 import "ipv4";
 

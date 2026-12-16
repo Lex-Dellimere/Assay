@@ -1,18 +1,18 @@
 import "mbuild/api";
 
-// runs a program, whose output must match tests/golden/run_NAME/stdout
+// runs a program whose output must match tests/golden/run_name/stdout
 fn program(name: string) {
   mb_test_cmd("run_{name}", "assay tests/programs/{name}.as");
   mb_test_set("run_{name}", "golden", "files,stdout");
 }
 
-// the listing of a program must match tests/golden/walk_NAME/stdout
+// the listing of a program must match tests/golden/walk_name/stdout
 fn listing(name: string) {
   mb_test_cmd("walk_{name}", "assay walk tests/programs/{name}.as");
   mb_test_set("walk_{name}", "golden", "files,stdout");
 }
 
-// the interpreter and the binary built through Mettle must print the same
+// the interpreter and the binary built through mettle must print the same
 fn same(name: string) {
   var assay = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("same_{name}", "sh -c 'sh tests/same.sh {assay} tests/programs/{name}.as'");
@@ -27,7 +27,7 @@ fn riscv(name: string) {
   mb_test_set("riscv_{name}", "matrix", "release");
 }
 
-// a program the fuzzer found a fault with: the interpreter and the build must agree on it
+// a program the fuzzer found a fault with the interpreter and the build must agree on it
 fn found(n: int32) {
   var assay = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("found_{n}", "sh -c 'sh tests/same.sh {assay} tests/found/found_{n}.as'");
@@ -48,7 +48,7 @@ fn failure(name: string, text: string) {
   mb_test_set("error_{name}", "expect-output", text);
 }
 
-// Mettle's prover must accept every fact of a program, written out as prove and invariant lines
+// mettle's prover must accept every fact of a program written out as prove and invariant lines
 fn proved(name: string, text: string) {
   var assay = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   var file = "tests/programs/{name}.as";

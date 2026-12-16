@@ -1,6 +1,6 @@
-# a table is the one way to choose: rows are tried from the top, and the first that fits is taken
+# a table is the one way to choose rows are tried from the top and the first that fits is taken
 
-# rows that match a value, with every value covered, so no otherwise row is needed
+# rows that match a value with every value covered so no otherwise row is needed
 parity(n) =
     table n & 1
         0 -> 0
@@ -14,7 +14,7 @@ class(port) =
         1024..49151  -> 2
         otherwise    -> 3
 
-# rows that are tests, with and
+# rows that are tests with and
 grade(score, late) =
     where score >= 0 and score <= 100
     where late >= 0 and late <= 30
@@ -25,7 +25,7 @@ grade(score, late) =
         score >= 50              -> 1
         otherwise                -> 0
 
-# a table as the value of a name, and a table inside a row
+# a table as the value of a name and a table inside a row
 shape(a, b) =
     where a >= 0 and a <= 3
     where b >= 0 and b <= 3

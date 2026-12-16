@@ -1,4 +1,4 @@
-// the same work written by hand in Mettle, with every type chosen by the writer
+// the same work written by hand in mettle with every type chosen by the writer
 import "std/io";
 
 HARNESS

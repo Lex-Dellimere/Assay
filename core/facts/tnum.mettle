@@ -1,4 +1,4 @@
-// known bits of a 64 bit word: a bit is known when its mask bit is 0, and then value holds it
+// known bits of a 64 bit word a bit is known when its mask bit is 0 and then value holds it
 export struct Tnum {
   value: uint64;
   mask: uint64;
@@ -21,7 +21,7 @@ export fn tnum_any() -> Tnum {
   return tnum_of(0, ALL);
 }
 
-// index of the highest one bit, or -1 for zero
+// index of the highest one bit or -1 for zero
 export fn top_bit(x: uint64) -> int32 {
   var n: int32 = -1;
   var rest: uint64 = x;
@@ -32,7 +32,7 @@ export fn top_bit(x: uint64) -> int32 {
   return n;
 }
 
-// index of the lowest one bit, or -1 for zero
+// index of the lowest one bit or -1 for zero
 export fn low_bit(x: uint64) -> int32 {
   if (x == 0) {
     return -1;
@@ -46,7 +46,7 @@ export fn low_bit(x: uint64) -> int32 {
   return n;
 }
 
-// ones in every bit below `bit`, for bit from 0 to 64
+// ones in every bit below `bit` for bit from 0 to 64
 export fn below(bit: int32) -> uint64 {
   if (bit <= 0) {
     return 0;
@@ -57,7 +57,7 @@ export fn below(bit: int32) -> uint64 {
   return ((uint64)1 << (uint64)bit) - 1;
 }
 
-// the bits every word from min to max shares, both read as unsigned
+// the bits every word from min to max shares both read as unsigned
 export fn tnum_range(min: uint64, max: uint64) -> Tnum {
   var differ: int32 = top_bit(min ^ max) + 1;
   if (differ > 63) {
@@ -112,14 +112,14 @@ export fn tnum_shl(a: Tnum, by: int32) -> Tnum {
   return tnum_of(a.value << (uint64)by, a.mask << (uint64)by);
 }
 
-// shift right that copies the sign bit, known or not
+// shift right that copies the sign bit known or not
 export fn tnum_sar(a: Tnum, by: int32) -> Tnum {
   var v: uint64 = (uint64)((int64)a.value >> (int64)by);
   var m: uint64 = (uint64)((int64)a.mask >> (int64)by);
   return tnum_of(v, m);
 }
 
-// the product, from one partial product for each bit of a that can be one
+// the product from one partial product for each bit of a that can be one
 export fn tnum_mul(a: Tnum, b: Tnum) -> Tnum {
   var sure: uint64 = a.value * b.value;
   var loose: Tnum = tnum_const(0);
@@ -137,7 +137,7 @@ export fn tnum_mul(a: Tnum, b: Tnum) -> Tnum {
   return tnum_add(tnum_const(sure), loose);
 }
 
-// words that both allow, valid only when tnum_agree holds
+// words that both allow valid only when tnum_agree holds
 export fn tnum_meet(a: Tnum, b: Tnum) -> Tnum {
   var v: uint64 = a.value | b.value;
   var mu: uint64 = a.mask & b.mask;
@@ -167,7 +167,7 @@ export fn tnum_holds(a: Tnum, b: Tnum) -> bool {
   return (b.value & ~a.mask) == a.value;
 }
 
-// the smallest word of t that is at least x as unsigned, with found false when none is
+// the smallest word of t that is at least x as unsigned with found false when none is
 export fn tnum_next(t: Tnum, x: uint64, found: bool*) -> uint64 {
   *found = true;
   var differ: uint64 = (x ^ t.value) & ~t.mask;
@@ -189,7 +189,7 @@ export fn tnum_next(t: Tnum, x: uint64, found: bool*) -> uint64 {
   return (x & above_q & t.mask) | ((uint64)1 << (uint64)q) | t.value;
 }
 
-// the largest word of t that is at most x as unsigned, with found false when none is
+// the largest word of t that is at most x as unsigned with found false when none is
 export fn tnum_prev(t: Tnum, x: uint64, found: bool*) -> uint64 {
   *found = true;
   var differ: uint64 = (x ^ t.value) & ~t.mask;

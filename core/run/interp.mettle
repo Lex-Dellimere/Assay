@@ -1,4 +1,4 @@
-// runs the steps on bits, and holds every value against the description the facts gave it
+// runs the steps on bits and holds every value against the description the facts gave it
 import "std/conv";
 import "std/io";
 import "std/mem";
@@ -22,7 +22,7 @@ export struct Value {
   len: int64;
 }
 
-// the first values a step made in a run, and how many it made
+// the first values a step made in a run and how many it made
 export struct Seen {
   count: int64;
   first: int64[6];
@@ -75,7 +75,7 @@ fn stop(m: Machine*, f: Func*, i: int32, msg: string, note: string) {
   report_print(&r);
 }
 
-// a fault the facts said could not happen, which means the facts are wrong
+// a fault the facts said could not happen which means the facts are wrong
 fn broken(m: Machine*, f: Func*, i: int32, what: string) {
   var text: string = step_text(m->prog, f, i);
   stop(m, f, i, "assay is wrong here: {what}", "the step is: {text}");
@@ -183,7 +183,7 @@ fn test(op: int32, a: int64, b: int64) -> bool {
   return a >= b;
 }
 
-// the number in `width` bits of a run from bit `from`, first bit highest for big
+// the number in `width` bits of a run from bit `from` first bit highest for big
 export fn take_bits(base: uint8*, from: int64, width: int64, order: int32) -> int64 {
   var v: uint64 = 0;
   for k in 0..width {
@@ -299,7 +299,7 @@ fn check_note(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> stri
   return "the left side is {left} and the right side is {right}";
 }
 
-// starts a loop, and returns false when it has no pass to run
+// starts a loop and returns false when it has no pass to run
 fn loop_start(m: Machine*, f: Func*, i: int32, frame: Value*, lp: Loop*) -> bool {
   var st: Step* = &f->steps.data[i];
   lp->head = i;
@@ -327,7 +327,7 @@ fn loop_start(m: Machine*, f: Func*, i: int32, frame: Value*, lp: Loop*) -> bool
   return lp->end > 0;
 }
 
-// moves a loop to its next pass, and returns false when it is done
+// moves a loop to its next pass and returns false when it is done
 fn loop_next(f: Func*, frame: Value*, lp: Loop*) -> bool {
   var st: Step* = &f->steps.data[lp->head];
   if (st->op == OP_EACH) {
@@ -353,7 +353,7 @@ fn operand(frame: Value*, slot: int32, k: int64) -> int64 {
   return if (slot == IMM) { k } else { frame[slot].n };
 }
 
-// one step that makes a value, or stops the machine
+// one step that makes a value or stops the machine
 fn value_step(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> Value {
   var st: Step* = &f->steps.data[i];
   var op: int32 = st->op;

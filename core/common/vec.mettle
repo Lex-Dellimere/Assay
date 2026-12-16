@@ -1,4 +1,4 @@
-// Growable array of plain values. It owns nothing, so a Vec never drops its elements.
+// growable array of plain values it owns nothing so a vec never drops its elements
 import "std/io";
 import "std/mem";
 
@@ -36,7 +36,7 @@ export fn regrab(old: rawptr, n: int64) -> rawptr {
   return block;
 }
 
-// Moves `len` items of `size` bytes to a block of twice the capacity.
+// moves `len` items of `size` bytes to a block of twice the capacity
 @noinline export fn vec_grow(data: rawptr*, len: int32, cap: int32*, size: int64) {
   if ((int64)*cap >= MOST) {
     no_memory();
@@ -54,7 +54,7 @@ export fn regrab(old: rawptr, n: int64) -> rawptr {
   *cap = next;
 }
 
-// Appends `n` bytes with one copy.
+// appends `n` bytes with one copy
 export fn bytes_add(v: Vec<uint8>*, src: uint8*, n: int64) {
   var need: int64 = (int64)v->len + n;
   if (need > MOST) {

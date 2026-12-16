@@ -5,7 +5,7 @@ layout counts big
     c 8
     d 8
 
-# adds two packs count by count. each count is at most 127, so no sum can pass 8 bits
+# adds two packs count by count each count is at most 127 so no sum can pass 8 bits
 add4(x, y) =
     where x >= 0 and x <= 0xffffffff and x & 0x80808080 = 0
     where y >= 0 and y <= 0xffffffff and y & 0x80808080 = 0

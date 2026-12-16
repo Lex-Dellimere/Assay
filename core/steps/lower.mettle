@@ -43,7 +43,7 @@ struct Layout {
   fields: Vec<Field>;
 }
 
-// a count of bits as a constant plus slots, each times a whole number
+// a count of bits as a constant plus slots each times a whole number
 struct Sum {
   k: int64;
   n: int32;
@@ -51,7 +51,7 @@ struct Sum {
   times: int64[4];
 }
 
-// where one field of a matched layout lies, and the slot of its number once read
+// where one field of a matched layout lies and the slot of its number once read
 struct Place {
   value: int32;
   at: Sum;
@@ -255,7 +255,7 @@ fn op1(l: Lower*, op: int32, a: Opnd) -> Opnd {
   return in_slot(dst);
 }
 
-// a slot that holds the operand, for the steps that take no number in place
+// a slot that holds the operand for the steps that take no number in place
 fn in_a_slot(l: Lower*, o: Opnd) -> int32 {
   if (o.slot != IMM) {
     return o.slot;
@@ -350,7 +350,7 @@ fn fold(op: int32, a: int64, b: int64, ok: bool*) -> int64 {
   return 0;
 }
 
-// the value of a top level constant, unless a field or a local has the name
+// the value of a top level constant unless a field or a local has the name
 fn const_name(l: Lower*, name: int32, ok: bool*) -> int64 {
   var lay: Layout* = l->declaring;
   if (l->scope >= 0) {
@@ -471,7 +471,7 @@ fn binary_op(tok: int32) -> int32 {
   return 0;
 }
 
-// a and b or a or b, where b runs only when a does not settle the answer
+// a and b or a or b where b runs only when a does not settle the answer
 fn short_circuit(l: Lower*, id: int32) -> Opnd {
   var n: Node* = nd(l, id);
   var result: int32 = temp(l);
@@ -591,7 +591,7 @@ fn sum_tidy(out: Sum*) {
   out->n = kept;
 }
 
-// a + b * scale, or ok false when it needs more than four slots
+// a + b * scale or ok false when it needs more than four slots
 fn sum_plus(a: Sum, b: Sum, scale: int64, ok: bool*) -> Sum {
   var out: Sum = a;
   out.k = a.k + b.k * scale;
@@ -637,7 +637,7 @@ fn sum_value(l: Lower*, v: Sum) -> Opnd {
   return sub_opnds(l, plus, minus);
 }
 
-// a size written with + and - over numbers and number fields, as a sum
+// a size written with plus and minus over numbers and number fields as a sum
 fn size_sum(l: Lower*, id: int32, ok: bool*) -> Sum {
   var n: Node* = nd(l, id);
   var fixed: bool = true;
@@ -667,7 +667,7 @@ fn size_sum(l: Lower*, id: int32, ok: bool*) -> Sum {
   return out;
 }
 
-// the number of a field, read again unless the match already holds it in a slot
+// the number of a field read again unless the match already holds it in a slot
 fn field_number(l: Lower*, bi: int32, fi: int32) -> Opnd {
   var b: Binding* = &l->binds.data[bi];
   var p: Place = b->places.data[fi];
@@ -775,7 +775,7 @@ fn has_named(l: Lower*, id: int32) -> bool {
   return first >= 0 && nd(l, first)->kind == N_NAMED;
 }
 
-// the bits of a word below a field, when every field is a number of fixed width and no rule
+// the bits of a word below a field when every field is a number of fixed width and no rule
 fn word_shift(l: Lower*, li: int32, fi: int32, id: int32, total: int64*) -> int64 {
   var lay: Layout* = &l->layouts.data[li];
   var below: int64 = 0;
@@ -798,7 +798,7 @@ fn word_shift(l: Lower*, li: int32, fi: int32, id: int32, total: int64*) -> int6
   return below;
 }
 
-// LAYOUT.field(number): the field cut out of a number that holds the whole layout
+// a field cut out of a number that holds the whole layout
 fn pick(l: Lower*, id: int32) -> Opnd {
   var n: Node* = nd(l, id);
   var field: Node* = nd(l, n->a);
@@ -826,7 +826,7 @@ fn same_text(l: Lower*, a: int32, b: int32) -> bool {
   return x->line > 0 && one == two;
 }
 
-// the number a pick reads from when it reads field `fi` of layout `li`, or -1
+// the number a pick reads from when it reads field `fi` of layout `li` or -1
 fn picked_from(l: Lower*, id: int32, li: int32, fi: int32) -> int32 {
   var n: Node* = nd(l, id);
   if (n->kind != N_PICK) {
@@ -873,7 +873,7 @@ fn is_lanes(l: Lower*, id: int32, li: int32, x: int32*, y: int32*, op: int32*) -
   return !first;
 }
 
-// the test that a value fits its field, which the facts must prove
+// the test that a value fits its field which the facts must prove
 fn must_fit(l: Lower*, value: Opnd, width: int64) {
   var test: Opnd = op2(l, OP_IN, value, imm(0));
   at(l, l->f->steps.len - 1)->kc = ((int64)1 << width) - 1;
@@ -882,7 +882,7 @@ fn must_fit(l: Lower*, value: Opnd, width: int64) {
   at(l, i)->kb = width;
 }
 
-// LAYOUT(field: value, ...): a number that holds every field
+// a layout called with named values makes a number that holds every field
 fn pack(l: Lower*, id: int32) -> Opnd {
   var n: Node* = nd(l, id);
   var li: int32 = find_layout(l, n->name);
@@ -1018,7 +1018,7 @@ fn wrap_or_clamp(l: Lower*, id: int32) -> Opnd {
   return out;
 }
 
-// puts the value of an expression in `dst`, in the step that makes it when that step is the last
+// puts the value of an expression in `dst` in the step that makes it when that step is the last
 fn lower_into(l: Lower*, id: int32, dst: int32) {
   var before: int32 = l->f->steps.len;
   var slots_before: int32 = l->f->slots.len;
@@ -1040,7 +1040,7 @@ fn lower_into(l: Lower*, id: int32, dst: int32) {
   set_a(l, i, v);
 }
 
-// marks each field an expression reads, and clears ok on a read of a field at `upto` or later
+// marks each field an expression reads and clears ok on a read of a field at `upto` or later
 fn each_name(l: Lower*, id: int32, lay: Layout*, mark: bool, ok: bool*, upto: int32) {
   if (id < 0) {
     return;
@@ -1122,7 +1122,7 @@ fn layout_field(l: Lower*, lay: Layout*, id: int32) {
   lay->fields.push(f);
 }
 
-// marks the fields that a size or a rule reads, and refuses a read of a later field
+// marks the fields that a size or a rule reads and refuses a read of a later field
 fn layout_reads(l: Lower*, lay: Layout*) {
   for i in 0..lay->fields.len {
     var f: Field = lay->fields.data[i];
@@ -1176,7 +1176,7 @@ fn declare_layout(l: Lower*, id: int32) {
   l->layouts.push(lay);
 }
 
-// the range of raw values that a rule with a known right side allows, or ok false
+// the range of raw values that a rule with a known right side allows or ok false
 fn rule_range(l: Lower*, f: Field, lo: int64*, hi: int64*, ok: bool*) {
   var n: Node* = nd(l, f.node);
   var top: int64 = ((int64)1 << f.width) - 1;
@@ -1220,7 +1220,7 @@ fn rule_range(l: Lower*, f: Field, lo: int64*, hi: int64*, ok: bool*) {
   }
 }
 
-// how many fields from `from` make one test of their joined bits: all hold one value but the last
+// how many fields from `from` make one test of their joined bits all hold one value but the last
 fn fused_run(l: Lower*, lay: Layout*, from: int32, stop: int32) -> int32 {
   if (lay->order != BIG) {
     return 0;
@@ -1263,7 +1263,7 @@ fn store_scaled(l: Lower*, raw: Opnd, f: Field, dst: int32) {
   }
 }
 
-// reads `count` fields as one number, tests it against one range, then cuts the fields out
+// reads `count` fields as one number tests it against one range then cuts the fields out
 fn lower_fused(l: Lower*, bi: int32, from: int32, count: int32) {
   var b: Binding* = &l->binds.data[bi];
   var lay: Layout* = &l->layouts.data[b->layout];
@@ -1358,7 +1358,7 @@ fn size_ready(l: Lower*, bi: int32, id: int32) -> bool {
   return size_ready(l, bi, n->a) && size_ready(l, bi, n->b);
 }
 
-// places the fields from `pos` whose sizes are known now, and returns the index after them
+// places the fields from `pos` whose sizes are known now and returns the index after them
 fn place_group(l: Lower*, bi: int32, pos: int32, start: Sum*) -> int32 {
   var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
   var i: int32 = pos;
@@ -1397,7 +1397,7 @@ fn place_group(l: Lower*, bi: int32, pos: int32, start: Sum*) -> int32 {
   return i;
 }
 
-// reads the numbers that rules and sizes need in fields pos..stop, and tests the rules
+// reads the numbers that rules and sizes need in the fields from pos up to stop and tests the rules
 fn read_group(l: Lower*, bi: int32, pos: int32, stop: int32) {
   var i: int32 = pos;
   while (i < stop && !l->prog->failed) {
@@ -1426,7 +1426,7 @@ fn read_group(l: Lower*, bi: int32, pos: int32, stop: int32) {
   }
 }
 
-// the steps that test bits against a layout, each test leaving the row when it fails
+// the steps that test bits against a layout each test leaving the row when it fails
 fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
   var b: Binding;
   b.name = name;
@@ -1470,7 +1470,7 @@ fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
   }
 }
 
-// the layout a row names on its left side, or -1
+// the layout a row names on its left side or -1
 fn row_layout(l: Lower*, row: int32) -> int32 {
   var r: Node* = nd(l, row);
   if (r->a < 0 || r->op != ROW_PLAIN) {
@@ -1539,7 +1539,7 @@ fn row_tests(l: Lower*, row: int32, subject: int32) {
   need(l, test);
 }
 
-// a table: each row is a block that its tests can leave, and a row that ends leaves the table
+// a table each row is a block that its tests can leave and a row that ends leaves the table
 fn lower_table(l: Lower*, id: int32, result: int32, tail: int32) {
   var n: Node* = nd(l, id);
   var subject: int32 = NONE;
@@ -1647,7 +1647,7 @@ fn lower_print(l: Lower*, id: int32) {
   slots.release();
 }
 
-// the value a block ends with goes to `result`, or out of the definition, by `tail`
+// the value a block ends with goes to `result` or out of the definition by `tail`
 fn lower_tail(l: Lower*, id: int32, result: int32, tail: int32) {
   var n: Node* = nd(l, id);
   if (n->kind == N_TABLE) {
@@ -1739,7 +1739,7 @@ fn lower_list(l: Lower*, id: int32, first: int32, result: int32, tail: int32) {
   }
 }
 
-// gives each step that opens a block the index of the step that closes it, and back
+// gives each step that opens a block the index of the step that closes it and back
 fn link(f: Func*) {
   var open: Vec<int32>;
   for i in 0..f->steps.len {

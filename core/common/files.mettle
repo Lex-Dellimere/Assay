@@ -1,12 +1,12 @@
-// Whole file reads.
+// whole file reads
 import "std/conv";
 import "std/core";
 import "std/file";
 import "std/mem";
 import "vec";
 
-// The bytes of a file, or the error code of the failed open or read. It reads to the end of
-// the file, so it also takes files whose size the system reports as zero.
+// the bytes of a file or the error code of the failed open or read it reads to the end of
+// the file so it also takes files whose size the system reports as zero
 export fn read_file(path: string) -> Result<string, int64> {
   var fd: int64 = file_open(path, FILE_READ);
   if (fd < 0) {
@@ -36,7 +36,7 @@ export fn read_file(path: string) -> Result<string, int64> {
   return Ok(str_from_bytes((cstring)block, len));
 }
 
-// Replaces the bytes of a file, which it makes when it is missing. Returns false on failure.
+// replaces the bytes of a file which it makes when it is missing returns false on failure
 export fn write_file(path: string, text: string) -> bool {
   var fd: int64 = file_open(path, FILE_WRITE | FILE_CREATE | FILE_TRUNCATE);
   var done: int64 = 0;

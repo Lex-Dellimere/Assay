@@ -5,7 +5,7 @@ import "common/vec";
 import "common/interner";
 import "step";
 
-// a name the tool makes up, with _ added until no name of the definition is the same
+// a name the tool makes up with _ added until no name of the definition is the same
 export fn made_name(prog: Program*, f: Func*, base: string) -> string {
   var name: string = base;
   var clash: bool = true;
@@ -76,7 +76,7 @@ fn order_text(order: int64) -> string {
   return if (order == LITTLE) { "little" } else { "big" };
 }
 
-// the step without its indentation, such as c = xor c byte
+// the step without its indentation such as c = xor c byte
 export fn step_text(prog: Program*, f: Func*, i: int32) -> string {
   var s: Step* = &f->steps.data[i];
   var op: string = op_name(s->op);

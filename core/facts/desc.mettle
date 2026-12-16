@@ -1,7 +1,7 @@
-// a description of a whole number: a range and known bits, the same thing a layout field states
+// a description of a whole number a range and known bits the same thing a layout field states
 import "tnum";
 
-// a bound equal to NEG or POS means there is no bound on that side
+// a bound equal to neg or pos means there is no bound on that side
 export const NEG: int64 = (int64)0x8000000000000000;
 export const POS: int64 = (int64)0x7FFFFFFFFFFFFFFF;
 const LEAST: int64 = (int64)0x8000000000000001;
@@ -65,7 +65,7 @@ fn tighten_high(d: Desc*) {
   d->hi = (int64)prev;
 }
 
-// makes the range and the known bits agree, each as tight as the other allows
+// makes the range and the known bits agree each as tight as the other allows
 export fn d_sync(d: Desc) -> Desc {
   var r: Desc = d;
   if (r.empty) {
@@ -195,7 +195,7 @@ export fn d_meet(a: Desc, b: Desc) -> Desc {
   return d_sync(d);
 }
 
-// 0 when x + y fits, 1 when it passes the top, -1 when it passes the bottom
+// 0 when x + y fits 1 when it passes the top -1 when it passes the bottom
 fn add_fits(x: int64, y: int64, out: int64*) -> int32 {
   var sum: int64 = (int64)((uint64)x + (uint64)y);
   *out = sum;
@@ -254,7 +254,7 @@ fn high_sum(x: int64, y: int64) -> int64 {
   return if (way < 0) { LEAST } else { s };
 }
 
-// the opposite of a bound, which turns a bound of one side into a bound of the other
+// the opposite of a bound which turns a bound of one side into a bound of the other
 fn flip(x: int64) -> int64 {
   if (x == NEG) {
     return POS;
@@ -301,7 +301,7 @@ export fn d_sub(a: Desc, b: Desc) -> Desc {
   return d_sync(d);
 }
 
-// a product of two bounds, where a missing bound times zero is zero
+// a product of two bounds where a missing bound times zero is zero
 fn bound_mul(x: int64, y: int64) -> int64 {
   if (x == 0 || y == 0) {
     return 0;
@@ -334,7 +334,7 @@ export fn d_mul(a: Desc, b: Desc) -> Desc {
   return d_sync(d);
 }
 
-// a / b for a at least 0 and b at least 1, rounded down
+// a / b for a at least 0 and b at least 1 rounded down
 export fn d_div(a: Desc, b: Desc) -> Desc {
   if (a.empty || b.empty) {
     return d_none();
@@ -374,12 +374,12 @@ export fn d_mod(a: Desc, b: Desc) -> Desc {
   return d_sync(d);
 }
 
-// the smallest 2^k - 1 that is at least x, for x at least 0
+// the smallest number of all ones that is at least x for x at least 0
 fn ones_over(x: int64) -> int64 {
   return (int64)below(top_bit((uint64)x) + 1);
 }
 
-// the largest size of any bound, as a count of bits, or 64 when a bound is missing
+// the largest size of any bound as a count of bits or 64 when a bound is missing
 fn reach(a: Desc, b: Desc) -> int32 {
   if (!d_bounded(a) || !d_bounded(b)) {
     return 64;
@@ -402,7 +402,7 @@ fn signed_room(bits: int32, d: Desc*) {
   d->lo = -d->hi - 1;
 }
 
-// a & m for m = 2^k - 1 keeps the order of a while a stays inside one run of 2^k numbers
+// masking by k low ones keeps the order of a while a stays inside one run of 2^k numbers
 fn low_mask(a: Desc, m: Desc, d: Desc*) {
   if (!d_single(m) || !d_bounded(a) || ((m.lo + 1) & m.lo) != 0) {
     return;
@@ -526,7 +526,7 @@ fn bound_shr(x: int64, by: int64) -> int64 {
   return x >> by;
 }
 
-// a >> n for n from 0 to 63, rounded down
+// a >> n for n from 0 to 63 rounded down
 export fn d_shr(a: Desc, n: Desc) -> Desc {
   if (a.empty || n.empty) {
     return d_none();
@@ -549,7 +549,7 @@ fn floor_mod(x: int64, m: int64) -> int64 {
   return if (r < 0) { r + m } else { r };
 }
 
-// a mod 2^width, for width from 1 to 62
+// a mod 2^width for width from 1 to 62
 export fn d_wrap(a: Desc, width: int32) -> Desc {
   if (a.empty) {
     return d_none();
@@ -594,7 +594,7 @@ export fn d_clamp(a: Desc, lo: int64, hi: int64) -> Desc {
   return d;
 }
 
-// the answer of a test: 1 for always, 0 for never, -1 when both can happen
+// the answer of a test 1 for always 0 for never -1 when both can happen
 export fn d_lt(a: Desc, b: Desc) -> int32 {
   if (a.hi != POS && b.lo != NEG && a.hi < b.lo) {
     return 1;
@@ -625,7 +625,7 @@ export fn d_eq(a: Desc, b: Desc) -> int32 {
   return -1;
 }
 
-// a, knowing that a < b
+// a knowing that a < b
 export fn d_below(a: Desc, b: Desc) -> Desc {
   if (a.empty || b.empty) {
     return d_none();
@@ -638,7 +638,7 @@ export fn d_below(a: Desc, b: Desc) -> Desc {
   return d_meet(a, d_sync(cap));
 }
 
-// a, knowing that a <= b
+// a knowing that a <= b
 export fn d_at_most(a: Desc, b: Desc) -> Desc {
   if (a.empty || b.empty) {
     return d_none();
@@ -651,7 +651,7 @@ export fn d_at_most(a: Desc, b: Desc) -> Desc {
   return d_meet(a, d_sync(cap));
 }
 
-// a, knowing that a > b
+// a knowing that a > b
 export fn d_above(a: Desc, b: Desc) -> Desc {
   if (a.empty || b.empty) {
     return d_none();
@@ -664,7 +664,7 @@ export fn d_above(a: Desc, b: Desc) -> Desc {
   return d_meet(a, d_sync(floor));
 }
 
-// a, knowing that a >= b
+// a knowing that a >= b
 export fn d_at_least(a: Desc, b: Desc) -> Desc {
   if (a.empty || b.empty) {
     return d_none();
@@ -677,7 +677,7 @@ export fn d_at_least(a: Desc, b: Desc) -> Desc {
   return d_meet(a, d_sync(floor));
 }
 
-// a, knowing that a differs from b
+// a knowing that a differs from b
 export fn d_differs(a: Desc, b: Desc) -> Desc {
   if (a.empty || b.empty) {
     return d_none();
@@ -698,7 +698,7 @@ export fn d_differs(a: Desc, b: Desc) -> Desc {
   return d_sync(d);
 }
 
-// bits needed to hold every number of d, or 65 when none holds them
+// bits needed to hold every number of d or 65 when none holds them
 export fn d_width(d: Desc) -> int32 {
   if (!d_bounded(d)) {
     return 65;

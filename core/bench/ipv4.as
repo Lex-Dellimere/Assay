@@ -1,4 +1,4 @@
-# the code under test: read an ipv4 header, check it, give the hops left
+# the code under test read an ipv4 header check it give the hops left
 layout ipv4 big
     version    4               = 4
     ihl        4 of 4 bytes    >= 20 bytes

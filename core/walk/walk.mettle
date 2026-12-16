@@ -1,4 +1,4 @@
-// the listing: each source line, the steps it became, what is known of each value, and its Mettle
+// the listing each source line the steps it became what is known of each value and its mettle
 import "std/conv";
 import "std/io";
 import "std/mem";
@@ -78,7 +78,7 @@ export fn value_fact(target: int32, v: AVal) -> string {
   return "{desc_text(v.d)}, {d_width(v.d)} bits";
 }
 
-// what is known at a step: the description of its value, or how its test or loop goes
+// what is known at a step the description of its value or how its test or loop goes
 fn fact_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
   var st: Step* = &f->steps.data[i];
   var op: int32 = st->op;
@@ -113,7 +113,7 @@ fn fact_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
   return value_fact(w->e->target, inst->facts.data[i]);
 }
 
-// why a step has no Mettle of its own
+// why a step has no mettle of its own
 fn note_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
   var st: Step* = &f->steps.data[i];
   var op: int32 = st->op;
@@ -293,7 +293,7 @@ fn counted(n: int32, word: string) -> string {
   return if (n == 1) { "1 {word}" } else { "{n} {word}s" };
 }
 
-// prints the listing of every built definition, or of the one named `only`
+// prints the listing of every built definition or of the one named `only`
 export fn walk(fx: Facts*, e: Emit*, m: Machine*, only: string) {
   var w: Walk;
   w.fx = fx;
