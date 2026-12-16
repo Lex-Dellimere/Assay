@@ -6,6 +6,7 @@ import "core";
 import "csv";
 import "env";
 import "hash";
+import "http";
 import "./json";
 import "machine";
 import "math";
@@ -16,10 +17,8 @@ import "sys";
 import "term";
 import "text";
 import "time";
+import "url";
 import "utf8";
-
-const HTTP_TEXT: string = import_str "http.as";
-const URL_TEXT: string = import_str "url.as";
 
 export fn natives_std(p: Program*) {
   natives_math(p);
@@ -37,6 +36,6 @@ export fn natives_std(p: Program*) {
   natives_net(p);
   natives_cli(p);
   natives_json(p);
-  module_text(p, "http", HTTP_TEXT);
-  module_text(p, "url", URL_TEXT);
+  natives_http(p);
+  natives_url(p);
 }

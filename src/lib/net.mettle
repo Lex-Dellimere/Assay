@@ -26,7 +26,7 @@ const ADDR_TEXT: int64 = 64;
 
 const ANY: int32 = 2;
 
-struct Sock {
+export struct Sock {
   fd: int64;
   at: int32;
   gen: int32;
@@ -86,8 +86,12 @@ fn sock_of(c: NativeCall*, i: int32, kind: int32, out: Sock**) -> bool {
   if (!num_arg(c, i, &x)) {
     return false;
   }
+  return sock_for(c, x, "argument {i + 1}", kind, out);
+}
+
+export fn sock_for(c: NativeCall*, x: float64, name: string, kind: int32, out: Sock**) -> bool {
   if (x < 0.0 || x >= 9.0e15 || floor(x) != x) {
-    return bad(c, "argument {i + 1} is not a connection or a listener");
+    return bad(c, "{name} is not a connection or a listener");
   }
   var id: int64 = (int64)x;
   var at: int32 = (int32)(id % SLOTS);
@@ -96,7 +100,7 @@ fn sock_of(c: NativeCall*, i: int32, kind: int32, out: Sock**) -> bool {
   var known: bool = at < g_used && slot_at(at)->gen == gen;
   spin_unlock(&g_lock);
   if (!known) {
-    return bad(c, "argument {i + 1} is not a connection or a listener");
+    return bad(c, "{name} is not a connection or a listener");
   }
   var slot: Sock* = slot_at(at);
   if (!slot->open) {
@@ -104,16 +108,16 @@ fn sock_of(c: NativeCall*, i: int32, kind: int32, out: Sock**) -> bool {
     return bad(c, "the {what} is closed");
   }
   if (kind == 0 && slot->listener) {
-    return bad(c, "argument {i + 1} is a listener, not a connection");
+    return bad(c, "{name} is a listener, not a connection");
   }
   if (kind == 1 && !slot->listener) {
-    return bad(c, "argument {i + 1} is a connection, not a listener");
+    return bad(c, "{name} is a connection, not a listener");
   }
   *out = slot;
   return true;
 }
 
-@noinline fn net_fail(c: NativeCall*, code: int64) -> bool {
+@noinline export fn net_fail(c: NativeCall*, code: int64) -> bool {
   var kind = "io";
   if (code == NET_ECONNREFUSED) {
     kind = "refused";
@@ -194,7 +198,7 @@ fn net_connect(c: NativeCall*) -> bool {
   }
 }
 
-fn net_listen(c: NativeCall*) -> bool {
+export fn net_listen(c: NativeCall*) -> bool {
   var host = "127.0.0.1";
   var port = 0;
   if (!port_arg(c, 0, 0, &port) || (has_arg(c, 1) && !str_arg(c, 1, &host))) {
@@ -217,7 +221,7 @@ fn net_listen(c: NativeCall*) -> bool {
   }
 }
 
-fn net_accept(c: NativeCall*) -> bool {
+export fn net_accept(c: NativeCall*) -> bool {
   var slot: Sock* = 0;
   if (!sock_of(c, 0, 1, &slot)) {
     return false;
@@ -239,7 +243,7 @@ fn net_accept(c: NativeCall*) -> bool {
 
 // reads once into the buffer of the socket and gives the byte count, 0 at the end of the
 // stream or a negative error code
-fn fill(slot: Sock*, want: int64) -> int64 {
+export fn fill(slot: Sock*, want: int64) -> int64 {
   var block: uint8* = grab(want);
   var got: int64 = sock_recv(slot->fd, block, want);
   while (got == -NET_EINTR) {
@@ -326,7 +330,7 @@ fn net_read_line(c: NativeCall*) -> bool {
 
 // sock_send_all waits for ever on a socket whose send timeout ran out, so a socket with a
 // timeout sends in its own loop and reports the timeout
-fn send_within(fd: int64, chars: uint8*, n: int64) -> int64 {
+export fn send_within(fd: int64, chars: uint8*, n: int64) -> int64 {
   var done: int64 = 0;
   while (done < n) {
     var sent: int64 = sock_send(fd, chars + done, n - done);
@@ -375,17 +379,21 @@ fn net_set_timeout(c: NativeCall*) -> bool {
   return true;
 }
 
-fn net_close(c: NativeCall*) -> bool {
-  var slot: Sock* = 0;
-  if (!sock_of(c, 0, ANY, &slot)) {
-    return false;
-  }
+export fn sock_release(slot: Sock*) {
   sock_close(slot->fd);
   spin_lock(&g_lock);
   slot->open = false;
   slot->buf.release();
   g_free.push(slot->at);
   spin_unlock(&g_lock);
+}
+
+fn net_close(c: NativeCall*) -> bool {
+  var slot: Sock* = 0;
+  if (!sock_of(c, 0, ANY, &slot)) {
+    return false;
+  }
+  sock_release(slot);
   return true;
 }
 

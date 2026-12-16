@@ -9,71 +9,75 @@ assert(full["query"].keys().join(",") == "x,y,z", "Expected the names in order")
 assert(full["query"]["y"] == "a b c" and full["query"]["z"] == "", "Expected decoded values")
 assert(full.keys().join(",") == "scheme,user,host,port,path,query,fragment", "Expected 7 keys")
 
-let bare = url.parse("/just/a/path")
-assert(
-    bare["scheme"] == nil and bare["user"] == nil and bare["host"] == nil and bare["port"] == nil,
-    "Expected nil parts"
-)
-assert(bare["path"] == "/just/a/path" and len(bare["query"]) == 0, "Expected a path and no query")
-assert(bare["fragment"] == nil, "Expected no fragment")
-assert(url.parse("mailto:a@b.c")["path"] == "a@b.c", "Expected a scheme without a host")
-assert(url.parse("mailto:a@b.c")["scheme"] == "mailto", "Expected the scheme mailto")
-assert(url.parse("file:///etc/hosts")["host"] == "", "Expected an empty host")
-assert(
-    url.parse("//h/p")["host"] == "h" and url.parse("//h/p")["scheme"] == nil,
-    "Expected no scheme"
-)
-assert(
-    url.parse("http://h")["path"] == "" and url.parse("http://h")["port"] == nil,
-    "Expected no path"
-)
-assert(url.parse("http://h:/")["port"] == nil, "Expected an empty port to be nil")
-assert(url.parse("http://[::1]:80/")["host"] == "[::1]", "Expected an address in brackets")
-assert(url.parse("http://[::1]:80/")["port"] == 80, "Expected a port after brackets")
-assert(
-    url.parse("a:b")["scheme"] == "a" and url.parse("1a:b")["scheme"] == nil,
-    "Expected scheme rules"
-)
-assert(url.parse("x?a=1&a=2")["query"]["a"] == "2", "Expected the last value to win")
-assert(url.parse("x?%41%3d=%26")["query"]["A="] == "&", "Expected escapes in a query")
-assert(url.parse("x#a?b")["fragment"] == "a?b", "Expected the first # to end the query")
+let bare = url.parse("http://h")
+assert(bare["user"] == nil and bare["fragment"] == nil, "Expected nil parts")
+assert(bare["port"] == 80 and bare["path"] == "/", "Expected the port and the path to default")
+assert(len(bare["query"]) == 0, "Expected no query")
+assert(url.parse("https://h")["port"] == 443, "Expected 443 for https")
+assert(url.parse("ws://h")["port"] == 80 and url.parse("wss://h")["port"] == 443, "Expected ws")
+assert(url.parse("http://h:/")["port"] == 80, "Expected an empty port to be the default")
+assert(url.parse("http://h:65535/")["port"] == 65535, "Expected the highest port")
+assert(url.parse("http://@h/")["user"] == nil, "Expected an empty user to be nil")
+assert(url.parse("http://[::1]:81/")["host"] == "::1", "Expected an address without brackets")
+assert(url.parse("http://[::1]:81/")["port"] == 81, "Expected a port after brackets")
+assert(url.parse("http://h/x?a=1&a=2")["query"]["a"] == "2", "Expected the last value to win")
+assert(url.parse("http://h/?%41%3d=%26")["query"]["A="] == "&", "Expected escapes in a query")
+assert(url.parse("http://h/#a?b")["fragment"] == "a?b", "Expected the first # to end the query")
+
+let capital = url.parse("HTTP://Example.COM/Path")
+assert(capital["scheme"] == "HTTP" and capital["host"] == "Example.COM", "Expected the text as is")
+assert(url.parse("Https://h")["port"] == 443, "Expected 443 for Https")
+assert(url.parse("WSS://h/x")["path"] == "/x", "Expected a path after WSS")
 
 assert(url.escape("a b/é~") == "a%20b%2F%C3%A9~", "Expected an escaped text")
 assert(url.escape("AZaz09-._~") == "AZaz09-._~" and url.escape("") == "", "Expected plain bytes")
 assert(url.unescape("a%20b%2fx%C3%A9") == "a b/x\xC3\xA9", "Expected an unescaped text")
-assert(url.unescape("a+b") == "a+b", "Expected a plus to stay")
+assert(url.unescape("a+b") == "a+b" and url.unescape("") == "", "Expected a plus to stay")
 check all s: str -> url.unescape(url.escape(s)) == s
+
+let pairs = url.query("a=1&b=%41+c&a=2&flag&&=x")
+assert(pairs.keys().join(",") == "a,b,flag,", "Expected the names in order")
+assert(pairs["a"] == "2" and pairs["b"] == "A c" and pairs["flag"] == "", "Expected the values")
+assert(pairs[""] == "x" and len(url.query("")) == 0, "Expected an empty name and an empty query")
 
 fn same(text: str) -> bool { url.text(url.parse(text)) == text }
 assert(same("http://ann@example.com:8080/a/b?x=1&y=a%20b#top"), "Expected a round trip")
-assert(same("mailto:a@b.c") and same("/p?q=1"), "Expected two round trips")
-assert(same("file:///etc/hosts"), "Expected a file url to round trip")
-assert(same("http://[::1]:80/") and same("x#") and same("//h"), "Expected 3 more round trips")
+assert(same("https://h:443/") and same("http://[::1]:80/p"), "Expected two round trips")
 assert(url.text(["scheme": "http", "host": "h", "port": 81]) == "http://h:81", "Expected a url")
 assert(url.text([:]) == "" and url.text(["path": "a b"]) == "a b", "Expected few parts")
 assert(url.text(["a": 1, "b": "x"]) == "", "Expected other keys to count for nothing")
+assert(url.text(["scheme": "mailto", "path": "a@b.c"]) == "mailto:a@b.c", "Expected no host")
+assert(url.text(["host": "::1", "path": "/"]) == "//[::1]/", "Expected brackets for an address")
 let query = ["a b": "c&d", "e": ""]
 assert(
     url.text(["host": "h", "path": "/", "query": query]) == "//h/?a%20b=c%26d&e=",
     "Expected an escaped query"
 )
+let parts = url.parse("http://h/p?q=1")
+parts["query"]["q"] = "2 3"
+assert(url.text(parts) == "http://h:80/p?q=2%203", "Expected a changed query")
 
-fn reason(text: str) -> any { try url.parse(text) catch e { e.message } }
-fn kind(text: str) -> any { try url.parse(text) catch e { e.data } }
-assert(kind("a b") == "syntax" and kind("a\n") == "syntax", "Expected a space to fail")
+fn reason(f: fn) -> any { try f() catch e { [e.message, e.data] } }
 assert(
-    reason("http://h/a b") == "url.parse: a space or control byte at byte 10",
-    "Expected the place of a space"
+    reason(fn () { url.parse("a b") }) == ["url.parse: bad URL", "bad URL"],
+    "Expected a space to fail"
 )
-assert(kind("http://h:99999/") == "syntax", "Expected a big port to fail")
-assert(reason("http://h:65536/") == "url.parse: the port is too big", "Expected a port limit")
-assert(url.parse("http://h:65535/")["port"] == 65535, "Expected the highest port")
-assert(reason("http://h:x/") == "url.parse: the port is not a number", "Expected a bad port")
-assert(kind("http://a@b@c/") == "syntax", "Expected two @ to fail")
-assert(kind("http://[::1/") == "syntax", "Expected an open bracket to fail")
-assert(kind("http://[::1]x/") == "syntax", "Expected text after brackets to fail")
-assert(kind("?a=%zz") == "syntax" and kind("?a=%4") == "syntax", "Expected a bad escape to fail")
+for bad in [
+    "http://h/a b", "a\n", "/just/a/path", "mailto:a@b.c", "file:///etc/hosts", "//h/p", "http://",
+    "http:/h", "ftp://h/", "http://h:0/", "http://h:65536/", "http://h:99999/", "http://h:x/",
+    "http://[::1/", "http://[::1]x/", "http://h x/"
+] {
+    assert(reason(fn () { url.parse(bad) })[1] == "bad URL", "Expected " + bad + " to fail")
+}
 assert(
-    try url.unescape("%") catch e { e.message } == "url.unescape: bad % escape at byte 0",
+    reason(fn () { url.parse("http://h/?a=%zz") }) ==
+        ["url.parse: bad percent escape", "bad percent escape"],
+    "Expected a bad escape in a query to fail"
+)
+assert(reason(fn () { url.query("a=%4") })[1] == "bad percent escape", "Expected a short escape")
+assert(
+    reason(fn () { url.unescape("%") }) ==
+        ["url.unescape: bad percent escape", "bad percent escape"],
     "Expected an unescape failure"
 )
+assert(reason(fn () { url.unescape("a%zz") })[1] == "bad percent escape", "Expected a bad escape")
