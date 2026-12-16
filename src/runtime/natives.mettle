@@ -1,6 +1,7 @@
 // The built in functions every program sees, and the helpers natives share.
 import "std/conv";
 import "std/io";
+import "std/math";
 import "../compile/bytecode";
 import "../common/numtext";
 import "../common/output";
@@ -29,6 +30,10 @@ const SHOW_BYTES: int32 = 16777216;
 
 // Appends a whole number below 1e15 in decimal.
 fn whole_add(out: Vec<uint8>*, x: float64) {
+  if (x == 0.0 && signbit(x) != 0) {
+    text_add(out, "-0");
+    return;
+  }
   var digits: uint8[24];
   var n: int64 = if (x < 0.0) { (int64)(-x) } else { (int64)x };
   var at = 24;

@@ -79,3 +79,5 @@ assert(json.parse("\"\\ud83d\\ude00\"") == "😀", "Expected a surrogate pair to
 let selfish = []
 selfish.push(selfish)
 assert((try json.text(selfish) catch e { e.data }) == "bad_value", "Expected a cycle to fail")
+assert(json.text(-0.0) == "-0", "Expected negative zero as json text")
+assert(1 / json.parse("-0") < 0, "Expected json to read negative zero back")

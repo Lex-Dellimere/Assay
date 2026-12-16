@@ -93,6 +93,9 @@ export fn num_text(x: float64) -> string {
   if (x - x != 0.0) {
     return if (x > 0.0) { "inf" } else { "-inf" };
   }
+  if (x == 0.0 && signbit(x) != 0) {
+    return "-0";
+  }
   if (x == floor(x) && x > -WHOLE_LIMIT && x < WHOLE_LIMIT) {
     return "{(int64)x}";
   }

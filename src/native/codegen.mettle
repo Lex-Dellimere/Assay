@@ -223,8 +223,11 @@ fn mod_literal(g: Gen*, d: int32, divisor: int32, whole: bool) {
   x_rr(a, IMUL, RAX, RCX);
   x_imm32(a, RCX, divisor);
   x_rr(a, GROUP3, G3_MUL, RCX);
+  x_rm(a, MOVSD_LOAD, SCRATCH, RIP, x_const(a, SIGN_BIT));
+  x_rr(a, ANDPD, SCRATCH, d);
   x_rr(a, XORPS, d, d);
   x_rr(a, CVTSI2SD, d, RDX);
+  x_rr(a, ORPD, d, SCRATCH);
   x_bind(a, slow.back);
   g->slow.push(slow);
 }

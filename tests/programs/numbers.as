@@ -15,3 +15,17 @@ x *= 2
 x -= 3
 x /= 2
 assert(x == 3.5, "Expected compound assignment")
+
+assert(str(-0.0) == "-0", "Expected the text of negative zero")
+assert(str(0 * -1) == "-0", "Expected a product to keep the sign of zero")
+assert(1 / num(str(-0.0)) < 0, "Expected the text of negative zero to read back")
+assert(1 / num("-0") < 0, "Expected num to keep the sign of zero")
+assert(str(-0.0 % 3) == "-0", "Expected a remainder to keep the sign of zero")
+assert(str([-0.0]) == "[-0]", "Expected negative zero inside an array")
+
+fn rem(a: num) -> num {
+    a % 3
+}
+
+assert(str(rem(-0.0)) == "-0", "Expected a function remainder to keep the sign of zero")
+assert(str(rem(0)) == "0", "Expected the remainder of zero to be zero")

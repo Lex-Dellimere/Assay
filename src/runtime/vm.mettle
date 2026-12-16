@@ -934,7 +934,7 @@ export fn float_mod(x: float64, y: float64) -> float64 {
     var yi: int32 = (int32)y;
     if ((float64)xi == x && (float64)yi == y && yi != 0 && yi != -1) {
       var r: int32 = xi % yi;
-      return if (r == 0 && x < 0.0) { -0.0 } else { (float64)r };
+      return copysign((float64)r, x);
     }
   }
   return fmod(x, y);
@@ -1947,7 +1947,7 @@ fn run_loop(vm: Vm*) -> bool {
         if (is_num(top[-1])) {
           var x: float64 = as_num(top[-1]);
           var whole: int64 = (int64)x;
-          if ((float64)whole == x && whole >= 0 && inst->a > 0) {
+          if ((float64)whole == x && whole > 0 && inst->a > 0) {
             top[-1] = v_num((float64)(whole % (int64)inst->a));
           } else {
             top[-1] = v_num(float_mod(x, (float64)inst->a));

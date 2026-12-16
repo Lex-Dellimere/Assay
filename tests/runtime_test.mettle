@@ -97,7 +97,7 @@ fn format_checks() {
   var nan = f64_from_bits(0x7FF8000000000000);
   var inf = f64_from_bits(0x7FF0000000000000);
   t_str("zero", num_text(0.0), "0");
-  t_str("negative zero", num_text(-0.0), "0");
+  t_str("negative zero", num_text(-0.0), "-0");
   t_str("whole", num_text(3.0), "3");
   t_str("fraction", num_text(1.5), "1.5");
   t_str("negative", num_text(-2.25), "-2.25");
