@@ -101,7 +101,7 @@ fn split(n: int) -> int {
     return left.wait() + right.wait()
 }
 assert(spawn split(20).wait() == 6765, "Expected tasks that wait for tasks")
-fn await(t: any) -> num { t.wait() + 1 }
+fn await(t: any) -> num where type(t) == "task" { t.wait() + 1 }
 assert(spawn await(spawn square(4)).wait() == 17, "Expected a task value to cross")
 
 # the array functions that take a function work in a task
@@ -110,7 +110,7 @@ assert(spawn ordered([3, 1, 2]).wait()[2] == 6, "Expected array functions inside
 
 # done says whether a task has ended, without waiting
 let gate = channel()
-fn held(door: any) -> any { door.receive() }
+fn held(door: any) -> any where type(door) == "channel" { door.receive() }
 let waiting = spawn held(gate)
 assert(not waiting.done(), "Expected a task that waits to be unfinished")
 gate.send(5)

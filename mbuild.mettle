@@ -49,7 +49,7 @@ fn cli_tests() {
     "check_list_untried",
     "assay -c tests/programs/coverage.as",
     "0",
-    "same not tried, the parameter 'x' is any"
+    "same not tried, the parameter 'f' is fn"
   );
   cli(
     "check_list_no_parameters",
@@ -87,6 +87,9 @@ fn cli_tests() {
     "0",
     "coverage.as:8:9: no call reached this when arm"
   );
+  cli("check_any", "assay -c tests/programs/any_values.as", "0", "size checked with 4 calls");
+  cli("check_any_nil", "assay -c tests/programs/any_values.as", "0", "kind checked with 13 calls");
+  cli("check_any_pair", "assay -c tests/programs/any_values.as", "0", "pair checked with 26 calls");
   cli("check_laws", "assay -c tests/programs/laws.as", "0", "checked 1 function and");
   cli("check_only", "assay -c tests/errors/index_range.as", "0", "checked 0 functions");
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
@@ -290,6 +293,7 @@ fn project() {
   mb_test_set("*", "matrix", "debug, release");
 
   program("arr_simple");
+  program("any_values");
   program("arrays");
   program("assign_ops");
   program("base_literals");
@@ -392,6 +396,7 @@ fn project() {
   failure("arm_shadow", "arm_shadow.as:4:25: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
+  failure("check_any", "the check pass called size(nil) before the program started");
   failure("check_claim", "check_claim.as:4:7: error: this check does not hold");
   failure("check_function", "index 0 is out of range (it is empty)");
   failure("check_property", "this check does not hold for a = 0, b = 1");

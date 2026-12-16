@@ -1,6 +1,6 @@
 # a where that fails shows the value of each part of its test
 
-fn within(x: any, lo: any, hi: any) -> any
+fn within(x: num, lo: num, hi: num) -> num
     where lo <= x and x <= hi
 {
     x

@@ -1062,8 +1062,9 @@ print(half([8, 2]))
   the test.
 - Line 5 prints `half([8, 2])`. The first item 8 halves to 4, which makes the output line `4`.
 
-A function with a parameter of type `any`, `fn` or `record` is not tried, so its mistakes show
-only when that line runs. `assay -c file.as` runs the load and the check and prints what became
+A function with a parameter of type `fn` or `record` is not tried, so its mistakes show
+only when that line runs. A parameter of type `any` is tried with `nil`, booleans, numbers, text,
+arrays and maps. `assay -c file.as` runs the load and the check and prints what became
 of each function.
 
 ```text
@@ -1078,9 +1079,9 @@ fn sign(n: int) -> str {
 
 fn answer() -> int { 42 }
 
-fn same(x: any) -> any { x }
+fn same(f: fn) -> any { f(1) }
 
-print(sign(3), answer(), same(1))
+print(sign(3), answer(), same(fn (n) { n }))
 ```
 
 ```bash
@@ -1090,7 +1091,7 @@ assay -c coverage.as
 ```text
 sign checked with 13 calls
 answer not tried, it has no parameters
-same not tried, the parameter 'x' is any
+same not tried, the parameter 'f' is fn
 coverage.as:3:9: no call reached this when arm
 checked 1 function and 0 checks with 14 calls
 ```
@@ -1100,7 +1101,7 @@ checked 1 function and 0 checks with 14 calls
   Seven of those are new, which are 5, 6, 7, 8, 49, 50 and 51. With the six small values of
   `int` they make 13 values.
 - `answer not tried, it has no parameters` says there was nothing to vary.
-- `same not tried, the parameter 'x' is any` says why `same` was left out.
+- `same not tried, the parameter 'f' is fn` says why `same` was left out.
 - `coverage.as:3:9: no call reached this when arm` names the first arm, which needs a number
   above 50 that leaves 6 when divided by 7. None of the small values has both.
 - The last line counts the functions, the checks and the calls.
@@ -1997,7 +1998,7 @@ variables, so two tasks cannot change the same value.
 ```assay
 fn square(n: int) -> int { n * n }
 
-fn feed(out: any, count: int) -> nil {
+fn feed(out: any, count: int) -> nil where type(out) == "channel" {
     for i in 0..count { out.send(i) }
     out.close()
 }

@@ -508,11 +508,12 @@ flowchart TB
 - A `let` and an `fn` of the top level run. A `var` and any other statement of the top level
   wait for the run, and a `var` of the top level has no value during the pass.
 - A function is tried when a `let` or an `fn` of the top level defines it, it has a parameter,
-  and each parameter has a type other than `any`, `fn` and `record`.
+  and each parameter has a type other than `fn` and `record`.
 - The small values of `bool` are `false` and `true`. Of `int`: 0, 1, -1, 2, 3 and 10. Of
   `num`: 0, 1, -1, 2, 0.5 and -2.5. Of `str`: `""`, `"a"`, `"ab"`, `" "` and `"Zz9"`. Of
   `array`: `[]`, `[0]`, `[2, 1]`, `["a"]` and `["b", "a"]`. Of `map`: `[:]`, `["a": 1]` and
-  `["a": 1, "b": "x"]`.
+  `["a": 1, "b": "x"]`. Of `any` and `any?`: `nil`, `false`, `true`, 0, 1, -1, 0.5, `""`,
+  `"a"`, `[]`, `[0]`, `[:]` and `["a": 0]`.
 - The small values of `[T]` are the empty array and the arrays of one and of two small values
   of `T`. Those of `[K: V]` are the empty map and the maps of one and of two keys, each with
   a small value of `V`.
@@ -534,13 +535,42 @@ flowchart TB
   takes more than 200000 calls and loop passes. `print` and the output functions of `io`
   print nothing during the pass.
 
+A parameter of type `any` takes each of those values, so a function that works on some kinds
+of value has to say which. This `size` fails on `nil`:
+
+```text
+size.as:1:26: error: cannot take the length of nil
+   │
+ 1 │ fn size(x: any) -> int { len(x) }
+   │                          ^
+   │
+    the check pass called size(nil) before the program started
+  in size (size.as:1)
+```
+
+A `where` test that names the kinds leaves the other values out, and the program starts:
+
+```assay
+fn size(x: any) -> int
+    where type(x) == "string" or type(x) == "array"
+{
+    len(x)
+}
+
+print(size("abc"), size([1, 2]))
+```
+
+```output
+3 2
+```
+
 `assay -c` lists each function of the file and what became of it, then each `when` arm and
 each `else` of a checked function that no call reached, then the totals.
 
 ```text
 sign checked with 9 calls
 answer not tried, it has no parameters
-same not tried, the parameter 'x' is any
+same not tried, the parameter 'f' is fn
 load set aside, it needs the world outside the program
 coverage.as:7:9: no call reached this when arm
 checked 1 function and 0 checks with 11 calls
@@ -1333,7 +1363,7 @@ flowchart LR
 ```assay
 fn square(n: int) -> int { n * n }
 
-fn feed(out: any, count: int) -> nil {
+fn feed(out: any, count: int) -> nil where type(out) == "channel" {
     for i in 0..count { out.send(i) }
     out.close()
 }

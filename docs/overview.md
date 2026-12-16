@@ -189,9 +189,10 @@ flowchart TB
   verdict == yes ==> refuse["print each failing call,<br/>status 1"]
 ```
 
-- A function is tried when every parameter has a type other than `any`, `fn` and `record`.
+- A function is tried when every parameter has a type other than `fn` and `record`.
 - The small values of `int` are 0, 1, -1, 2, 3 and 10, and those of `num` are 0, 1, -1, 2,
-  0.5 and -2.5.
+  0.5 and -2.5. Those of `any` are nil, `false`, `true`, 0, 1, -1, 0.5, `""`, `"a"`, `[]`,
+  `[0]`, `[:]` and `["a": 0]`.
   Strings, arrays, maps, choices and booleans have their own short lists. A narrowed type
   keeps the values its test accepts, and a bit type adds its least and greatest number.
 - Each number literal in a function's body joins the small values of its numeric parameters,

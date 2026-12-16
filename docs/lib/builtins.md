@@ -215,7 +215,7 @@ a keyword that starts a call as a task and gives a task value, which has the met
 `done`. The [reference](../reference.md#tasks-and-channels) holds the rules of both.
 
 ```assay
-fn feed(out: any, count: int) -> nil {
+fn feed(out: any, count: int) -> nil where type(out) == "channel" {
     for i in 0..count { out.send(i * i) }
     out.close()
 }

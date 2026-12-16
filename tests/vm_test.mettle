@@ -63,7 +63,8 @@ fn main() -> int32 {
   t_eq("fault that the kinds make certain", status_of("let n = 1; n.a"), 2);
   t_eq("argument sure to break a guard", status_of("fn f(a: int) -> int {{ a }; f(\"x\")"), 2);
 
-  t_ok("program with no guards is sound", sound("fn f(a: any) -> any {{ a[0] }"));
+  t_ok("function with a record parameter is sound", sound("fn f(a: record) -> any {{ a.x }"));
+  t_ok("function that faults on nil", !sound("fn f(a: any) -> any {{ a[0] }"));
   t_ok("guarded function that holds", sound("fn f(n: int) -> int {{ n + 1 }"));
   t_ok("function that reads a file", sound("use fs\nfn f(p: str) -> str {{ fs.read(p) }"));
   t_ok("function that never ends", sound("fn f(n: int) -> nil {{ for {{ } }"));

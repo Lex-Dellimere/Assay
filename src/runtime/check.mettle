@@ -92,6 +92,25 @@ fn add_literals(ck: Checker*, kind: int32, out: int32) {
   }
 }
 
+fn any_values(h: Heap*, out: int32) {
+  var empty: Value = new_map(h);
+  var keyed: Value = new_map(h);
+  map_set(h, keyed, text_value(h, "a"), v_num(0.0));
+  array_push(h, out, v_nil());
+  array_push(h, out, v_bool(false));
+  array_push(h, out, v_bool(true));
+  array_push(h, out, v_num(0.0));
+  array_push(h, out, v_num(1.0));
+  array_push(h, out, v_num(-1.0));
+  array_push(h, out, v_num(0.5));
+  array_push(h, out, text_value(h, ""));
+  array_push(h, out, text_value(h, "a"));
+  array_push(h, out, list_of(h, v_nil(), v_nil(), 0));
+  array_push(h, out, list_of(h, v_num(0.0), v_nil(), 1));
+  array_push(h, out, empty);
+  array_push(h, out, keyed);
+}
+
 // Adds the small values of a kind to the array `out`. Returns false for a kind that has none.
 fn small_values(ck: Checker*, kind: int32, out: int32) -> bool {
   var h = &ck->vm->heap;
@@ -130,6 +149,8 @@ fn small_values(ck: Checker*, kind: int32, out: int32) -> bool {
     array_push(h, out, two);
   } else if (kind == GUARD_NIL) {
     array_push(h, out, v_nil());
+  } else if (kind == GUARD_ANY) {
+    any_values(h, out);
   } else {
     return false;
   }
@@ -413,7 +434,7 @@ fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
   if (ref <= 0 || depth > GUARD_CHAIN) {
     return false;
   }
-  if (takes_nil(ref)) {
+  if (takes_nil(ref) && (is_type(ref) || (ref & 15) != GUARD_ANY)) {
     array_push(h, out, v_nil());
   }
   if (!is_type(ref)) {

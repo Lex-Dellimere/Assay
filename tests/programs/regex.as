@@ -10,10 +10,11 @@ fn show(m: map?) -> str where m == nil or m.has("groups") {
 }
 
 # find must give the start, the end and each group as written in the third argument
-fn expect(pattern: any, subject: any, wanted: any) -> nil {
-    let got = show(regex.find(pattern, subject))
-    assert(got == wanted, "Expected {pattern} on {subject} to give {wanted}, not {got}")
-}
+fn expect(pattern: str, subject: str, wanted: str) -> nil
+    where show(regex.find(pattern, subject)) == wanted {
+        let got = show(regex.find(pattern, subject))
+        assert(got == wanted, "Expected {pattern} on {subject} to give {wanted}, not {got}")
+    }
 
 # literal bytes, the dot and escapes
 expect("abc", "abc", "0 3")
