@@ -101,7 +101,7 @@ fn cli_tests() {
   );
   cli(
     "memory_queue",
-    "assay --memory 1 -e 'let c = channel(99); for i in 0..20 {{ c.send(\"x\".repeat(200000)) }'",
+    "assay --memory 1 -e 'let c = channel(99); for i in 0..20 {{ c.send(\"x\".repeat(99999)) }'",
     "1",
     "out of memory"
   );
