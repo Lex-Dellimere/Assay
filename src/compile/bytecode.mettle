@@ -26,7 +26,7 @@ export enum Op {
   SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
   GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
   ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn,
-  TypeValue, FieldTest, FieldGuard, Needs, Reach, GlobalJump, Gate, Unmet
+  TypeValue, FieldTest, FieldGuard, Needs, Reach, GlobalJump, Gate, Unmet, Side, Leaf
 }
 
 // `at` packs the source line and column: see `place`.
@@ -454,7 +454,7 @@ export struct Program {
   setup: fn(Program*) -> void;
 }
 
-const OP_NAMES: string[111] = [
+const OP_NAMES: string[113] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
@@ -474,7 +474,7 @@ const OP_NAMES: string[111] = [
   "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
   "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
   "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs", "Reach", "GlobalJump",
-  "Gate", "Unmet"
+  "Gate", "Unmet", "Side", "Leaf"
 ];
 
 export fn op_name(op: Op) -> string = OP_NAMES[(int32)op];

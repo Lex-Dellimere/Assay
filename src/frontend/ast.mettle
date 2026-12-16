@@ -1,4 +1,5 @@
 // Syntax tree stored as a flat arena. Nodes refer to each other by index.
+import "std/conv";
 import "../common/interner";
 import "../runtime/value";
 import "../common/vec";
@@ -304,6 +305,9 @@ export struct Ast {
   roots: Span;
   sources: Vec<string>;
   cuts: Vec<int32>;
+  span_from: Vec<int32>;
+  span_to: Vec<int32>;
+  span_src: Vec<int32>;
 
   method add(n: Node, line: int32, col: int32) -> int32 {
     this.lines.push(line);
@@ -333,6 +337,48 @@ export struct Ast {
     }
     return { first: first, count: items->len };
   }
+}
+
+export fn ast_span(ast: Ast*, id: int32, src: int32, from: int32, to: int32) {
+  while (ast->span_from.len <= id) {
+    ast->span_from.push(0);
+    ast->span_to.push(0);
+    ast->span_src.push(0);
+  }
+  ast->span_from.data[id] = from;
+  ast->span_to.data[id] = to;
+  ast->span_src.data[id] = src + 1;
+}
+
+// the text of a node on one line or empty when the parser did not keep it
+export fn node_text(ast: Ast*, id: int32) -> string {
+  if (id < 0 || id >= ast->span_src.len || ast->span_src.data[id] == 0) {
+    return "";
+  }
+  var from: int32 = ast->span_from.data[id];
+  var text: string = str_slice(ast->sources.data[ast->span_src.data[id] - 1], (int64)from,
+    (int64)(ast->span_to.data[id] - from));
+  return one_line(text);
+}
+
+fn one_line(text: string) -> string {
+  var out: Vec<uint8>;
+  var gap: bool = false;
+  for i in 0..text.length {
+    var b: uint8 = text[i];
+    if (b == '\n' || b == '\r') {
+      gap = true;
+    } else if (gap && (b == ' ' || b == '\t')) {
+      continue;
+    } else {
+      if (gap) {
+        out.push(' ');
+        gap = false;
+      }
+      out.push(b);
+    }
+  }
+  return str_from_bytes((cstring)out.data, (int64)out.len);
 }
 
 // An empty tree whose names and string literals go to the given tables.

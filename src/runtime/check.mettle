@@ -11,6 +11,8 @@ import "heap";
 import "calc";
 import "holds";
 import "maps";
+import "facts";
+import "shrink";
 import "natives";
 import "wire";
 import "value";
@@ -20,6 +22,7 @@ const CASES: int32 = 240;
 const CALL_FUEL: int64 = 200000;
 const CHECK_DEPTH: int32 = 1000;
 const GUARD_CHAIN: int32 = 8;
+const SHRINK_TRIES: int32 = 120;
 
 // What trying a function came to: it has a parameter with no small values, it ran, or it
 // stopped at a limit or at a need for the world outside.
@@ -42,6 +45,8 @@ struct Checker {
   claims: int32;
   calls: int32;
   failed: int32;
+  fail_at: int32;
+  fail_unit: int32;
 }
 
 fn text_value(h: Heap*, text: string) -> Value = str_new_text(h, text);
@@ -447,41 +452,6 @@ fn candidates(ck: Checker*, ref: int32, out: int32, depth: int32) -> bool {
   return narrowed(ck, type_at(ref), out, depth);
 }
 
-fn fresh_record(h: Heap*, v: Value) -> Value {
-  var o = &h->objs.data[id_of(v)];
-  var n: int32 = h->shapes->shapes.data[o->shape].count;
-  var props: Value* = props_for(n);
-  for i in 0..n {
-    props[i] = fresh(h, h->objs.data[id_of(v)].props[i]);
-  }
-  return v_obj(new_obj(h, h->objs.data[id_of(v)].shape, -1, props));
-}
-
-// A copy of an array, map or record, so that a call cannot change the value the next call gets.
-fn fresh(h: Heap*, v: Value) -> Value {
-  if (record_of(h, v) > 0) {
-    return fresh_record(h, v);
-  }
-  if (is_array(h, v)) {
-    var count: int32 = h->objs.data[id_of(v)].item_len;
-    var copy: int32 = new_array(h, count);
-    for i in 0..count {
-      array_push(h, copy, fresh(h, h->objs.data[id_of(v)].items[i]));
-    }
-    return v_obj(copy);
-  }
-  if (is_map(v)) {
-    var copy: Value = new_map(h);
-    var e: int32 = map_next(h, v, 0);
-    while (e >= 0) {
-      map_set(h, copy, map_key_at(h, v, e), fresh(h, map_value_at(h, v, e)));
-      e = map_next(h, v, e + 1);
-    }
-    return copy;
-  }
-  return v;
-}
-
 fn call_text(ck: Checker*, f: Value, args: Value*, argc: int32) -> string {
   var out: Vec<uint8>;
   var proto: Proto* = proto_of_fun(ck->vm, f);
@@ -508,21 +478,35 @@ fn complain(ck: Checker*, unit: int32, at: int32, msg: string) {
 // runs a false claim again through its Gate so that it notes each part
 fn show_parts(ck: Checker*, f: Value, args: Value*, argc: int32) {
   var vm: Vm* = ck->vm;
-  vm->seen.len = 0;
+  clear_notes(vm);
   vm->probing = true;
   vm->fuel = CALL_FUEL;
   vm->halt = "out of fuel";
   var ok: bool = vm_call(vm, f, args, argc);
   vm->probing = false;
   if (!ok) {
-    vm->seen.len = 0;
+    clear_notes(vm);
   }
 }
 
-fn complain_parts(ck: Checker*, unit: int32, at: int32, msg: string, note: string) {
+fn claim_width(vm: Vm*, f: Value) -> int32 {
+  var proto: Proto* = proto_of_fun(vm, f);
+  for i in 0..proto->code_len {
+    if (proto->code[i].op == Op.Gate) {
+      return proto->code[i].c;
+    }
+  }
+  return 0;
+}
+
+fn complain_parts(ck: Checker*, unit: int32, at: int32, width: int32, msg: string, note: string) {
   var u: Unit = ck->vm->prog->units.data[unit];
   var r: Report = report_new(u.name, u.src, place_line(at), place_col(at), msg);
-  probe_marks(ck->vm, &r.marks);
+  report_span(&r, width);
+  var why: string = probe_why(ck->vm);
+  if (why.length > 0) {
+    report_note(&r, why);
+  }
   if (note.length > 0) {
     report_note(&r, note);
   }
@@ -576,8 +560,130 @@ fn check_frames(ck: Checker*) -> int32 {
   return if (ck->depth < CHECK_DEPTH) { ck->depth } else { CHECK_DEPTH };
 }
 
+// copies of the values of the array cur with item in place of the one at swap
+fn load_args(h: Heap*, cur: int32, swap: int32, item: Value, args: Value*, argc: int32) {
+  for i in 0..argc {
+    var v: Value = if (i == swap) { item } else { h->objs.data[cur].items[i] };
+    args[i] = fresh(h, v);
+  }
+}
+
+// true when the call fails the way the first failing call did
+fn fails_again(ck: Checker*, f: Value, args: Value*, argc: int32, must_hold: bool) -> bool {
+  var vm: Vm* = ck->vm;
+  var calls: int32 = ck->calls;
+  var ok: bool = probe(ck, f, args, argc);
+  ck->calls = calls;
+  if (must_hold) {
+    return ok && !is_true(vm->result);
+  }
+  return !ok && vm->raised == RAISE_FAULT && vm->error_gives
+    && vm->error_at == ck->fail_at && vm->error_unit == ck->fail_unit;
+}
+
+// smaller values in the array cur while the call still fails
+fn shrink_call(ck: Checker*, f: Value, argc: int32, cur: int32, must_hold: bool) {
+  var h: Heap* = &ck->vm->heap;
+  var args: Value[16];
+  var tries: int32 = 0;
+  var again: bool = true;
+  while (again && tries < SHRINK_TRIES) {
+    again = false;
+    for i in 0..argc {
+      var cands: int32 = new_array(h, 0);
+      array_push(h, ck->pool, v_obj(cands));
+      shrinks(h, cands, h->objs.data[cur].items[i], 0);
+      var count: int32 = h->objs.data[cands].item_len;
+      var k: int32 = 0;
+      while (k < count && tries < SHRINK_TRIES) {
+        var item: Value = h->objs.data[cands].items[k];
+        tries = tries + 1;
+        load_args(h, cur, i, item, &args[0], argc);
+        if (fails_again(ck, f, &args[0], argc, must_hold)) {
+          h->objs.data[cur].items[i] = item;
+          again = true;
+          k = count;
+        }
+        k = k + 1;
+      }
+    }
+  }
+}
+
+fn param_name(ck: Checker*, proto: Proto*, i: int32) -> string {
+  return ck->vm->prog->names.text(proto->params[i]);
+}
+
+fn separator(ck: Checker*, proto: Proto*, t: Tally*) -> string {
+  var k: int32 = tally_pick(t);
+  if (k < 0) {
+    return "";
+  }
+  var f: Fact = t->facts.data[k];
+  var b: string = if (f.b >= 0) { param_name(ck, proto, f.b) } else { "" };
+  return fact_text(f, param_name(ck, proto, f.a), b);
+}
+
+fn gives_who(ck: Checker*, proto: Proto*) -> string {
+  var who: string = ck->vm->prog->names.text(proto->name);
+  return if (who[0] == '#') { str_slice(who, 1, (int64)who.length - 1) } else { who };
+}
+
+// when is the fact that the failing calls have and the passing calls lack or empty
+fn report_failure(
+  ck: Checker*,
+  f: Value,
+  unit: int32,
+  at: int32,
+  must_hold: bool,
+  cur: int32,
+  when: string
+) {
+  var vm: Vm* = ck->vm;
+  var proto: Proto* = proto_of_fun(vm, f);
+  var argc: int32 = proto->arity;
+  var args: Value[16];
+  shrink_call(ck, f, argc, cur, must_hold);
+  load_args(&vm->heap, cur, -1, v_nil(), &args[0], argc);
+  if (must_hold) {
+    show_parts(ck, f, &args[0], argc);
+    var shown: string = failed_for(ck, f, &args[0], argc);
+    var msg: string = "this check does not hold for {shown}";
+    var note: string = "";
+    if (when.length > 0) {
+      msg = "this check does not hold when {when}";
+      note = "the check pass tried {shown}";
+    }
+    complain_parts(ck, unit, at, claim_width(vm, f), msg, note);
+    return;
+  }
+  var len: int32 = (int32)vm->prog->names.text(proto->name).length;
+  var headline: string = "";
+  if (when.length > 0) {
+    headline = "{gives_who(ck, proto)} breaks its gives test when {when}";
+  }
+  probe(ck, f, &args[0], argc);
+  vm_report_called(vm, unit, at, len, call_text(ck, f, &args[0], argc), headline);
+  ck->failed = ck->failed + 1;
+}
+
+fn gives_failed(vm: Vm*, ok: bool, must_hold: bool) -> bool {
+  return !ok && !must_hold && vm->raised == RAISE_FAULT && vm->error_gives;
+}
+
+fn keep_args(ck: Checker*, args: Value*, argc: int32) -> int32 {
+  var h: Heap* = &ck->vm->heap;
+  var cur: int32 = new_array(h, argc);
+  array_push(h, ck->pool, v_obj(cur));
+  for i in 0..argc {
+    array_push(h, cur, fresh(h, args[i]));
+  }
+  return cur;
+}
+
 // Calls `f` with small values for its guarded parameters. With `must_hold` each call has to
-// give true. Returns one of the TRY numbers.
+// give true. A failing call is made smaller, and the calls that passed say when it fails.
+// Returns one of the TRY numbers.
 fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool) -> int32 {
   var vm: Vm* = ck->vm;
   var h = &vm->heap;
@@ -603,6 +709,9 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
   var total: int64 = combinations(h, &lists[0], argc);
   var cases: int64 = if (total < (int64)CASES) { total } else { (int64)CASES };
   var stride: int64 = stride_of(total, cases);
+  var tally: Tally = tally_new(argc);
+  var first: int32 = -1;
+  var result: int32 = TRY_RAN;
   for k in 0..cases {
     var pick: int64 = (k * stride) % total;
     for i in 0..argc {
@@ -610,34 +719,45 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
       args[i] = fresh(h, h->objs.data[lists[i]].items[pick % count]);
       pick = pick / count;
     }
+    tally_look(h, &tally, &args[0]);
     var ok: bool = probe(ck, f, &args[0], argc);
     if (!ok && vm->raised == RAISE_UNMET) {
       ck->calls = ck->calls - 1;
       continue;
     }
     if (!ok && vm->raised == RAISE_LIMIT) {
-      return TRY_SPENT;
+      result = TRY_SPENT;
+      break;
     }
     if (!ok && vm->raised == RAISE_SKIP) {
-      return TRY_STOPPED;
+      result = TRY_STOPPED;
+      break;
     }
-    if (!ok && (vm->raised == RAISE_FAULT || must_hold)) {
+    var broke: bool = gives_failed(vm, ok, must_hold) || (ok && must_hold && !is_true(vm->result));
+    if (!ok && !broke && (vm->raised == RAISE_FAULT || must_hold)) {
       var len: int32 = 0;
       if (!must_hold && proto->name >= 0) {
         len = (int32)vm->prog->names.text(proto->name).length;
       }
-      vm_report_called(vm, unit, at, len, call_text(ck, f, &args[0], argc));
+      vm_report_called(vm, unit, at, len, call_text(ck, f, &args[0], argc), "");
       ck->failed = ck->failed + 1;
-      return TRY_RAN;
+      first = -1;
+      break;
     }
-    if (ok && must_hold && !is_true(vm->result)) {
-      show_parts(ck, f, &args[0], argc);
-      var msg: string = "this check does not hold for {failed_for(ck, f, &args[0], argc)}";
-      complain_parts(ck, unit, at, msg, "");
-      return TRY_RAN;
+    if (broke || ok) {
+      tally_done(&tally, broke);
+    }
+    if (broke && first < 0) {
+      ck->fail_at = vm->error_at;
+      ck->fail_unit = vm->error_unit;
+      first = keep_args(ck, &args[0], argc);
     }
   }
-  return TRY_RAN;
+  if (first >= 0 && result == TRY_RAN) {
+    report_failure(ck, f, unit, at, must_hold, first, separator(ck, proto, &tally));
+  }
+  tally_release(&tally);
+  return result;
 }
 
 fn run_claim(ck: Checker*, thunk: Value) {
@@ -659,7 +779,7 @@ fn run_claim(ck: Checker*, thunk: Value) {
   }
   if (!is_fun(claim)) {
     show_parts(ck, thunk, 0, 0);
-    complain_parts(ck, proto->unit, at, "this check does not hold", "");
+    complain_parts(ck, proto->unit, at, claim_width(vm, thunk), "this check does not hold", "");
     return;
   }
   if (try_function(ck, claim, proto->unit, at, true) == TRY_NO_VALUES) {

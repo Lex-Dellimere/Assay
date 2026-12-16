@@ -1567,9 +1567,17 @@ fn has_postfix(p: Parser*) -> bool {
   return (at(p, Tk.TLBrack) || at(p, Tk.TLParen)) && !line_ends(p);
 }
 
+fn mark_span(p: Parser*, id: int32, from: int32) {
+  if (id >= 0) {
+    ast_span(p->ast, id, p->source, from, p->prev.start + p->prev.len);
+  }
+}
+
 // A value followed by any run of `.name`, `[key]` and `(args)`.
 fn parse_postfix(p: Parser*) -> int32 {
+  var first: int32 = p->cur.start;
   var target: int32 = parse_literal(p);
+  mark_span(p, target, first);
   while (target >= 0 && has_postfix(p)) {
     var open: Token = p->cur;
     bump(p);
@@ -1580,6 +1588,7 @@ fn parse_postfix(p: Parser*) -> int32 {
     } else {
       target = parse_args(p, target, open);
     }
+    mark_span(p, target, first);
   }
   return target;
 }
@@ -1620,7 +1629,9 @@ fn parse_unary(p: Parser*) -> int32 {
   if (node.inner < 0) {
     return -1;
   }
-  return add(p, Node.Unary(node), t.line, t.col);
+  var made: int32 = add(p, Node.Unary(node), t.line, t.col);
+  mark_span(p, made, t.start);
+  return made;
 }
 
 // Binary levels from the tightest: ?? * / % + - & ^ | shifts comparisons equality and or.
@@ -1692,6 +1703,7 @@ fn binary_at(p: Parser*, level: int32) -> int32 {
   if (level == 0) {
     return parse_unary(p);
   }
+  var first: int32 = p->cur.start;
   var lhs: int32 = binary_at(p, level - 1);
   var start: int32 = p->chain;
   while (lhs >= 0 && has_operator(p, level)) {
@@ -1712,6 +1724,7 @@ fn binary_at(p: Parser*, level: int32) -> int32 {
       return -1;
     }
     lhs = add(p, Node.Binary(node), t.line, t.col);
+    mark_span(p, lhs, first);
   }
   p->chain = start;
   return lhs;

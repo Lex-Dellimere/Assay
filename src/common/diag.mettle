@@ -1,4 +1,4 @@
-// errors with their place in the source, labels on other lines, values under a test and notes
+// errors with their place in the source, labels on other lines and notes
 import "std/conv";
 import "std/env";
 import "std/io";
@@ -12,11 +12,6 @@ export struct Label {
   text: string;
 }
 
-export struct Mark {
-  col: int32;
-  text: string;
-}
-
 export struct Report {
   file: string;
   src: string;
@@ -25,7 +20,6 @@ export struct Report {
   len: int32;
   msg: string;
   labels: Vec<Label>;
-  marks: Vec<Mark>;
   notes: Vec<string>;
 }
 
@@ -74,13 +68,6 @@ export fn report_label(r: Report*, line: int32, col: int32, len: int32, text: st
   r->labels.push(l);
 }
 
-export fn report_mark(r: Report*, col: int32, text: string) {
-  var m: Mark;
-  m.col = col;
-  m.text = text;
-  r->marks.push(m);
-}
-
 export fn report_note(r: Report*, text: string) {
   r->notes.push(text);
 }
@@ -113,7 +100,7 @@ fn spaces(n: int32) {
   }
 }
 
-// moves from column `from` to column `to` of `text`, keeping its tabs so marks line up
+// moves from column `from` to column `to` of `text`, keeping its tabs so underlines line up
 fn walk(text: string, from: int32, to: int32) {
   var i: int32 = from;
   while (i < to) {
@@ -154,47 +141,6 @@ fn numbered(color: bool, w: int32, line: int32, text: string) {
   if (text.length > 0) {
     println_err(" {text}");
   } else {
-    println_err("");
-  }
-}
-
-fn sort_marks(r: Report*) {
-  for i in 1..r->marks.len {
-    var j: int32 = i;
-    while (j > 0 && r->marks.data[j - 1].col > r->marks.data[j].col) {
-      var t: Mark = r->marks.data[j];
-      r->marks.data[j] = r->marks.data[j - 1];
-      r->marks.data[j - 1] = t;
-      j = j - 1;
-    }
-  }
-}
-
-// draws a bar under each mark, then one row for each value from the right
-fn draw_marks(r: Report*, color: bool, w: int32, text: string) {
-  sort_marks(r);
-  for row in 0..r->marks.len + 1 {
-    var last: int32 = r->marks.len - row;
-    bar(color, w);
-    print_err(" ");
-    var at: int32 = 1;
-    for k in 0..r->marks.len {
-      if (k > last) {
-        break;
-      }
-      var m: Mark = r->marks.data[k];
-      if (m.col < at) {
-        continue;
-      }
-      walk(text, at, m.col);
-      if (k == last) {
-        print_err(paint(color, "36", m.text));
-        at = m.col + (int32)m.text.length;
-      } else {
-        print_err(paint(color, "34", "│"));
-        at = m.col + 1;
-      }
-    }
     println_err("");
   }
 }
@@ -263,9 +209,7 @@ export fn report_print(r: Report*) {
     }
     var text: string = source_line(r->src, line);
     numbered(color, w, line, text);
-    if (line == r->line && r->marks.len > 0) {
-      draw_marks(r, color, w, text);
-    } else if (line == r->line) {
+    if (line == r->line) {
       underline(r, color, w, text, r->col, r->len);
     }
     for k in 0..r->labels.len {
@@ -284,7 +228,6 @@ export fn report_print(r: Report*) {
   }
   lines.release();
   r->labels.release();
-  r->marks.release();
   r->notes.release();
 }
 

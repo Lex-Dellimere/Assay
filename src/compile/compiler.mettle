@@ -80,7 +80,8 @@ struct FuncState {
   code: Vec<Inst>;
   probes: Vec<Probe>;
   probing: bool;
-  probe_line: int32;
+  leaves: Vec<int32>;
+  leaf: int32;
   locals: Vec<Local>;
   spots: Vec<int32>;
   captured: Vec<bool>;
@@ -153,7 +154,6 @@ fn start_report(c: Compiler*, at: int32, len: int32, msg: string) -> Report {
     report_print(&held);
   } else {
     held.labels.release();
-    held.marks.release();
     held.notes.release();
   }
 }
@@ -698,11 +698,13 @@ fn is_nil_literal(c: Compiler*, id: int32) -> bool {
 
 // `x == nil` and `x != nil` test the value with one instruction. Returns false for any
 // other comparison.
-fn compile_nil_test(c: Compiler*, b: BinaryNode, at: int32) -> bool {
+fn compile_nil_test(c: Compiler*, id: int32, b: BinaryNode, at: int32) -> bool {
   if (is_nil_literal(c, b.rhs)) {
     expr(c, b.lhs);
+    note_sides(c, id, b.lhs, -1, 1);
   } else if (is_nil_literal(c, b.lhs)) {
     expr(c, b.rhs);
+    note_sides(c, id, b.rhs, -1, 1);
   } else {
     return false;
   }
@@ -729,11 +731,14 @@ fn compile_binary(c: Compiler*, id: int32, b: BinaryNode) {
     patch(c, j);
     return;
   }
-  if ((b.op == BinOp.OpEq || b.op == BinOp.OpNe) && compile_nil_test(c, b, at)) {
+  if ((b.op == BinOp.OpEq || b.op == BinOp.OpNe) && compile_nil_test(c, id, b, at)) {
     return;
   }
   expr(c, b.lhs);
   expr(c, b.rhs);
+  if (is_comparison(b.op)) {
+    note_sides(c, id, b.lhs, b.rhs, 2);
+  }
   emit(c, binary_op(b.op), 0, 0, at);
 }
 
@@ -1832,6 +1837,13 @@ fn queue_probe(c: Compiler*, at: int32, test: int32, text: int32, gives: bool, c
   fs->probes.push(p);
 }
 
+// c holds the length of the text of the claim
+fn emit_gate(c: Compiler*, at: int32, claim: int32) -> int32 {
+  var i: int32 = emit(c, Op.Gate, 0, 0, at);
+  cur(c)->code.data[i].c = (int32)node_text(c->ast, claim).length;
+  return i;
+}
+
 // Runs the test of a function and stops with a fault when it is false.
 fn compile_needs(c: Compiler*, n: NeedsNode) {
   var start: int32 = place_of(c, leftmost(c, n.test));
@@ -1842,36 +1854,131 @@ fn compile_needs(c: Compiler*, n: NeedsNode) {
   }
 }
 
-// rank 0 is an operator or a call, 1 a field or an item, 2 a name
+fn is_literal(c: Compiler*, id: int32) -> bool {
+  match (c->ast->nodes.data[id]) {
+    case NilLit: {
+      return true;
+    }
+    case TrueLit: {
+      return true;
+    }
+    case FalseLit: {
+      return true;
+    }
+    case IntLit(n): {
+      return true;
+    }
+    case NumLit(n): {
+      return true;
+    }
+    case StrLit(n): {
+      return true;
+    }
+    case Unary(u): {
+      return u.op == UnOp.UnNeg && is_literal(c, u.inner);
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+// 1 plus the string of the text of a node or 0 for a literal
+fn text_of(c: Compiler*, id: int32) -> int32 {
+  var text: string = node_text(c->ast, id);
+  if (text.length == 0 || is_literal(c, id)) {
+    return 0;
+  }
+  return c->ast->strings->intern(text) + 1;
+}
+
+fn is_comparison(op: BinOp) -> bool {
+  return op == BinOp.OpLt || op == BinOp.OpLe || op == BinOp.OpGt || op == BinOp.OpGe
+    || op == BinOp.OpEq || op == BinOp.OpNe;
+}
+
+fn leaf_of(fs: FuncState*, id: int32) -> int32 {
+  for i in 0..fs->leaves.len {
+    if (fs->leaves.data[i] == id) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// the parts of a test that no and or not joins
+fn collect_leaves(c: Compiler*, id: int32, out: Vec<int32>*) {
+  match (c->ast->nodes.data[id]) {
+    case Binary(b): {
+      if (b.op == BinOp.OpAnd || b.op == BinOp.OpOr) {
+        collect_leaves(c, b.lhs, out);
+        collect_leaves(c, b.rhs, out);
+      } else {
+        out->push(id);
+      }
+    }
+    case Unary(u): {
+      if (u.op == UnOp.UnNot) {
+        collect_leaves(c, u.inner, out);
+      } else {
+        out->push(id);
+      }
+    }
+    default: {
+      out->push(id);
+    }
+  }
+}
+
+fn note_sides(c: Compiler*, id: int32, lhs: int32, rhs: int32, count: int32) {
+  var fs: FuncState* = cur(c);
+  if (!fs->probing || leaf_of(fs, id) < 0) {
+    return;
+  }
+  var at: int32 = place_of(c, id);
+  var right: int32 = if (rhs >= 0) { text_of(c, rhs) } else { 0 };
+  var i: int32 = emit(c, Op.Side, text_of(c, lhs), right, at);
+  fs->code.data[i].c = count;
+}
+
 fn note_part(c: Compiler*, id: int32) {
   var fs: FuncState* = cur(c);
-  var at: int32 = place_of(c, id);
-  var rank: int32 = 0;
+  var text: int32 = 0;
   match (c->ast->nodes.data[id]) {
     case Name(n): {
-      rank = 2;
+      text = text_of(c, id);
     }
     case Qual(m): {
-      rank = 2;
+      text = text_of(c, id);
     }
     case Member(m): {
-      rank = 1;
+      text = text_of(c, id);
     }
     case Index(p): {
-      rank = 1;
+      text = text_of(c, id);
     }
     case Call(call): {
-      at = place_of(c, call.callee);
+      text = text_of(c, id);
     }
-    case Unary(u): { }
-    case Binary(b): { }
-    default: {
-      return;
+    default: { }
+  }
+  if (text > 0 && fs->leaf >= 0) {
+    emit(c, Op.Note, fs->leaf, text, place_of(c, id));
+  }
+}
+
+fn note_leaf(c: Compiler*, id: int32, leaf: int32) {
+  var node: Node = c->ast->nodes.data[id];
+  var cmp: bool = false;
+  match (node) {
+    case Binary(b): {
+      cmp = is_comparison(b.op);
     }
+    default: { }
   }
-  if (place_line(at) == fs->probe_line) {
-    emit(c, Op.Note, place_col(at), rank, at);
-  }
+  var text: string = node_text(c->ast, id);
+  var i: int32 = emit(c, Op.Leaf, leaf, c->ast->strings->intern(text) + 1, place_of(c, id));
+  cur(c)->code.data[i].c = if (cmp) { 1 } else { 0 };
 }
 
 // the copies of the tests of a function follow its code
@@ -1886,7 +1993,9 @@ fn emit_probes(c: Compiler*) {
     }
     fs->depth = p->depth;
     fs->probing = true;
-    fs->probe_line = place_line(p->start);
+    fs->leaves.len = 0;
+    fs->leaf = -1;
+    collect_leaves(c, p->test, &fs->leaves);
     var entry: int32 = here(c);
     expr(c, p->test);
     if (p->claim) {
@@ -1897,6 +2006,7 @@ fn emit_probes(c: Compiler*) {
       emit(c, Op.Unmet, p->text, if (p->gives) { 1 } else { 0 }, p->start);
     }
     fs->probing = false;
+    fs->leaves.len = 0;
     if (!p->claim) {
       p->locals = fs->locals;
       fs->locals = live;
@@ -1904,6 +2014,7 @@ fn emit_probes(c: Compiler*) {
     }
   }
   fs->probes.release();
+  fs->leaves.release();
   c->quiet = c->quiet - 1;
 }
 
@@ -2181,7 +2292,7 @@ fn push_function(c: Compiler*, line: int32) -> FuncState* {
   fs->top = c->funcs.len == 0;
   fs->result = GUARD_NONE;
   fs->probing = false;
-  fs->probe_line = 0;
+  fs->leaf = -1;
   c->next_name = -1;
   c->funcs.push(fs);
   declare(c, place(line, 1), -1, true);
@@ -2247,7 +2358,7 @@ fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
   }
   guards[f.params.count] = fs->result;
   if (claim && can_probe(c, f.body)) {
-    queue_probe(c, emit(c, Op.Gate, 0, 0, at), f.body, 0, false, true);
+    queue_probe(c, emit_gate(c, at, f.body), f.body, 0, false, true);
   }
   var base: int32 = fs->locals.len - f.params.count;
   for i in 0..f.params.count {
@@ -2500,6 +2611,12 @@ fn expr(c: Compiler*, id: int32) {
   c->nesting = c->nesting + 1;
   var node: Node = c->ast->nodes.data[id];
   var at: int32 = place_of(c, id);
+  var fs: FuncState* = cur(c);
+  var leaf: int32 = if (fs->probing) { leaf_of(fs, id) } else { -1 };
+  var outer: int32 = fs->leaf;
+  if (leaf >= 0) {
+    fs->leaf = leaf;
+  }
   match (node) {
     case NilLit: {
       emit(c, Op.PushNil, 0, 0, at);
@@ -2614,8 +2731,12 @@ fn expr(c: Compiler*, id: int32) {
       emit(c, Op.PushNil, 0, 0, at);
     }
   }
-  if (cur(c)->probing) {
+  if (fs->probing) {
     note_part(c, id);
+    if (leaf >= 0) {
+      note_leaf(c, id, leaf);
+      fs->leaf = outer;
+    }
   }
   c->nesting = c->nesting - 1;
 }
@@ -2662,7 +2783,7 @@ fn compile_check(c: Compiler*, id: int32, claim: int32) {
     }
     default: {
       if (can_probe(c, claim)) {
-        queue_probe(c, emit(c, Op.Gate, 0, 0, shown), claim, 0, false, true);
+        queue_probe(c, emit_gate(c, shown, claim), claim, 0, false, true);
       }
     }
   }

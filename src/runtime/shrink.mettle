@@ -1,0 +1,202 @@
+// smaller values for the check pass to try in place of a failing one
+import "std/conv";
+import "heap";
+import "maps";
+import "value";
+import "../common/vec";
+
+const MOST_CANDIDATES: int32 = 40;
+
+fn fresh_record(h: Heap*, v: Value) -> Value {
+  var o = &h->objs.data[id_of(v)];
+  var n: int32 = h->shapes->shapes.data[o->shape].count;
+  var props: Value* = props_for(n);
+  for i in 0..n {
+    props[i] = fresh(h, h->objs.data[id_of(v)].props[i]);
+  }
+  return v_obj(new_obj(h, h->objs.data[id_of(v)].shape, -1, props));
+}
+
+// a copy of an array map or record so that a call cannot change the next call
+export fn fresh(h: Heap*, v: Value) -> Value {
+  if (record_of(h, v) > 0) {
+    return fresh_record(h, v);
+  }
+  if (is_array(h, v)) {
+    var count: int32 = h->objs.data[id_of(v)].item_len;
+    var copy: int32 = new_array(h, count);
+    for i in 0..count {
+      array_push(h, copy, fresh(h, h->objs.data[id_of(v)].items[i]));
+    }
+    return v_obj(copy);
+  }
+  if (is_map(v)) {
+    var copy: Value = new_map(h);
+    var e: int32 = map_next(h, v, 0);
+    while (e >= 0) {
+      map_set(h, copy, map_key_at(h, v, e), fresh(h, map_value_at(h, v, e)));
+      e = map_next(h, v, e + 1);
+    }
+    return copy;
+  }
+  return v;
+}
+
+fn push_number(h: Heap*, out: int32, x: float64, from: float64) {
+  var found: bool = false;
+  for i in 0..h->objs.data[out].item_len {
+    var v: Value = h->objs.data[out].items[i];
+    found = found || (is_num(v) && as_num(v) == x);
+  }
+  if (!found && x == x && x != from) {
+    array_push(h, out, v_num(x));
+  }
+}
+
+fn number_shrinks(h: Heap*, out: int32, x: float64) {
+  push_number(h, out, 0.0, x);
+  if (!is_whole(x)) {
+    push_number(h, out, (float64)(int64)x, x);
+    return;
+  }
+  push_number(h, out, (float64)((int64)x / 2), x);
+  push_number(h, out, x - (if (x > 0.0) { 1.0 } else { -1.0 }), x);
+}
+
+fn string_shrinks(h: Heap*, out: int32, v: Value) {
+  var text: string = str_view(h, v);
+  var n: int32 = (int32)text.length;
+  if (n == 0) {
+    return;
+  }
+  array_push(h, out, str_new_text(h, ""));
+  var kept: Vec<uint8>;
+  for at in 0..n {
+    if (text[at] < 128 && h->objs.data[out].item_len < MOST_CANDIDATES) {
+      kept.len = 0;
+      for i in 0..n {
+        if (i != at) {
+          kept.push(text[i]);
+        }
+      }
+      array_push(h, out, new_str(h, kept.data, kept.len));
+    }
+  }
+  kept.release();
+}
+
+fn array_without(h: Heap*, v: Value, at: int32) -> Value {
+  var items: int32 = h->objs.data[id_of(v)].item_len;
+  var copy: int32 = new_array(h, items);
+  for i in 0..items {
+    if (i != at) {
+      array_push(h, copy, fresh(h, h->objs.data[id_of(v)].items[i]));
+    }
+  }
+  return v_obj(copy);
+}
+
+fn array_with(h: Heap*, v: Value, at: int32, item: Value) -> Value {
+  var items: int32 = h->objs.data[id_of(v)].item_len;
+  var copy: int32 = new_array(h, items);
+  for i in 0..items {
+    var next: Value = if (i == at) { item } else { h->objs.data[id_of(v)].items[i] };
+    array_push(h, copy, fresh(h, next));
+  }
+  return v_obj(copy);
+}
+
+fn array_shrinks(h: Heap*, out: int32, v: Value, depth: int32) {
+  var items: int32 = h->objs.data[id_of(v)].item_len;
+  if (items == 0) {
+    return;
+  }
+  array_push(h, out, v_obj(new_array(h, 0)));
+  for i in 0..items {
+    if (h->objs.data[out].item_len < MOST_CANDIDATES) {
+      array_push(h, out, array_without(h, v, i));
+    }
+  }
+  for i in 0..items {
+    var inner: int32 = new_array(h, 0);
+    shrinks(h, inner, h->objs.data[id_of(v)].items[i], depth + 1);
+    var count: int32 = h->objs.data[inner].item_len;
+    for k in 0..count {
+      if (h->objs.data[out].item_len < MOST_CANDIDATES) {
+        array_push(h, out, array_with(h, v, i, h->objs.data[inner].items[k]));
+      }
+    }
+  }
+}
+
+// the map v without the entry skip and with item as the value of the entry swap
+fn map_edit(h: Heap*, v: Value, skip: int32, swap: int32, item: Value) -> Value {
+  var copy: Value = new_map(h);
+  var at: int32 = 0;
+  var e: int32 = map_next(h, v, 0);
+  while (e >= 0) {
+    var value: Value = if (at == swap) { item } else { map_value_at(h, v, e) };
+    if (at != skip) {
+      map_set(h, copy, map_key_at(h, v, e), fresh(h, value));
+    }
+    at = at + 1;
+    e = map_next(h, v, e + 1);
+  }
+  return copy;
+}
+
+fn map_count(h: Heap*, v: Value) -> int32 {
+  var n: int32 = 0;
+  var e: int32 = map_next(h, v, 0);
+  while (e >= 0) {
+    n = n + 1;
+    e = map_next(h, v, e + 1);
+  }
+  return n;
+}
+
+fn nth_entry(h: Heap*, v: Value, at: int32) -> int32 {
+  var e: int32 = map_next(h, v, 0);
+  for i in 0..at {
+    e = map_next(h, v, e + 1);
+  }
+  return e;
+}
+
+fn map_shrinks(h: Heap*, out: int32, v: Value, depth: int32) {
+  var count: int32 = map_count(h, v);
+  if (count == 0) {
+    return;
+  }
+  array_push(h, out, new_map(h));
+  for i in 0..count {
+    if (h->objs.data[out].item_len < MOST_CANDIDATES) {
+      array_push(h, out, map_edit(h, v, i, -1, v_nil()));
+    }
+  }
+  for i in 0..count {
+    var inner: int32 = new_array(h, 0);
+    shrinks(h, inner, map_value_at(h, v, nth_entry(h, v, i)), depth + 1);
+    for k in 0..h->objs.data[inner].item_len {
+      if (h->objs.data[out].item_len < MOST_CANDIDATES) {
+        array_push(h, out, map_edit(h, v, -1, i, h->objs.data[inner].items[k]));
+      }
+    }
+  }
+}
+
+// adds smaller values than v to the array out
+export fn shrinks(h: Heap*, out: int32, v: Value, depth: int32) {
+  if (depth > 3 || record_of(h, v) > 0) {
+    return;
+  }
+  if (is_num(v)) {
+    number_shrinks(h, out, as_num(v));
+  } else if (is_str(v)) {
+    string_shrinks(h, out, v);
+  } else if (is_array(h, v)) {
+    array_shrinks(h, out, v, depth);
+  } else if (is_map(v)) {
+    map_shrinks(h, out, v, depth);
+  }
+}

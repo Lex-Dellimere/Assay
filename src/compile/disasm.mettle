@@ -67,7 +67,13 @@ fn operand_text(p: Program*, inst: Inst) -> string {
       return "\"{p->strings.text(inst.a)}\"";
     }
     case Op.Note: {
-      return "column {inst.a}, rank {inst.b}";
+      return "part of test {inst.a}, \"{p->strings.text(inst.b - 1)}\"";
+    }
+    case Op.Side: {
+      return "{inst.c} operands";
+    }
+    case Op.Leaf: {
+      return "test {inst.a}";
     }
     case Op.Fits: {
       return "is {type_text(p, inst.b)}";

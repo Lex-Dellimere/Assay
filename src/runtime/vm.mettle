@@ -21,7 +21,6 @@ import "../common/vec";
 const MAX_STACK: int32 = 1048576;
 const START_STACK: int32 = 1024;
 const TRACE_FRAMES: int32 = 10;
-const MAX_MARKS: int32 = 10;
 export const DEFAULT_DEPTH: int32 = 200000;
 
 struct Frame {
@@ -50,11 +49,29 @@ export const RAISE_SKIP: int32 = 3;
 export const RAISE_PARK: int32 = 4;
 export const RAISE_UNMET: int32 = 5;
 
-// the value of one part of a test that ran again
+// the value of a name or a call in a part of a test that ran again
 struct Seen {
-  col: int32;
-  rank: int32;
-  text: string;
+  leaf: int32;
+  src: string;
+  val: string;
+}
+
+// the operands of the comparison that ran last, with no text for a literal
+struct Sides {
+  left: string;
+  left_val: string;
+  right: string;
+  right_val: string;
+  count: int32;
+}
+
+// a part of a test that is not joined by `and`, `or` or `not`, and its value
+struct Leaf {
+  id: int32;
+  src: string;
+  val: string;
+  cmp: bool;
+  sides: Sides;
 }
 
 // `mods` holds a tomb for each module that is not loaded. `fuel` counts down on calls,
@@ -79,7 +96,11 @@ export struct Vm {
   checking: bool;
   probing: bool;
   seen: Vec<Seen>;
-  error_marks: Vec<Mark>;
+  leaves: Vec<Leaf>;
+  sides: Sides;
+  error_why: string;
+  error_span: int32;
+  error_gives: bool;
   error_label: int32;
   task: bool;
   failed: int32;
@@ -145,7 +166,9 @@ fn frame_text(vm: Vm*, frame: Frame*, at: int32) -> string {
 // Makes the error value for a fault at `inst` and leaves it pending. Returns false.
 @noinline fn fail_with(vm: Vm*, inst: Inst*, msg: string, data: Value) -> bool {
   var h = &vm->heap;
-  vm->error_marks.len = 0;
+  vm->error_why = "";
+  vm->error_span = 0;
+  vm->error_gives = false;
   vm->error_label = 0;
   var trace: int32 = new_array(h, 0);
   var i: int32 = vm->frames.len - 1;
@@ -276,13 +299,14 @@ fn brief(vm: Vm*, v: Value) -> string {
   }
   if (inst->b == 1) {
     fail(vm, inst, "the result of {who} breaks {text}");
-    probe_marks(vm, &vm->error_marks);
+    vm->error_gives = true;
+    why_fail(vm, text);
     return false;
   }
   var asked: bool = vm->checking && vm->frames.len == 2;
   fail(vm, inst, "{who} needs {text}");
   vm->raised = if (asked) { RAISE_UNMET } else { RAISE_FAULT };
-  probe_marks(vm, &vm->error_marks);
+  why_fail(vm, text);
   if (vm->frames.len > 2) {
     var caller: Frame* = &vm->frames.data[vm->frames.len - 2];
     if (proto_of(vm, caller)->unit == proto->unit) {
@@ -290,6 +314,35 @@ fn brief(vm: Vm*, v: Value) -> string {
     }
   }
   return false;
+}
+
+fn note_sides(vm: Vm*, inst: Inst*, top: Value*) {
+  var s: Sides;
+  s.count = inst->c;
+  var first: Value = if (inst->c == 2) { top[-2] } else { top[-1] };
+  if (inst->a > 0) {
+    s.left = vm->prog->strings.text(inst->a - 1);
+    s.left_val = part_text(vm, first);
+  }
+  if (inst->b > 0) {
+    s.right = vm->prog->strings.text(inst->b - 1);
+    s.right_val = part_text(vm, top[-1]);
+  }
+  vm->sides = s;
+}
+
+fn why_fail(vm: Vm*, text: string) {
+  vm->error_span = line_width(text);
+  vm->error_why = probe_why(vm);
+}
+
+// the length of the first line of a text
+export fn line_width(text: string) -> int32 {
+  var n: int32 = 0;
+  while ((int64)n < text.length && text[n] != '\n') {
+    n = n + 1;
+  }
+  return n;
 }
 
 fn part_text(vm: Vm*, v: Value) -> string {
@@ -306,46 +359,78 @@ fn part_text(vm: Vm*, v: Value) -> string {
   return str_from_bytes((cstring)out.data, (int64)out.len);
 }
 
-// takes at most ten noted values, by rank and then the latest first
-export fn probe_marks(vm: Vm*, out: Vec<Mark>*) {
-  var kept: Vec<Seen>;
+export fn clear_notes(vm: Vm*) {
+  vm->seen.len = 0;
+  vm->leaves.len = 0;
+  vm->sides.count = 0;
+}
+
+fn said(src: string, val: string) -> string {
+  return "{src} is {val}";
+}
+
+fn join_said(first: string, second: string) -> string {
+  return if (first.length > 0 && second.length > 0) { "{first} and {second}" } else {
+    "{first}{second}"
+  };
+}
+
+fn sides_text(s: Sides) -> string {
+  var left: string = if (s.left.length > 0) { said(s.left, s.left_val) } else { "" };
+  var right: string = if (s.right.length > 0) { said(s.right, s.right_val) } else { "" };
+  return join_said(left, right);
+}
+
+fn seen_has(list: Vec<Seen>*, src: string) -> bool {
+  for i in 0..list->len {
+    if (list->data[i].src == src) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// the value of the failing part of a test and of each name and call in it, shortest first
+fn parts_text(vm: Vm*, leaf: Leaf) -> string {
+  var list: Vec<Seen>;
+  if (leaf.src.length > 0) {
+    list.push({ leaf: leaf.id, src: leaf.src, val: leaf.val });
+  }
   for i in 0..vm->seen.len {
     var s: Seen = vm->seen.data[i];
-    var at: int32 = -1;
-    for k in 0..kept.len {
-      if (kept.data[k].col == s.col) {
-        at = k;
-      }
-    }
-    if (at >= 0) {
-      kept.data[at] = s;
-    } else {
-      kept.push(s);
+    if (s.leaf == leaf.id && !seen_has(&list, s.src)) {
+      list.push(s);
     }
   }
-  var chosen: Vec<bool>;
-  for i in 0..kept.len {
-    chosen.push(false);
-  }
-  var room: int32 = MAX_MARKS;
-  for rank in 0..3 {
-    var i: int32 = kept.len - 1;
-    while (i >= 0) {
-      if (room > 0 && kept.data[i].rank == rank) {
-        chosen.data[i] = true;
-        room = room - 1;
-      }
-      i = i - 1;
+  for i in 1..list.len {
+    var j: int32 = i;
+    while (j > 0 && list.data[j - 1].src.length > list.data[j].src.length) {
+      var t: Seen = list.data[j];
+      list.data[j] = list.data[j - 1];
+      list.data[j - 1] = t;
+      j = j - 1;
     }
   }
-  for i in 0..kept.len {
-    if (chosen.data[i]) {
-      out->push({ col: kept.data[i].col, text: kept.data[i].text });
+  var out: string = "";
+  for i in 0..list.len {
+    out = join_said(out, said(list.data[i].src, list.data[i].val));
+  }
+  list.release();
+  return out;
+}
+
+// the sentence that says why the test that ran again was false
+export fn probe_why(vm: Vm*) -> string {
+  var out: string = "";
+  if (vm->leaves.len > 0) {
+    var leaf: Leaf = vm->leaves.data[vm->leaves.len - 1];
+    out = if (leaf.cmp) { sides_text(leaf.sides) } else { "" };
+    if (out.length == 0) {
+      out = parts_text(vm, leaf);
     }
   }
-  vm->seen.len = 0;
-  kept.release();
-  chosen.release();
+  clear_notes(vm);
+  return out;
 }
 
 // Fails a value that a field of a record cannot hold. `field` is its entry in the fields.
@@ -1747,7 +1832,7 @@ fn run_loop(vm: Vm*) -> bool {
         top = top - 1;
         if (is_false(top[0])) {
           var asked: bool = inst->b == 0 && vm->checking && vm->frames.len == 2;
-          vm->seen.len = 0;
+          clear_notes(vm);
           if (inst->c != 0 && !asked) {
             ip = &code[inst->c];
           } else {
@@ -1816,11 +1901,24 @@ fn run_loop(vm: Vm*) -> bool {
         vm->checks.push(top[0]);
       }
       case Op.Note: {
-        vm->seen.push({ col: inst->a, rank: inst->b, text: part_text(vm, top[-1]) });
+        var src: string = vm->prog->strings.text(inst->b - 1);
+        vm->seen.push({ leaf: inst->a, src: src, val: part_text(vm, top[-1]) });
+      }
+      case Op.Side: {
+        note_sides(vm, inst, top);
+      }
+      case Op.Leaf: {
+        var l: Leaf;
+        l.id = inst->a;
+        l.src = vm->prog->strings.text(inst->b - 1);
+        l.val = part_text(vm, top[-1]);
+        l.cmp = inst->c != 0;
+        l.sides = vm->sides;
+        vm->leaves.push(l);
       }
       case Op.Gate: {
         if (vm->probing) {
-          vm->seen.len = 0;
+          clear_notes(vm);
           ip = &code[inst->a];
         }
       }
@@ -2317,6 +2415,15 @@ fn callee_start(text: string, col: int32) -> int32 {
   return i + 1;
 }
 
+fn describe_error(vm: Vm*, r: Report*) {
+  if (vm->error_span > 0) {
+    report_span(r, vm->error_span);
+  }
+  if (vm->error_why.length > 0) {
+    report_note(r, vm->error_why);
+  }
+}
+
 // Prints the pending error with its place and the calls that led to it. A call that repeats
 // the line before it is left out.
 export fn vm_report(vm: Vm*) {
@@ -2325,36 +2432,41 @@ export fn vm_report(vm: Vm*) {
   var line: int32 = place_line(vm->error_at);
   var msg: string = str_view(&vm->heap, e->props[0]);
   var r: Report = report_new(u.name, u.src, line, place_col(vm->error_at), msg);
-  for i in 0..vm->error_marks.len {
-    r.marks.push(vm->error_marks.data[i]);
-  }
+  describe_error(vm, &r);
   if (vm->error_label != 0) {
     var at: int32 = vm->error_label;
     var from: int32 = callee_start(source_line(u.src, place_line(at)), place_col(at));
     report_label(&r, place_line(at), from, place_col(at) - from, "called here");
   }
   report_print(&r);
-  vm->error_marks.len = 0;
+  vm->error_why = "";
+  vm->error_span = 0;
   vm->error_label = 0;
   report_trace(&vm->heap, e->props[3]);
 }
 
-export fn vm_report_called(vm: Vm*, unit: int32, at: int32, len: int32, call: string) {
+export fn vm_report_called(
+  vm: Vm*,
+  unit: int32,
+  at: int32,
+  len: int32,
+  call: string,
+  headline: string
+) {
   var e = &vm->heap.objs.data[id_of(vm->error)];
   var u: Unit = vm->prog->units.data[vm->error_unit];
   var line: int32 = place_line(vm->error_at);
-  var msg: string = str_view(&vm->heap, e->props[0]);
+  var msg: string = if (headline.length > 0) { headline } else { str_view(&vm->heap, e->props[0]) };
   var r: Report = report_new(u.name, u.src, line, place_col(vm->error_at), msg);
-  for i in 0..vm->error_marks.len {
-    r.marks.push(vm->error_marks.data[i]);
-  }
+  describe_error(vm, &r);
   if (len > 0 && vm->error_unit == unit && place_line(at) != line) {
     report_label(&r, place_line(at), place_col(at), len, "the check pass called {call}");
   } else {
     report_note(&r, "the check pass called {call} before the program started");
   }
   report_print(&r);
-  vm->error_marks.len = 0;
+  vm->error_why = "";
+  vm->error_span = 0;
   vm->error_label = 0;
   report_trace(&vm->heap, e->props[3]);
 }
