@@ -1,4 +1,4 @@
-// The path module.
+// the path module over std path
 import "std/mem";
 import "../common/vec";
 import "std/path";
@@ -29,6 +29,12 @@ fn path_join_(c: NativeCall*) -> bool {
       return false;
     }
     var cap: int64 = cur.length + next.length + 3;
+    if (!spend(c, cap)) {
+      if (i > 0) {
+        free(cur.chars);
+      }
+      return false;
+    }
     var buf: uint8* = grab(cap);
     var n: int64 = path_join(cur, next, buf, cap);
     if (i > 0) {
@@ -50,6 +56,9 @@ fn path_clean_(c: NativeCall*) -> bool {
     return false;
   }
   var cap: int64 = text.length + 3;
+  if (!spend(c, cap)) {
+    return false;
+  }
   var buf: uint8* = grab(cap);
   var out = "";
   out.chars = buf;
@@ -77,25 +86,12 @@ fn path_dir_(c: NativeCall*) -> bool {
   return true;
 }
 
-fn has_name(text: string) -> bool {
-  for i in 0..text.length {
-    if (text[i] != '/') {
-      return true;
-    }
-  }
-  return false;
-}
-
-fn path_name_(c: NativeCall*) -> bool {
+fn path_base_(c: NativeCall*) -> bool {
   var text = "";
   if (!str_arg(c, 0, &text)) {
     return false;
   }
-  if (has_name(text)) {
-    give(c, path_base(text));
-  } else {
-    give(c, "");
-  }
+  give(c, path_base(text));
   return true;
 }
 
@@ -143,7 +139,7 @@ export fn natives_path(p: Program*) {
   module_add(p, "path");
   member_fn(p, "join", &path_join_);
   member_fn(p, "dir", &path_dir_);
-  member_fn(p, "name", &path_name_);
+  member_fn(p, "base", &path_base_);
   member_fn(p, "stem", &path_stem_);
   member_fn(p, "ext", &path_ext_);
   member_fn(p, "parts", &path_parts);

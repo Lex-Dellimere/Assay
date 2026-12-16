@@ -12,8 +12,8 @@ assert(path.join("a") == "a" and path.join("a//b") == "a/b", "Expected one name 
 assert(path.dir("a/b/c.txt") == "a/b", "Expected the directory")
 assert(path.dir("c.txt") == "." and path.dir("/c") == "/", "Expected . and / as directories")
 assert(path.dir("a/b/") == "a/b" and path.dir("") == ".", "Expected the rule of a final slash")
-assert(path.name("a/b/c.txt") == "c.txt" and path.name("a/b/") == "b", "Expected the last name")
-assert(path.name("/") == "" and path.name("") == "" and path.name("//") == "", "Expected no name")
+assert(path.base("a/b/c.txt") == "c.txt" and path.base("a/b/") == "b", "Expected the last name")
+assert(path.base("/") == "/" and path.base("//") == "/" and path.base("") == ".", "Expected / and .")
 assert(path.stem("a/b/c.txt") == "c" and path.stem("a/b.tar.gz") == "b.tar", "Expected a stem")
 assert(
     path.stem(".bashrc") == ".bashrc" and path.stem("a/") == "a",
