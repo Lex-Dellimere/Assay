@@ -48,6 +48,10 @@ assert(type("") == "string" and len("") == 0, "Expected the empty string to be a
 assert("ab" + "c" == "abc" and len("ab" + "c") == 3, "Expected a joined string")
 assert(str(12.5) + "%" == "12.5%", "Expected str to make text of a number")
 
+assert("".repeat(2147483647) == "" and "".repeat(1000000000000) == "", "Expected an empty repeat")
+assert("ab".repeat(1000) == "ab".repeat(500) + "ab".repeat(500), "Expected a long repeat to join")
+assert("abc".repeat(1) == "abc" and "x".repeat(5) == "xxxxx", "Expected short repeats")
+
 assert("aaab".find("aab") == 1 and "aaaaab".find("aab", 2) == 3, "Expected overlapping starts")
 assert("abababab".find("ababc") == nil, "Expected a near match to fail")
 assert("abcabcabd".find("abcabd") == 3, "Expected a match after a long partial match")

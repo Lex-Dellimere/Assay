@@ -19,7 +19,8 @@ string as it was. Indexes count bytes from 0.
 - `s.trim()` drops white space at both ends. White space is a space, a tab, a newline and a
   carriage return.
 - `s.upper()` and `s.lower()` change the letters a to z and leave every other byte as it is.
-- `s.repeat(n)` joins `n` copies. `n` is a whole number from 0 up.
+- `s.repeat(n)` joins `n` copies. `n` is a whole number from 0 up. The empty string repeated
+  any number of times is the empty string.
 - `s.replace(old, new)` replaces each `old` from left to right. `old` cannot be empty.
 - `s.bytes()` returns the bytes as an array of numbers.
 
@@ -79,7 +80,8 @@ example.as:2:19: error: string.replace: the text to replace is empty
   in top level (example.as:2)
 ```
 
-`"-".repeat(0 - 2)` faults with `string.repeat: cannot repeat -2 times`.
+`"-".repeat(0 - 2)` faults with `string.repeat: cannot repeat -2 times`. A repeat that would
+make more than 1 GiB of text, or more than the memory limit allows, faults at once.
 
 `find`, `has`, `split` and `replace` take time in proportion to the length of the string plus
 the length of the part they look for, whatever the bytes are.

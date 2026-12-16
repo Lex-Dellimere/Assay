@@ -220,6 +220,26 @@ fn text_upper(c: NativeCall*) -> bool = shifted(c, 'a', 'z', -32);
 
 fn text_lower(c: NativeCall*) -> bool = shifted(c, 'A', 'Z', 32);
 
+fn repeated(text: string, total: int64) -> Vec<uint8> {
+  var out: Vec<uint8>;
+  if (total == 0) {
+    return out;
+  }
+  out.data = grab(total);
+  out.cap = (int32)total;
+  out.len = (int32)text.length;
+  mem_copy((cstring)out.data, (cstring)text.chars, (int64)text.length);
+  while ((int64)out.len < total) {
+    var more: int64 = total - (int64)out.len;
+    if (more > (int64)out.len) {
+      more = (int64)out.len;
+    }
+    mem_copy((cstring)out.data + out.len, (cstring)out.data, more);
+    out.len = out.len + (int32)more;
+  }
+  return out;
+}
+
 fn text_repeat(c: NativeCall*) -> bool {
   var text = "";
   var times = 0;
@@ -229,13 +249,11 @@ fn text_repeat(c: NativeCall*) -> bool {
   if (times < 0 || (int64)text.length * (int64)times > MAX_TEXT) {
     return bad(c, "cannot repeat {times} times");
   }
-  if (!room(c, (int64)text.length * (int64)times)) {
+  var total: int64 = (int64)text.length * (int64)times;
+  if (!room(c, total)) {
     return false;
   }
-  var out: Vec<uint8>;
-  for i in 0..times {
-    text_add(&out, text);
-  }
+  var out: Vec<uint8> = repeated(text, total);
   c->out = text_done(c->heap, &out);
   return true;
 }

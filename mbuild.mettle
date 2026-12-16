@@ -112,6 +112,13 @@ fn cli_tests() {
     "1",
     "out of fuel"
   );
+  cli(
+    "repeat_memory",
+    "assay --memory 1 -e 'print(len(\"ab\".repeat(100000000)))'",
+    "1",
+    "out of memory"
+  );
+  cli("repeat_empty", "sh -c 'timeout 5 {piped} tests/programs/repeat_empty.as'", "0", "repeated");
   cli("search_linear", "sh -c 'timeout 5 {piped} tests/programs/search_long.as'", "0", "searched");
   cli(
     "fuel_fill",
@@ -441,6 +448,7 @@ fn project() {
   failure("native_arity_less", "string.find takes 1 to 2 arguments but got 0");
   failure("native_arity_builtin", "len takes 1 argument but got 0");
   failure("native_arity_run", "array.pop takes 0 arguments but got 1");
+  failure("repeat_huge", "string.repeat: cannot repeat 1000000000 times");
   failure("arm_shadow", "arm_shadow.as:4:25: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
