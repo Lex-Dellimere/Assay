@@ -1,0 +1,30 @@
+// a string a script stores stays readable after the machine loads another script
+import "std/io";
+import "assay/bind";
+import "assay/machine";
+import "assay/program";
+
+@shape struct Note {
+  text: string;
+}
+
+@open fn write(n: Note*) {
+}
+
+fn main() -> int32 {
+  var m: Assay = assay_new(64, 4);
+  assay_shape(&m, Note__shape());
+  assay_open(&m, write__open());
+  var first: Note;
+  var second: Note;
+  assay_load(&m, "a.as", "fn write(n: Note*) {{\n  n.text = \"from the first script\";\n}\n");
+  write(&first);
+  assay_load(&m, "b.as", "fn write(n: Note*) {{\n  n.text = \"from the second script\";\n}\n");
+  write(&second);
+  assay_load(&m, "c.as", "var x: int64 = 1;\n");
+  write(&second);
+  println(first.text);
+  println(second.text);
+  assay_free(&m);
+  return 0;
+}

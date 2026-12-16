@@ -36,6 +36,7 @@ fn project() {
   mb_bin("patch", "examples/patch/host.mettle");
   mb_bin("config", "examples/config/host.mettle");
   mb_bin("router", "examples/filter/host.mettle");
+  mb_bin("reload", "tests/host/reload.mettle");
   mb_test_set("*", "matrix", "debug, release");
 
   program("arith");
@@ -49,6 +50,15 @@ fn project() {
   example("patch", "patch");
   example("config", "config");
   example("filter", "router");
+  mb_test_cmd("example_live", "sh examples/live/run.sh");
+  mb_test_set("example_live", "golden", "files,stdout");
+  mb_test_set("example_live", "matrix", "release");
+  mb_test_cmd("example_live_riscv32", "sh examples/live/run.sh riscv32");
+  mb_test_set("example_live_riscv32", "golden", "files,stdout");
+  mb_test_set("example_live_riscv32", "matrix", "release");
+
+  mb_test_cmd("reload", "reload");
+  mb_test_set("reload", "expect-output", "from the first script\nfrom the second script");
 
   failure("deep");
   failure("divide");

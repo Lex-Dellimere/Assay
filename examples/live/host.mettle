@@ -1,0 +1,70 @@
+// a thermostat that reloads its control script whenever the file changes, without stopping
+import "std/env";
+import "std/file";
+import "std/io";
+import "std/mem";
+import "assay/bind";
+import "assay/machine";
+import "assay/program";
+
+@shape struct Room {
+  temp: int32;
+  target: int32;
+  heater: bool;
+}
+
+@open fn control(r: Room*) {
+  r.heater = r.temp < r.target;
+}
+
+fn read_all(path: string) -> string {
+  var fd: int64 = file_open(path, FILE_READ);
+  if (fd < 0) {
+    return "";
+  }
+  var cap: int64 = file_size(fd) + 1;
+  var block: uint8* = (uint8*)malloc(cap);
+  var len: int64 = file_read_at(fd, block, cap - 1, 0);
+  file_close(fd);
+  return str_from_bytes((cstring)block, if (len < 0) { 0 } else { len });
+}
+
+fn main() -> int32 {
+  var args: string[2];
+  if (env_args(&args[0], 2) < 2) {
+    println("usage: live SCRIPT, with one line on stdin for each tick");
+    return 2;
+  }
+  var m: Assay = assay_new(256, 8);
+  assay_shape(&m, Room__shape());
+  assay_open(&m, control__open());
+  assay_fuel(&m, 1000);
+  var room: Room = { temp: 15, target: 20, heater: false };
+  var last: string = "";
+  var line: uint8[64];
+  var tick: int32 = 0;
+  while (read_line_stdin((cstring)&line[0], 64).length > 0) {
+    var text: string = read_all(args[1]);
+    if (text != last) {
+      if (assay_load(&m, "room.as", text)) {
+        println("reloaded");
+      } else {
+        println("kept the old script: {assay_error(&m)}");
+      }
+      if (tick > 0) {
+        free((rawptr)last.chars);
+      }
+      last = text;
+    } else {
+      free((rawptr)text.chars);
+    }
+    var failed: int64 = assay_failures(&m);
+    control(&room);
+    var note: string = if (assay_failures(&m) > failed) { " (built in control)" } else { "" };
+    var state: string = if (room.heater) { "on" } else { "off" };
+    println("tick {tick}: {room.temp} degrees, heater {state}{note}");
+    room.temp = if (room.heater) { room.temp + 2 } else { room.temp - 1 };
+    tick = tick + 1;
+  }
+  return 0;
+}

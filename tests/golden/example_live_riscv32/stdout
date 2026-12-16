@@ -1,0 +1,17 @@
+reloaded
+tick 0: 15 degrees, heater on
+tick 1: 17 degrees, heater on
+tick 2: 19 degrees, heater on
+reloaded
+tick 3: 21 degrees, heater on
+tick 4: 23 degrees, heater off
+tick 5: 22 degrees, heater off
+tick 6: 21 degrees, heater off
+kept the old script: room.as:2:25: Room has no field goal
+tick 7: 20 degrees, heater off
+tick 8: 19 degrees, heater off
+reloaded
+tick 9: 18 degrees, heater on (built in control)
+tick 10: 20 degrees, heater on
+reloaded
+tick 11: 22 degrees, heater off
