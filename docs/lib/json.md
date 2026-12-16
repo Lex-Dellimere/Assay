@@ -21,9 +21,12 @@ A map keeps the order of the keys in the text. `\u` escapes become UTF-8 bytes.
 ## Failures
 
 - `json.parse` raises a failure with the data `"syntax"` and a message that names the byte
-  where the text stops being JSON. Text nested more than 200 levels deep fails the same way.
+  where the text stops being JSON. Text nested more than 200 levels deep fails the same way,
+  and so do a lone surrogate escape, a raw control character in a string, a number that
+  starts with 0 and another digit, and a number too large for a float.
 - `json.text` raises a failure with the data `"bad_value"` for a value with no JSON form: an
-  record, a function, nan, an infinity, or a map key that is not a string.
+  record, a function, nan, an infinity, a map key that is not a string, or a value nested more
+  than 200 levels deep or that holds itself.
 
 ## Example
 

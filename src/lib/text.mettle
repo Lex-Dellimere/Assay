@@ -286,7 +286,7 @@ fn json_scan(c: NativeCall*) -> bool {
   if (!scan_args(c, &text, &at)) {
     return false;
   }
-  while ((int64)at < text.length && text[at] != '"' && text[at] != '\\') {
+  while ((int64)at < text.length && text[at] != '"' && text[at] != '\\' && text[at] >= 32) {
     at = at + 1;
   }
   c->out = v_num((float64)at);

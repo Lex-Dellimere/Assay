@@ -16,10 +16,14 @@ pub fn parse(source: str) -> any {
         pos += 2
         when { b != 'u' -> { return _unescape(b) ?? fail("unknown escape") } }
         var code = hex4()
+        when { code >= 0xDC00 and code < 0xE000 -> { fail("a low surrogate stands alone") } }
         when {
-            code >= 0xD800 and code < 0xDC00 and source.slice(pos, pos + 2) == "\\u" -> {
+            code >= 0xD800 and code < 0xDC00 -> {
+                when { source.slice(pos, pos + 2) != "\\u" -> { fail("a high surrogate stands alone") } }
                 pos += 2
-                code = 0x10000 + (code - 0xD800) * 1024 + (hex4() - 0xDC00)
+                let low = hex4()
+                when { low < 0xDC00 or low >= 0xE000 -> { fail("a high surrogate stands alone") } }
+                code = 0x10000 + (code - 0xD800) * 1024 + (low - 0xDC00)
             }
         }
         return _utf8(code)
@@ -31,6 +35,7 @@ pub fn parse(source: str) -> any {
             pos = _scan(source, pos)
             when { pos >= n -> { fail("a string does not end") } }
             when { source[pos] == '"' -> { break } }
+            when { source[pos] < 32 -> { fail("a control character stands in a string") } }
             parts = parts ?? []
             parts.push(source.slice(start, pos))
             when { pos + 1 >= n -> { fail("a string does not end") } }
@@ -44,7 +49,15 @@ pub fn parse(source: str) -> any {
     fn number() {
         let start = pos
         pos = _number_end(source, pos)
-        return num(source.slice(start, pos)) ?? fail("bad number")
+        let digits = source.slice(start, pos)
+        let lead = when { digits.slice(0, 1) == "-" -> 1, else -> 0 }
+        let zero = digits.slice(lead, lead + 1) == "0" and len(digits) > lead + 1
+        when { zero and source[start + lead + 1] >= '0' and source[start + lead + 1] <= '9' -> {
+            fail("a number starts with 0")
+        } }
+        let got = num(digits) ?? fail("bad number")
+        when { got - got != 0 -> { fail("a number too large") } }
+        return got
     }
     fn word(name, gives) {
         when { source.slice(pos, pos + len(name)) != name -> { fail("unknown word") } }
@@ -123,6 +136,7 @@ pub fn parse(source: str) -> any {
 fn refuse(why: str) -> nil { error("json.text: " + why, "bad_value") }
 
 fn write(v: any, out: array, indent: int, depth: int) -> nil {
+    when { depth > 200 -> { refuse("a value nested more than 200 levels or that holds itself") } }
     let kind = type(v)
     let gap = when { indent > 0 -> "\n" + " ".repeat(indent * depth), else -> "" }
     let inner = when { indent > 0 -> gap + " ".repeat(indent), else -> "" }

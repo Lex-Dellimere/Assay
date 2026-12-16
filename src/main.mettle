@@ -221,7 +221,8 @@ fn format_file(path: string, write: bool) -> int32 {
         fwrite((cstring)text.chars, 1, (int64)text.length, get_stdout());
         fflush(get_stdout());
       } else if (text != src) {
-        if (!write_file(path, text)) {
+        var spare: string = "{path}.assay-new";
+        if (!write_file(spare, text) || file_rename(spare, path) < 0) {
           return usage_error("cannot write {path}");
         }
         println(path);
@@ -338,6 +339,9 @@ fn run_build(args: string*, n: int32) -> int32 {
 fn run_main() -> int32 {
   var args: string[256];
   var n: int32 = env_args(&args[0], MAX_ARGS);
+  if (n > MAX_ARGS) {
+    return usage_error("more than {MAX_ARGS - 1} arguments");
+  }
   if (n > 1 && args[1] == "build") {
     return run_build(&args[0], n);
   }

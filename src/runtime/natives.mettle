@@ -10,6 +10,7 @@ import "maps";
 import "value";
 
 const SHOW_DEPTH: int32 = 6;
+const SHOW_BYTES: int32 = 16777216;
 
 @noinline export fn text_add(out: Vec<uint8>*, text: string) {
   bytes_add(out, text.chars, text.length);
@@ -60,7 +61,7 @@ export fn show_quoted(text: string, out: Vec<uint8>*) {
 
 fn show_items(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
   out->push('[');
-  if (depth >= SHOW_DEPTH) {
+  if (depth >= SHOW_DEPTH || out->len > SHOW_BYTES) {
     text_add(out, "...");
   } else if (is_map(v)) {
     var e: int32 = map_next(h, v, 0);
@@ -72,17 +73,26 @@ fn show_items(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
       text_add(out, ": ");
       show_into(h, map_value_at(h, v, e), out, depth + 1);
       e = map_next(h, v, e + 1);
+      if (e >= 0 && out->len > SHOW_BYTES) {
+        text_add(out, ", ...");
+        e = -1;
+      }
       if (e >= 0) {
         text_add(out, ", ");
       }
     }
   } else {
     var count: int32 = h->objs.data[id_of(v)].item_len;
-    for i in 0..count {
+    var i = 0;
+    while (i < count && out->len <= SHOW_BYTES) {
       if (i > 0) {
         text_add(out, ", ");
       }
       show_into(h, h->objs.data[id_of(v)].items[i], out, depth + 1);
+      i = i + 1;
+    }
+    if (i < count) {
+      text_add(out, ", ...");
     }
   }
   out->push(']');
@@ -93,7 +103,7 @@ fn show_record(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
   var o = &h->objs.data[id_of(v)];
   var shape = &h->shapes->shapes.data[o->shape];
   text_add(out, h->names->text(shape->name));
-  if (depth >= SHOW_DEPTH) {
+  if (depth >= SHOW_DEPTH || out->len > SHOW_BYTES) {
     text_add(out, " {{...}");
     return;
   }

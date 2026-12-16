@@ -71,3 +71,11 @@ assert(
     try json.text(fn () { 1 }) catch e { e.message } == "json.text: cannot write function",
     "Expected a kind check"
 )
+
+for bad in ["\"\\ud800\"", "\"\\udc00\"", "01", "-01", "1e400", "\"a\tb\""] {
+    assert((try json.parse(bad) catch e { e.data }) == "syntax", "Expected {bad} to fail")
+}
+assert(json.parse("\"\\ud83d\\ude00\"") == "😀", "Expected a surrogate pair to give one character")
+let selfish = []
+selfish.push(selfish)
+assert((try json.text(selfish) catch e { e.data }) == "bad_value", "Expected a cycle to fail")
