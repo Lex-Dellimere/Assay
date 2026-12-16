@@ -346,6 +346,8 @@ fn project() {
   failure("assign_call", "cannot assign to this expression");
   failure("bad_argument", "string.repeat: argument 1 must be a whole number, not string");
   failure("compare_function", "cannot compare function and number");
+  failure("hex_empty", "hex_empty.as:1:7: error: this literal has no digits");
+  failure("hex_long", "hex_long.as:1:7: error: this literal does not fit in 32 bits");
   failure("use_cycle", "cycle/a.as -> tests/errors/cycle/b.as -> tests/errors/cycle/a.as");
   failure("use_missing", "cannot read tests/errors/not_there.as for this use");
   failure("not_pub", "not_pub.as:5:14: error: secret has no pub 'inner'");

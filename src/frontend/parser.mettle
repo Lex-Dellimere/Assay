@@ -62,6 +62,12 @@ fn lexer_fault(p: Parser*) -> string {
   if (p->cur.value == 4) {
     return "this code is nested too deeply";
   }
+  if (p->cur.value == 5) {
+    return "this literal has no digits";
+  }
+  if (p->cur.value == 6) {
+    return "this literal does not fit in 32 bits";
+  }
   if (p->src[p->cur.start] == '`') {
     return "this text is not part of the language: a comment starts with '#'";
   }

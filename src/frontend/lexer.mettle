@@ -162,6 +162,8 @@ fn digits_value(src: string, start: int32, count: int32, base: int32) -> int32 {
 }
 
 fn lex_based_int(lx: Lexer*) -> Token {
+  var first: int32 = lx->pos;
+  var first_col: int32 = lx->col;
   advance(lx);
   var base_char: int32 = peek(lx, 0);
   advance(lx);
@@ -187,9 +189,16 @@ fn lex_based_int(lx: Lexer*) -> Token {
     limit = 8;
     base = 16;
   }
-  if (t.len > 0 && t.len <= limit) {
-    t.value = digits_value(lx->src, start, t.len, base);
+  var zeros: int32 = 0;
+  while (zeros < t.len && (int32)lx->src[start + zeros] == '0') {
+    zeros = zeros + 1;
   }
+  if (t.len == 0 || t.len - zeros > limit) {
+    var bad: Token = make(lx, Tk.TError, first, line, first_col);
+    bad.value = if (t.len == 0) { 5 } else { 6 };
+    return bad;
+  }
+  t.value = digits_value(lx->src, start, t.len, base);
   return t;
 }
 
