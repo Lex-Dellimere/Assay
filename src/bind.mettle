@@ -141,26 +141,48 @@ fn type_names(f: FunctionInfo) -> string {
     n = 1;
   }
   var t: Text;
+  var void: bool = f.return_type == "void";
+  var params: Text;
+  for i in 0..f.params.length {
+    if (i > 0) {
+      text_add(&params, ", ");
+    }
+    text_add(&params, "{f.params[i].name}: {f.params[i].type_name}");
+  }
+  var inside: string = text_done(&params);
+  var out: string = if (void) { "" } else { ", out: {f.return_type}*" };
+  if (f.params.length == 0 && !void) {
+    out = "out: {f.return_type}*";
+  }
   text_add(&t, "export var {f.name}__patch: AssayPatch;\n");
-  text_add(&t, "{signature_text(f.name, f)} {{\n");
-  text_add(&t, "  if ({f.name}__patch.owner != 0) {{\n    var a: int64[{n}];\n");
+  text_add(&t, "@noinline fn {f.name}__script({inside}{out}) -> bool {{\n");
+  text_add(&t, "  var a: int64[{n}];\n");
   var k: int64 = 0;
   for i in 0..f.params.length {
-    text_add(&t, "    {put(f.params[i].type_name, f.params[i].name, k)}");
+    text_add(&t, "  {put(f.params[i].type_name, f.params[i].name, k)}");
     k = k + words(f.params[i].type_name);
   }
   var run: string = "assay_run({f.name}__patch.owner, {f.name}__patch.index, &a[0])";
-  text_add(&t, "    if ({run}) {{\n");
-  if (f.return_type == "void") {
-    text_add(&t, "      return;\n");
-  } else {
-    text_add(&t, "      {take(f.return_type, "r", 0)}      return r;\n");
+  text_add(&t, "  if (!{run}) {{\n    return false;\n  }\n");
+  if (!void) {
+    text_add(&t, "  {take(f.return_type, "r", 0)}  *out = r;\n");
   }
-  text_add(&t, "    }\n  }\n  ");
-  if (f.return_type != "void") {
+  text_add(&t, "  return true;\n}\n");
+  text_add(&t, "@inline {signature_text(f.name, f)} {{\n");
+  text_add(&t, "  if ({f.name}__patch.owner != 0) {{\n");
+  var args: string = arguments_text(f);
+  if (void) {
+    text_add(&t, "    if ({f.name}__script({args})) {{\n      return;\n    }\n");
+  } else {
+    var comma: string = if (f.params.length > 0) { ", " } else { "" };
+    text_add(&t, "    var r: {f.return_type};\n");
+    text_add(&t, "    if ({f.name}__script({args}{comma}&r)) {{\n      return r;\n    }\n");
+  }
+  text_add(&t, "  }\n  ");
+  if (!void) {
     text_add(&t, "return ");
   }
-  text_add(&t, "{f.inner_name}({arguments_text(f)});\n}\n");
+  text_add(&t, "{f.inner_name}({args});\n}\n");
   text_add(&t, "export fn {f.name}__open() -> AssayOpen {{\n  var o: AssayOpen;\n");
   text_add(&t, "  o.name = \"{f.name}\";\n  o.params = \"{type_names(f)}\";\n");
   text_add(&t, "  o.result = \"{f.return_type}\";\n  o.slot = &{f.name}__patch;\n");
