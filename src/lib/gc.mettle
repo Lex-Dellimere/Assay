@@ -83,12 +83,12 @@ fn gc_release(c: NativeCall*) -> bool {
 
 export fn natives_gc(p: Program*) -> int32 {
   var id: int32 = module_add(p, "gc");
-  member_io(p, "stats", &gc_stats);
-  member_io(p, "collect", &gc_collect);
-  member_io(p, "policy", &gc_policy);
-  member_io(p, "_hold", &gc_hold);
-  member_io(p, "_release", &gc_release);
-  member_io(p, "_enter", &gc_enter);
-  member_io(p, "_leave", &gc_leave);
+  member_io(p, "stats", &gc_stats, 0, 0);
+  member_io(p, "collect", &gc_collect, 0, 0);
+  member_io(p, "policy", &gc_policy, 1, 1);
+  member_io(p, "_hold", &gc_hold, 0, 0);
+  member_io(p, "_release", &gc_release, 0, 0);
+  member_io(p, "_enter", &gc_enter, 0, 0);
+  member_io(p, "_leave", &gc_leave, 1, 1);
   return id;
 }

@@ -293,14 +293,14 @@ fn regex_escape_(c: NativeCall*) -> bool {
 export fn natives_regex(p: Program*) {
   regex_unicode_version();
   module_add(p, "regex");
-  member_fn(p, "is_match", &regex_is_match_);
-  member_fn(p, "find", &regex_find_);
-  member_fn(p, "find_all", &regex_find_all_);
-  member_fn(p, "count", &regex_count_);
-  member_fn(p, "replace", &regex_replace_);
-  member_fn(p, "replace_all", &regex_replace_all_);
-  member_fn(p, "replacen", &regex_replacen_);
-  member_fn(p, "split", &regex_split_);
-  member_fn(p, "splitn", &regex_splitn_);
-  member_fn(p, "escape", &regex_escape_);
+  member_fn(p, "is_match", &regex_is_match_, 2, 2);
+  member_fn(p, "find", &regex_find_, 2, 3);
+  member_fn(p, "find_all", &regex_find_all_, 2, 2);
+  member_fn(p, "count", &regex_count_, 2, 2);
+  member_fn(p, "replace", &regex_replace_, 3, 3);
+  member_fn(p, "replace_all", &regex_replace_all_, 3, 3);
+  member_fn(p, "replacen", &regex_replacen_, 4, 4);
+  member_fn(p, "split", &regex_split_, 2, 2);
+  member_fn(p, "splitn", &regex_splitn_, 3, 3);
+  member_fn(p, "escape", &regex_escape_, 1, 1);
 }

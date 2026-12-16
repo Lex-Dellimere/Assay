@@ -265,10 +265,10 @@ fn bytes_unpack(c: NativeCall*) -> bool {
 
 export fn natives_bytes(p: Program*) {
   module_add(p, "bytes");
-  member_fn(p, "hex_encode", &bytes_hex_encode);
-  member_fn(p, "hex_decode", &bytes_hex_decode);
-  member_fn(p, "base64_encode", &bytes_base64_encode);
-  member_fn(p, "base64_decode", &bytes_base64_decode);
-  member_fn(p, "pack", &bytes_pack);
-  member_fn(p, "unpack", &bytes_unpack);
+  member_fn(p, "hex_encode", &bytes_hex_encode, 1, 1);
+  member_fn(p, "hex_decode", &bytes_hex_decode, 1, 1);
+  member_fn(p, "base64_encode", &bytes_base64_encode, 1, 1);
+  member_fn(p, "base64_decode", &bytes_base64_decode, 1, 1);
+  member_fn(p, "pack", &bytes_pack, 1, ANY_ARGS);
+  member_fn(p, "unpack", &bytes_unpack, 2, 2);
 }

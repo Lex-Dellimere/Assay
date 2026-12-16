@@ -257,18 +257,18 @@ fn text_from_bytes(c: NativeCall*) -> bool {
 
 export fn natives_text(p: Program*) -> int32 {
   var id: int32 = module_add(p, "string");
-  member_fn(p, "slice", &text_slice);
-  member_fn(p, "find", &text_find);
-  member_fn(p, "has", &text_has);
-  member_fn(p, "starts", &text_starts);
-  member_fn(p, "ends", &text_ends);
-  member_fn(p, "split", &text_split);
-  member_fn(p, "trim", &text_trim);
-  member_fn(p, "upper", &text_upper);
-  member_fn(p, "lower", &text_lower);
-  member_fn(p, "repeat", &text_repeat);
-  member_fn(p, "replace", &text_replace);
-  member_fn(p, "bytes", &text_bytes);
-  member_fn(p, "from_bytes", &text_from_bytes);
+  member_fn(p, "slice", &text_slice, 0, 2);
+  member_fn(p, "find", &text_find, 1, 2);
+  member_fn(p, "has", &text_has, 1, 1);
+  member_fn(p, "starts", &text_starts, 1, 1);
+  member_fn(p, "ends", &text_ends, 1, 1);
+  member_fn(p, "split", &text_split, 0, 1);
+  member_fn(p, "trim", &text_trim, 0, 0);
+  member_fn(p, "upper", &text_upper, 0, 0);
+  member_fn(p, "lower", &text_lower, 0, 0);
+  member_fn(p, "repeat", &text_repeat, 1, 1);
+  member_fn(p, "replace", &text_replace, 2, 2);
+  member_fn(p, "bytes", &text_bytes, 0, 0);
+  member_fn(p, "from_bytes", &text_from_bytes, 1, 1);
   return id;
 }

@@ -363,30 +363,30 @@ fn dict_merge(c: NativeCall*) -> bool {
 
 export fn natives_array(p: Program*) -> int32 {
   var id: int32 = module_add(p, "array");
-  member_fn(p, "push", &list_push);
-  member_fn(p, "pop", &list_pop);
-  member_fn(p, "insert", &list_insert);
-  member_fn(p, "remove", &list_remove);
-  member_fn(p, "slice", &list_slice);
-  member_fn(p, "concat", &list_concat);
-  member_fn(p, "find", &list_find);
-  member_fn(p, "has", &list_has);
-  member_fn(p, "join", &list_join);
-  member_fn(p, "reverse", &list_reverse);
-  member_fn(p, "clear", &list_clear);
-  member_fn(p, "fill", &list_fill);
-  member_fn(p, "_sort", &list_sort);
+  member_fn(p, "push", &list_push, 1, ANY_ARGS);
+  member_fn(p, "pop", &list_pop, 0, 0);
+  member_fn(p, "insert", &list_insert, 2, 2);
+  member_fn(p, "remove", &list_remove, 1, 1);
+  member_fn(p, "slice", &list_slice, 0, 2);
+  member_fn(p, "concat", &list_concat, 1, 1);
+  member_fn(p, "find", &list_find, 1, 2);
+  member_fn(p, "has", &list_has, 1, 1);
+  member_fn(p, "join", &list_join, 0, 1);
+  member_fn(p, "reverse", &list_reverse, 0, 0);
+  member_fn(p, "clear", &list_clear, 0, 0);
+  member_fn(p, "fill", &list_fill, 1, 2);
+  member_fn(p, "_sort", &list_sort, 1, 1);
   return id;
 }
 
 export fn natives_map(p: Program*) -> int32 {
   var id: int32 = module_add(p, "map");
-  member_fn(p, "has", &dict_has);
-  member_fn(p, "remove", &dict_remove);
-  member_fn(p, "keys", &dict_keys);
-  member_fn(p, "values", &dict_values);
-  member_fn(p, "clear", &dict_clear);
-  member_fn(p, "copy", &dict_copy);
-  member_fn(p, "merge", &dict_merge);
+  member_fn(p, "has", &dict_has, 1, 1);
+  member_fn(p, "remove", &dict_remove, 1, 1);
+  member_fn(p, "keys", &dict_keys, 0, 0);
+  member_fn(p, "values", &dict_values, 0, 0);
+  member_fn(p, "clear", &dict_clear, 0, 0);
+  member_fn(p, "copy", &dict_copy, 0, 0);
+  member_fn(p, "merge", &dict_merge, 1, 1);
   return id;
 }

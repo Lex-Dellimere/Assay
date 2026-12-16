@@ -436,6 +436,10 @@ fn project() {
 
   failure("add_nil", "add_nil.as:4:7: error: cannot add nil and number");
   failure("arity", "add takes 2 arguments but got 1");
+  failure("native_arity_more", "math.floor takes 1 argument but got 2");
+  failure("native_arity_less", "string.find takes 1 to 2 arguments but got 0");
+  failure("native_arity_builtin", "len takes 1 argument but got 0");
+  failure("native_arity_run", "array.pop takes 0 arguments but got 1");
   failure("arm_shadow", "arm_shadow.as:4:25: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");

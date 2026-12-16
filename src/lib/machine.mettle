@@ -249,16 +249,16 @@ fn mach_exe(c: NativeCall*) -> bool {
 
 export fn natives_machine(p: Program*) {
   module_add(p, "sys");
-  member_io(p, "cpus", &mach_cpus);
-  member_io(p, "memory", &mach_memory);
-  member_io(p, "host", &mach_host);
-  member_io(p, "os", &mach_os);
-  member_io(p, "kernel", &mach_kernel);
-  member_io(p, "arch", &mach_arch);
-  member_io(p, "uptime", &mach_uptime);
-  member_io(p, "load", &mach_load);
-  member_io(p, "pid", &mach_pid);
-  member_io(p, "user", &mach_user);
-  member_io(p, "disk", &mach_disk);
-  member_io(p, "exe", &mach_exe);
+  member_io(p, "cpus", &mach_cpus, 0, 0);
+  member_io(p, "memory", &mach_memory, 0, 0);
+  member_io(p, "host", &mach_host, 0, 0);
+  member_io(p, "os", &mach_os, 0, 0);
+  member_io(p, "kernel", &mach_kernel, 0, 0);
+  member_io(p, "arch", &mach_arch, 0, 0);
+  member_io(p, "uptime", &mach_uptime, 0, 0);
+  member_io(p, "load", &mach_load, 0, 0);
+  member_io(p, "pid", &mach_pid, 0, 0);
+  member_io(p, "user", &mach_user, 0, 0);
+  member_io(p, "disk", &mach_disk, 1, 1);
+  member_io(p, "exe", &mach_exe, 0, 0);
 }

@@ -252,6 +252,6 @@ fn cli_help_(c: NativeCall*) -> bool {
 
 export fn natives_cli(p: Program*) {
   module_add(p, "cli");
-  member_fn(p, "parse", &cli_parse_);
-  member_fn(p, "help", &cli_help_);
+  member_fn(p, "parse", &cli_parse_, 2, 2);
+  member_fn(p, "help", &cli_help_, 1, 2);
 }

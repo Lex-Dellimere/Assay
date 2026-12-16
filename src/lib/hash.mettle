@@ -97,11 +97,11 @@ fn hash_hmac_(c: NativeCall*) -> bool {
 
 export fn natives_hash(p: Program*) {
   module_add(p, "hash");
-  member_fn(p, "sha256", &hash_sha256_);
-  member_fn(p, "sha512", &hash_sha512_);
-  member_fn(p, "sha1", &hash_sha1_);
-  member_fn(p, "md5", &hash_md5_);
-  member_fn(p, "blake2b", &hash_blake2b_);
-  member_fn(p, "crc32", &hash_crc32_);
-  member_fn(p, "hmac", &hash_hmac_);
+  member_fn(p, "sha256", &hash_sha256_, 1, 1);
+  member_fn(p, "sha512", &hash_sha512_, 1, 1);
+  member_fn(p, "sha1", &hash_sha1_, 1, 1);
+  member_fn(p, "md5", &hash_md5_, 1, 1);
+  member_fn(p, "blake2b", &hash_blake2b_, 1, 2);
+  member_fn(p, "crc32", &hash_crc32_, 1, 1);
+  member_fn(p, "hmac", &hash_hmac_, 2, 2);
 }

@@ -272,9 +272,9 @@ fn url_text_(c: NativeCall*) -> bool {
 
 export fn natives_url(p: Program*) {
   module_add(p, "url");
-  member_fn(p, "parse", &url_parse_);
-  member_fn(p, "query", &url_query_);
-  member_fn(p, "text", &url_text_);
-  member_fn(p, "escape", &url_escape_);
-  member_fn(p, "unescape", &url_unescape_);
+  member_fn(p, "parse", &url_parse_, 1, 1);
+  member_fn(p, "query", &url_query_, 1, 1);
+  member_fn(p, "text", &url_text_, 1, 1);
+  member_fn(p, "escape", &url_escape_, 1, 1);
+  member_fn(p, "unescape", &url_unescape_, 1, 1);
 }

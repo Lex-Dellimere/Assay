@@ -152,6 +152,6 @@ fn csv_text_(c: NativeCall*) -> bool {
 
 export fn natives_csv(p: Program*) {
   module_add(p, "csv");
-  member_fn(p, "parse", &csv_parse_);
-  member_fn(p, "text", &csv_text_);
+  member_fn(p, "parse", &csv_parse_, 1, 2);
+  member_fn(p, "text", &csv_text_, 1, 2);
 }

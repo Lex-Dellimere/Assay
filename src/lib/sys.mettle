@@ -325,23 +325,23 @@ fn os_exit(c: NativeCall*) -> bool {
 
 export fn natives_sys(p: Program*) {
   module_add(p, "io");
-  member_out(p, "write", &io_write);
-  member_out(p, "warn", &io_warn);
-  member_out(p, "flush", &io_flush);
-  member_io(p, "read_line", &io_read_line);
-  member_io(p, "read_all", &io_read_all);
+  member_out(p, "write", &io_write, 0, ANY_ARGS);
+  member_out(p, "warn", &io_warn, 0, ANY_ARGS);
+  member_out(p, "flush", &io_flush, 0, 0);
+  member_io(p, "read_line", &io_read_line, 0, 0);
+  member_io(p, "read_all", &io_read_all, 0, 0);
   module_add(p, "fs");
-  member_io(p, "read", &fs_read);
-  member_io(p, "lines", &fs_lines);
-  member_io(p, "write", &fs_write);
-  member_io(p, "append", &fs_append);
-  member_io(p, "exists", &fs_exists_);
-  member_io(p, "is_dir", &fs_is_dir_);
-  member_io(p, "list", &fs_list);
-  member_io(p, "make_dir", &fs_make_dir);
-  member_io(p, "remove", &fs_remove_);
-  member_io(p, "rename", &fs_rename);
+  member_io(p, "read", &fs_read, 1, 1);
+  member_io(p, "lines", &fs_lines, 1, 1);
+  member_io(p, "write", &fs_write, 2, 2);
+  member_io(p, "append", &fs_append, 2, 2);
+  member_io(p, "exists", &fs_exists_, 1, 1);
+  member_io(p, "is_dir", &fs_is_dir_, 1, 1);
+  member_io(p, "list", &fs_list, 1, 1);
+  member_io(p, "make_dir", &fs_make_dir, 1, 1);
+  member_io(p, "remove", &fs_remove_, 1, 1);
+  member_io(p, "rename", &fs_rename, 2, 2);
   module_add(p, "os");
-  member_io(p, "exit", &os_exit);
-  member_io(p, "run", &os_run);
+  member_io(p, "exit", &os_exit, 0, 1);
+  member_io(p, "run", &os_run, 1, 2);
 }

@@ -566,10 +566,10 @@ fn cli_post(c: NativeCall*) -> bool {
 
 export fn natives_http(p: Program*) {
   module_add(p, "http");
-  member_io(p, "request", &cli_request);
-  member_io(p, "get", &cli_get);
-  member_io(p, "post", &cli_post);
-  member_io(p, "listen", &net_listen);
-  member_io(p, "accept", &srv_accept);
-  member_io(p, "reply", &srv_reply);
+  member_io(p, "request", &cli_request, 1, 1);
+  member_io(p, "get", &cli_get, 1, 2);
+  member_io(p, "post", &cli_post, 2, 3);
+  member_io(p, "listen", &net_listen, 1, 2);
+  member_io(p, "accept", &srv_accept, 1, 1);
+  member_io(p, "reply", &srv_reply, 2, 4);
 }

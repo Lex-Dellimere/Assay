@@ -264,14 +264,14 @@ fn raw_decode(c: NativeCall*) -> bool {
 // The members of the module of the built in functions that descriptions and the hidden
 // functions of types call.
 export fn natives_describe(p: Program*) {
-  member_fn(p, "#encode", &raw_encode);
-  member_fn(p, "#decode", &raw_decode);
-  member_fn(p, "#type_encode", &describe_encode);
-  member_fn(p, "#type_decode", &describe_decode);
-  member_fn(p, "#decode_at", &raw_decode_at);
-  member_fn(p, "#type_decode_at", &describe_decode_at);
-  member_fn(p, "#type_wrap", &describe_wrap);
-  member_fn(p, "#type_name", &describe_name);
+  member_fn(p, "#encode", &raw_encode, 2, 2);
+  member_fn(p, "#decode", &raw_decode, 2, 2);
+  member_fn(p, "#type_encode", &describe_encode, 1, 1);
+  member_fn(p, "#type_decode", &describe_decode, 1, 1);
+  member_fn(p, "#decode_at", &raw_decode_at, 3, 3);
+  member_fn(p, "#type_decode_at", &describe_decode_at, 2, 2);
+  member_fn(p, "#type_wrap", &describe_wrap, 1, 1);
+  member_fn(p, "#type_name", &describe_name, 1, 1);
 }
 
 fn field_names(p: Program*, h: Heap*, t: TypeDef) -> Value {

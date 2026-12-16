@@ -400,12 +400,12 @@ fn term_key(c: NativeCall*) -> bool {
 
 export fn natives_term(p: Program*) {
   module_add(p, "term");
-  member_io(p, "is_tty", &term_is_tty_);
-  member_io(p, "size", &term_size_);
-  member_io(p, "style", &term_style);
-  member_io(p, "clear", &term_clear);
-  member_io(p, "move", &term_move);
-  member_io(p, "cursor", &term_cursor);
-  member_io(p, "raw", &term_raw);
-  member_io(p, "key", &term_key);
+  member_io(p, "is_tty", &term_is_tty_, 0, 0);
+  member_io(p, "size", &term_size_, 0, 0);
+  member_io(p, "style", &term_style, 2, 2);
+  member_io(p, "clear", &term_clear, 0, 0);
+  member_io(p, "move", &term_move, 2, 2);
+  member_io(p, "cursor", &term_cursor, 1, 1);
+  member_io(p, "raw", &term_raw, 1, 1);
+  member_io(p, "key", &term_key, 0, 0);
 }

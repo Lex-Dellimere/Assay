@@ -226,6 +226,6 @@ fn json_text_(c: NativeCall*) -> bool {
 
 export fn natives_json(p: Program*) {
   module_add(p, "json");
-  member_fn(p, "parse", &json_parse_);
-  member_fn(p, "text", &json_text_);
+  member_fn(p, "parse", &json_parse_, 1, 1);
+  member_fn(p, "text", &json_text_, 1, 2);
 }

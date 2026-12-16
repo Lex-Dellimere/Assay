@@ -1,4 +1,5 @@
 // Instruction set and the compiled program.
+import "std/conv";
 import "../frontend/ast";
 import "../common/interner";
 import "../runtime/heap";
@@ -307,11 +308,15 @@ export const EFFECT_OUTPUT: int32 = 1;
 export const EFFECT_WORLD: int32 = 2;
 export const EFFECT_TASK: int32 = 3;
 
+export const ANY_ARGS: int32 = 255;
+
 export struct NativeDef {
   module: int32;
   name: string;
   call: fn(NativeCall*) -> bool;
   effect: int32;
+  least: int32;
+  most: int32;
 }
 
 export struct MemberDef {
@@ -511,32 +516,65 @@ fn member_add(p: Program*, name: string, value: Value) {
   owner->count = owner->count + 1;
 }
 
-fn member_with(p: Program*, name: string, call: fn(NativeCall*) -> bool, effect: int32) {
+fn member_with(
+  p: Program*,
+  name: string,
+  call: fn(NativeCall*) -> bool,
+  effect: int32,
+  least: int32,
+  most: int32
+) {
   var def: NativeDef;
   def.module = p->modules.len - 1;
   def.name = name;
   def.call = call;
   def.effect = effect;
+  def.least = least;
+  def.most = most;
   member_add(p, name, v_native(p->natives.push(def)));
 }
 
-export fn member_fn(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
-  member_with(p, name, call, EFFECT_NONE);
+export fn member_fn(
+  p: Program*,
+  name: string,
+  call: fn(NativeCall*) -> bool,
+  least: int32,
+  most: int32
+) {
+  member_with(p, name, call, EFFECT_NONE, least, most);
 }
 
 // A native that only writes output.
-export fn member_out(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
-  member_with(p, name, call, EFFECT_OUTPUT);
+export fn member_out(
+  p: Program*,
+  name: string,
+  call: fn(NativeCall*) -> bool,
+  least: int32,
+  most: int32
+) {
+  member_with(p, name, call, EFFECT_OUTPUT, least, most);
 }
 
 // A native that reads or changes the world outside the program.
-export fn member_io(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
-  member_with(p, name, call, EFFECT_WORLD);
+export fn member_io(
+  p: Program*,
+  name: string,
+  call: fn(NativeCall*) -> bool,
+  least: int32,
+  most: int32
+) {
+  member_with(p, name, call, EFFECT_WORLD, least, most);
 }
 
 // A native that starts a task or waits for another one.
-export fn member_task(p: Program*, name: string, call: fn(NativeCall*) -> bool) {
-  member_with(p, name, call, EFFECT_TASK);
+export fn member_task(
+  p: Program*,
+  name: string,
+  call: fn(NativeCall*) -> bool,
+  least: int32,
+  most: int32
+) {
+  member_with(p, name, call, EFFECT_TASK, least, most);
 }
 
 export fn member_num(p: Program*, name: string, value: float64) {
@@ -634,4 +672,28 @@ export fn native_name(p: Program*, id: int32) -> string {
   var def = &p->natives.data[id];
   var owner: string = p->modules.data[def->module].name;
   return if (owner.length == 0) { def->name } else { "{owner}.{def->name}" };
+}
+
+fn shown_name(p: Program*, id: int32) -> string {
+  var name: string = native_name(p, id);
+  if (name.length > 6 && str_starts_with(name, "#type_")) {
+    return str_slice(name, 6, name.length - 6);
+  }
+  return name;
+}
+
+// the fault for a call that passes too few or too many arguments, or "" when the count fits
+export fn arity_fault(p: Program*, id: int32, argc: int32) -> string {
+  var def: NativeDef* = &p->natives.data[id];
+  if (argc >= def->least && argc <= def->most) {
+    return "";
+  }
+  var takes: string = "{def->least}";
+  var word: string = if (def->least == 1 && def->most == 1) { "argument" } else { "arguments" };
+  if (def->most == ANY_ARGS) {
+    takes = "at least {def->least}";
+  } else if (def->most > def->least) {
+    takes = "{def->least} to {def->most}";
+  }
+  return "{shown_name(p, id)} takes {takes} {word} but got {argc}";
 }

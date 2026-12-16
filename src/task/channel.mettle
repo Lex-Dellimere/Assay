@@ -431,16 +431,16 @@ fn task_spawn(c: NativeCall*) -> bool {
 // Adds `channel` to the built in functions, which must be the last module, then the traits
 // of task and channel values.
 export fn natives_tasks(p: Program*) {
-  member_fn(p, "channel", &native_channel);
-  member_fn(p, "len", &native_len);
+  member_fn(p, "channel", &native_channel, 0, 1);
+  member_fn(p, "len", &native_len, 1, 1);
   var task: int32 = module_add(p, "task");
-  member_task(p, "wait", &task_wait);
-  member_fn(p, "done", &task_done);
-  member_task(p, "_spawn", &task_spawn);
+  member_task(p, "wait", &task_wait, 0, 0);
+  member_fn(p, "done", &task_done, 0, 0);
+  member_task(p, "_spawn", &task_spawn, 2, ANY_ARGS);
   var channel: int32 = module_add(p, "channel");
-  member_task(p, "send", &channel_send);
-  member_task(p, "receive", &channel_receive);
-  member_fn(p, "close", &channel_close);
+  member_task(p, "send", &channel_send, 1, 1);
+  member_task(p, "receive", &channel_receive, 0, 0);
+  member_fn(p, "close", &channel_close, 0, 0);
   p->modules.data[task].is_trait = true;
   p->modules.data[channel].is_trait = true;
 }

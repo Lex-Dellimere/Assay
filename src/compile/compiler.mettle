@@ -745,6 +745,36 @@ fn unary_op(op: UnOp) -> Op = switch (op) {
   default: Op.Neg,
 };
 
+fn check_arity(c: Compiler*, id: int32, native: int32, argc: int32) {
+  if (native < 0) {
+    return;
+  }
+  var fault: string = arity_fault(c->prog, native, argc);
+  if (fault.length > 0) {
+    report(c, id, fault);
+  }
+}
+
+fn pushed_native(c: Compiler*) -> int32 {
+  var code = &cur(c)->code;
+  if (code->len > 0 && code->data[code->len - 1].op == Op.PushNative) {
+    return code->data[code->len - 1].a;
+  }
+  return -1;
+}
+
+fn string_method(c: Compiler*, m: MemberNode) -> int32 {
+  var module: int32 = module_find(c->prog, "string");
+  if (module < 0 || (c->kinds[m.target] & MAY_UNKNOWN) != MAY_STR) {
+    return -1;
+  }
+  var found: int32 = member_find(c->prog, module, name_text(c, m.name));
+  if (found >= 0 && is_native(c->prog->members.data[found].value)) {
+    return id_of(c->prog->members.data[found].value);
+  }
+  return -1;
+}
+
 fn compile_call(c: Compiler*, id: int32, call: CallNode) {
   var at: int32 = place_of(c, id);
   if (call.args.count >= MAX_ARGS) {
@@ -754,6 +784,7 @@ fn compile_call(c: Compiler*, id: int32, call: CallNode) {
   var callee: Node = c->ast->nodes.data[call.callee];
   match (callee) {
     case Member(m): {
+      check_arity(c, id, string_method(c, m), call.args.count);
       expr(c, m.target);
       emit(c, Op.GetMethod, m.name, new_cache(c), place_of(c, call.callee));
     }
@@ -770,6 +801,7 @@ fn compile_call(c: Compiler*, id: int32, call: CallNode) {
       fs->probing = false;
       expr(c, call.callee);
       fs->probing = noting;
+      check_arity(c, id, pushed_native(c), call.args.count);
       emit(c, Op.PushNil, 0, 0, at);
     }
   }

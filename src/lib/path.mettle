@@ -137,12 +137,12 @@ fn path_parts(c: NativeCall*) -> bool {
 
 export fn natives_path(p: Program*) {
   module_add(p, "path");
-  member_fn(p, "join", &path_join_);
-  member_fn(p, "dir", &path_dir_);
-  member_fn(p, "base", &path_base_);
-  member_fn(p, "stem", &path_stem_);
-  member_fn(p, "ext", &path_ext_);
-  member_fn(p, "parts", &path_parts);
-  member_fn(p, "clean", &path_clean_);
-  member_fn(p, "is_abs", &path_is_abs_);
+  member_fn(p, "join", &path_join_, 0, ANY_ARGS);
+  member_fn(p, "dir", &path_dir_, 1, 1);
+  member_fn(p, "base", &path_base_, 1, 1);
+  member_fn(p, "stem", &path_stem_, 1, 1);
+  member_fn(p, "ext", &path_ext_, 1, 1);
+  member_fn(p, "parts", &path_parts, 1, 1);
+  member_fn(p, "clean", &path_clean_, 1, 1);
+  member_fn(p, "is_abs", &path_is_abs_, 1, 1);
 }

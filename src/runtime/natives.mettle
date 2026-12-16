@@ -503,10 +503,10 @@ fn native_num(c: NativeCall*) -> bool {
 
 export fn natives_core(p: Program*) {
   module_add(p, "");
-  member_fn(p, "assert", &native_assert);
-  member_out(p, "print", &native_print);
-  member_fn(p, "str", &native_str);
-  member_fn(p, "num", &native_num);
-  member_fn(p, "type", &native_type);
-  member_fn(p, "error", &native_error);
+  member_fn(p, "assert", &native_assert, 1, 2);
+  member_out(p, "print", &native_print, 0, ANY_ARGS);
+  member_fn(p, "str", &native_str, 1, 1);
+  member_fn(p, "num", &native_num, 1, 1);
+  member_fn(p, "type", &native_type, 1, 1);
+  member_fn(p, "error", &native_error, 1, 2);
 }

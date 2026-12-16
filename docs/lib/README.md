@@ -13,6 +13,21 @@ flowchart LR
   uses ==> utf8 & sys & term & net & http & gc & memory
 ```
 
+A call passes as many arguments as the function takes. A function with arguments that may be
+left out takes a range, and the docs of each function name the range. A call with too few or too
+many arguments is an error that names the function, how many it takes and how many it got. The
+error comes when the program loads if the call names a library function or a method of a string,
+and when the call runs for any other call.
+
+```text
+example.as:2:17: error: math.floor takes 1 argument but got 2
+   │
+ 2 │ print(math.floor(1, 2))
+   │                 ^
+```
+
+The call on line 2 passes 2 arguments and `math.floor` takes 1.
+
 - [Built in functions](builtins.md)
 - [string](string.md)
 - [array](array.md)

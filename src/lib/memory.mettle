@@ -251,7 +251,7 @@ fn field_type_name(p: Program*, field: RecordField) -> int32 {
 
 export fn natives_memory(p: Program*) {
   module_add(p, "memory");
-  member_fn(p, "at", &memory_at);
-  member_fn(p, "read", &memory_read);
-  member_fn(p, "write", &memory_write);
+  member_fn(p, "at", &memory_at, 2, 2);
+  member_fn(p, "read", &memory_read, 2, 2);
+  member_fn(p, "write", &memory_write, 2, 2);
 }

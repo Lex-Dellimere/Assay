@@ -226,10 +226,12 @@ fn brief(vm: Vm*, v: Value) -> string {
 @noinline fn arity_fail(vm: Vm*, inst: Inst*, proto: Proto*) -> bool {
   var name: string = if (proto->name >= 0) { vm->prog->names.text(proto->name) } else { "it" };
   var takes: string = "{proto->arity}";
+  var one: bool = proto->arity == 1 && proto->required == 1;
+  var word: string = if (one) { "argument" } else { "arguments" };
   if (proto->required < proto->arity) {
     takes = "{proto->required} to {proto->arity}";
   }
-  return fail(vm, inst, "{name} takes {takes} arguments but got {inst->a}");
+  return fail(vm, inst, "{name} takes {takes} {word} but got {inst->a}");
 }
 
 // Fails a guard. A bad argument is the fault of the call, so the error points there.
@@ -1335,6 +1337,9 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
   var id: int32 = id_of(vm->stack[at]);
   var def: NativeDef* = &vm->prog->natives.data[id];
   var c: NativeCall* = &vm->call;
+  if (argc < def->least || argc > def->most) {
+    return fail(vm, inst, arity_fault(vm->prog, id, argc));
+  }
   var world: bool = def->effect >= EFFECT_WORLD;
   if (world && (vm->checking || in_definition(vm))) {
     return skip_run(vm, inst, "{native_name(vm->prog, id)} needs the world outside the program");

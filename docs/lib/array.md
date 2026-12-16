@@ -32,7 +32,7 @@ An array holds values in order. Indexes are whole numbers from 0. `[]` is the em
 
 `use array` gives these methods as functions, and one function more:
 
-- `array.fill(n, v)` returns an array of `n` copies of `v`.
+- `array.fill(n, v)` returns an array of `n` copies of `v`. `v` is `nil` when left out.
 
 ## Adding and removing
 

@@ -194,15 +194,15 @@ fn utf8_slice(c: NativeCall*) -> bool {
 
 export fn natives_utf8(p: Program*) {
   module_add(p, "utf8");
-  member_fn(p, "span", &utf8_span_);
-  member_fn(p, "at", &utf8_at_);
-  member_fn(p, "count", &utf8_count_);
-  member_fn(p, "valid", &utf8_valid_);
-  member_fn(p, "offset", &utf8_offset_);
-  member_fn(p, "len", &utf8_len_);
-  member_fn(p, "encode", &utf8_encode_);
-  member_fn(p, "string", &utf8_string_);
-  member_fn(p, "points", &utf8_points);
-  member_fn(p, "text", &utf8_text);
-  member_fn(p, "slice", &utf8_slice);
+  member_fn(p, "span", &utf8_span_, 2, 2);
+  member_fn(p, "at", &utf8_at_, 2, 2);
+  member_fn(p, "count", &utf8_count_, 1, 1);
+  member_fn(p, "valid", &utf8_valid_, 1, 1);
+  member_fn(p, "offset", &utf8_offset_, 2, 2);
+  member_fn(p, "len", &utf8_len_, 1, 1);
+  member_fn(p, "encode", &utf8_encode_, 1, 1);
+  member_fn(p, "string", &utf8_string_, 1, 1);
+  member_fn(p, "points", &utf8_points, 1, 1);
+  member_fn(p, "text", &utf8_text, 1, 1);
+  member_fn(p, "slice", &utf8_slice, 1, 3);
 }

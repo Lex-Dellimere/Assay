@@ -96,13 +96,15 @@ fn shout(c: NativeCall*) -> bool {
 ```mettle
 fn setup(p: Program*) {
   module_add(p, "host");
-  member_fn(p, "shout", &shout);
+  member_fn(p, "shout", &shout, 1, 1);
 }
 ```
 
 - `module_add(p, "host")` adds a module named `host`. Assay code reaches it with `use host`.
-- `member_fn(p, "shout", &shout)` adds `shout` to that module as a pure function, so
-  the check pass may run it while it checks a program.
+- `member_fn(p, "shout", &shout, 1, 1)` adds `shout` to that module as a pure function, so
+  the check pass may run it while it checks a program. The last two numbers are the fewest and
+  the most arguments it takes. A call with another count fails with an error that names the
+  function. `ANY_ARGS` as the most allows any number.
 
 `assay_new` calls `setup` on the machine of the host. Every worker machine that runs a task
 calls it again on its own program, so `setup` keeps no state between calls.

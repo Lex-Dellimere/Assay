@@ -17,7 +17,7 @@ fn shout(c: NativeCall*) -> bool {
 
 fn setup(p: Program*) {
   module_add(p, "host");
-  member_fn(p, "shout", &shout);
+  member_fn(p, "shout", &shout, 1, 1);
 }
 
 const CODE: string = "use host\n"
