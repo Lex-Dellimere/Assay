@@ -763,6 +763,13 @@ struct Infer {
     case StrLit(t): {
       kind = MAY_STR;
     }
+    case Interp(parts): {
+      walk_all(s, parts);
+      kind = MAY_STR;
+    }
+    case Spawn(call): {
+      walk(s, call);
+    }
     case Name(name): {
       var at: int32 = spot(s, name);
       if (at >= 0) {
