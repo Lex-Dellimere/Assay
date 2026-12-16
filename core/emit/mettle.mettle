@@ -25,6 +25,14 @@ export struct Emit {
   id: int32;
   inst: Inst*;
   f: Func*;
+  live: bool*;
+  reads: int32*;
+  local: bool*;
+  chain: bool*;
+  last_row: bool;
+  opened: int32;
+  limit: int32;
+  inner: bool;
   failed: bool;
 }
 
@@ -210,25 +218,51 @@ fn arithmetic(e: Emit*, i: int32) -> string {
   return "{dst} = {cast(ty, w, expr)};";
 }
 
-fn comparison(e: Emit*, i: int32) -> string {
+// the test of a compare step, as an expression
+fn test_expr(e: Emit*, i: int32) -> string {
   var st: Step* = &e->f->steps.data[i];
-  var dst: string = slot_code(e, st->dst);
   var a_desc: Desc = operand_desc(e, st->a, st->ka);
   if (st->a >= 0 && e->inst->hull.data[st->a].kind == V_TRUTH) {
-    return "{dst} = {slot_code(e, st->a)} {symbol(st->op)} {slot_code(e, st->b)};";
+    return "{slot_code(e, st->a)} {symbol(st->op)} {slot_code(e, st->b)}";
   }
   if (st->op != OP_IN) {
     var w: string = work_type(e, st, a_desc);
     var a: string = operand(e, st->a, st->ka, w);
-    return "{dst} = {a} {symbol(st->op)} {operand(e, st->b, st->kb, w)};";
+    return "{a} {symbol(st->op)} {operand(e, st->b, st->kb, w)}";
   }
   var all: Desc = d_join(a_desc, d_range(st->kb, st->kc));
   var w: string = num_type(e->target, all);
   var a: string = operand(e, st->a, st->ka, w);
   if (all.lo != NEG && all.lo >= 0) {
-    return "{dst} = ({a} - {literal(st->kb, w)}) <= {literal(st->kc - st->kb, w)};";
+    return "({a} - {literal(st->kb, w)}) <= {literal(st->kc - st->kb, w)}";
   }
-  return "{dst} = {a} >= {literal(st->kb, w)} && {a} <= {literal(st->kc, w)};";
+  return "{a} >= {literal(st->kb, w)} && {a} <= {literal(st->kc, w)}";
+}
+
+fn comparison(e: Emit*, i: int32) -> string {
+  return "{slot_code(e, e->f->steps.data[i].dst)} = {test_expr(e, i)};";
+}
+
+// true when the next step is the one reader of this test, so the test is written inside it
+export fn is_folded(e: Emit*, i: int32) -> bool {
+  var st: Step* = &e->f->steps.data[i];
+  if (i + 1 >= e->f->steps.len || !(is_compare(st->op) || st->op == OP_IN)) {
+    return false;
+  }
+  var next: Step* = &e->f->steps.data[i + 1];
+  var reader: bool = next->op == OP_NEED || next->op == OP_IF;
+  reader = reader || next->op == OP_WHERE || next->op == OP_CHECK;
+  var once: bool = e->reads[st->dst] == 1 && e->fx->defs.data[e->inst->func][st->dst] == i;
+  var temp: bool = e->f->slots.data[st->dst].name < 0;
+  return reader && next->a == st->dst && once && temp && !is_settled(e->inst, e->f, i);
+}
+
+// the condition a test step reads: its slot, or the folded comparison before it
+fn condition(e: Emit*, i: int32) -> string {
+  if (i > 0 && e->live[i - 1] && is_folded(e, i - 1)) {
+    return test_expr(e, i - 1);
+  }
+  return slot_code(e, e->f->steps.data[i].a);
 }
 
 // true when a number is known to be a multiple of 8
@@ -296,7 +330,8 @@ fn call_code(e: Emit*, i: int32) -> string {
   }
   var got: string = val_type(e, callee->result);
   var ty: string = slot_type(e, st->dst);
-  var expr: string = "{inst_name(e, target)}({args})";
+  var inside: string = if (e->fx->entry.data[callee->func] == target) { "_in" } else { "" };
+  var expr: string = "{inst_name(e, target)}{inside}({args})";
   if (callee->result.kind != V_NUM) {
     return "{slot_code(e, st->dst)} = {expr};";
   }
@@ -375,9 +410,15 @@ fn step_code(e: Emit*, i: int32) -> string {
       e->failed = true;
       return "// this span does not start on a whole byte";
     }
-    var at: string = operand(e, st->b, st->kb, "int64");
     var width: string = operand(e, st->c, st->kc, "int64");
-    return "{dst} = assay_bits({slot_code(e, st->a)}.p + ({at} >> 3), {width});";
+    var base: string = "{slot_code(e, st->a)}.p";
+    if (st->b == IMM && st->kb == 0) {
+      return "{dst} = assay_bits({base}, {width});";
+    }
+    if (st->b == IMM) {
+      return "{dst} = assay_bits({base} + {st->kb / 8}, {width});";
+    }
+    return "{dst} = assay_bits({base} + ({operand(e, st->b, st->kb, "int64")} >> 3), {width});";
   }
   if (op == OP_CALL) {
     return call_code(e, i);
@@ -392,27 +433,198 @@ fn step_code(e: Emit*, i: int32) -> string {
     return "return {operand(e, st->a, st->ka, result_type(e, e->inst))};";
   }
   if (op == OP_CHECK || op == OP_WHERE) {
-    if (verdict == YES) {
+    if (verdict == YES || (op == OP_WHERE && e->inner)) {
       return "";
     }
     if (e->prove && op == OP_CHECK) {
-      return "prove({slot_code(e, st->a)});";
+      return "prove({condition(e, i)});";
     }
-    return "if (!{slot_code(e, st->a)}) {{ assay_fail({st->line}); }";
+    return "if (!({condition(e, i)})) {{ assay_fail({st->line}); }";
   }
   if (op == OP_PRINT) {
     return print_code(e, i);
   }
-  if (op == OP_DONE) {
+  if (op == OP_DONE && !e->chain[st->c] && !e->last_row) {
     return "break rows{st->c};";
   }
-  if (op == OP_NEED && verdict == NO) {
-    return "break row{st->c};";
-  }
-  if (op == OP_NEED && verdict != YES) {
-    return "if (!{slot_code(e, st->a)}) {{ break row{st->c}; }";
-  }
   return "";
+}
+
+// true for a step that only makes a value
+fn is_plain(op: int32) -> bool {
+  var makes: bool = op == OP_CONST || op == OP_COPY || op == OP_TRUTH || op == OP_LNOT;
+  makes = makes || op == OP_LEN || op == OP_LIT || op == OP_TAKE || op == OP_SLICE || op == OP_IN;
+  return makes || is_compare(op) || (op >= OP_ADD && op <= OP_CLAMP);
+}
+
+// true when the facts give a step one value, so its code is that value
+export fn is_settled(inst: Inst*, f: Func*, i: int32) -> bool {
+  var v: AVal = inst->facts.data[i];
+  var op: int32 = f->steps.data[i].op;
+  var plain: bool = is_plain(op) && op != OP_CONST && op != OP_TRUTH;
+  return plain && inst->seen.data[i] && (v.kind == V_NUM || v.kind == V_TRUTH) && d_single(v.d);
+}
+
+// true for a step that does work beyond making a value, and so is always built
+fn has_effect(e: Emit*, i: int32) -> bool {
+  var op: int32 = e->f->steps.data[i].op;
+  var verdict: int32 = e->inst->verdict.data[i];
+  if (!e->inst->seen.data[i] || is_plain(op) || i >= e->limit) {
+    return false;
+  }
+  if (op == OP_IF || op == OP_NEED) {
+    return verdict == BOTH;
+  }
+  if (op == OP_WHERE && e->inner) {
+    return false;
+  }
+  if (op == OP_CHECK || op == OP_WHERE) {
+    return verdict != YES;
+  }
+  if (is_loop(op)) {
+    return verdict != NO;
+  }
+  return op == OP_RET || op == OP_PRINT || op == OP_CALL;
+}
+
+fn read(used: bool*, slot: int32) -> bool {
+  if (slot < 0 || used[slot]) {
+    return false;
+  }
+  used[slot] = true;
+  return true;
+}
+
+fn count_read(e: Emit*, slot: int32) {
+  if (slot >= 0) {
+    e->reads[slot] = e->reads[slot] + 1;
+  }
+}
+
+// counts the reads of each slot by built steps
+fn count_reads(e: Emit*) {
+  for i in 0..e->f->steps.len {
+    var st: Step* = &e->f->steps.data[i];
+    if (!e->live[i]) {
+      continue;
+    }
+    if (st->op == OP_CALL || st->op == OP_PRINT) {
+      for k in 0..st->c {
+        count_read(e, e->f->args.data[st->b + k]);
+      }
+      continue;
+    }
+    if (is_settled(e->inst, e->f, i)) {
+      continue;
+    }
+    count_read(e, st->a);
+    count_read(e, st->b);
+    if (st->op == OP_SLICE) {
+      count_read(e, st->c);
+    }
+  }
+}
+
+// true when every built read of a slot lies after its one definition and inside the same block
+fn reads_stay_inside(e: Emit*, slot: int32, def: int32) -> bool {
+  var close: int32 = e->f->steps.len;
+  var open: Vec<int32>;
+  for i in 0..def {
+    var st: Step* = &e->f->steps.data[i];
+    if (opens(st->op)) {
+      open.push(i);
+    } else if (st->op == OP_ELSE) {
+      open.data[open.len - 1] = i;
+    } else if (st->op == OP_END || st->op == OP_NEXT) {
+      open.len = open.len - 1;
+    }
+  }
+  if (open.len > 0) {
+    close = e->f->steps.data[open.data[open.len - 1]].aux;
+  }
+  open.release();
+  for i in 0..e->f->steps.len {
+    var st: Step* = &e->f->steps.data[i];
+    if (!e->live[i] || is_settled(e->inst, e->f, i)) {
+      continue;
+    }
+    var touches: bool = st->a == slot || st->b == slot || (st->op == OP_SLICE && st->c == slot);
+    if (st->op == OP_CALL || st->op == OP_PRINT) {
+      touches = false;
+      for k in 0..st->c {
+        touches = touches || e->f->args.data[st->b + k] == slot;
+      }
+    }
+    if (touches && (i <= def || i >= close)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// picks the slots that are declared where their one value is made
+fn find_locals(e: Emit*) {
+  var n: int32 = e->f->slots.len;
+  e->local = (bool*)grab_zero((int64)n + 1, sizeof(bool));
+  for slot in 0..n {
+    var def: int32 = e->fx->defs.data[e->inst->func][slot];
+    var is_param: bool = false;
+    for p in 0..e->f->params.len {
+      is_param = is_param || e->f->params.data[p] == slot;
+    }
+    var op: int32 = if (def >= 0) { e->f->steps.data[def].op } else { 0 };
+    if (def < 0 || is_param || !e->live[def] || !(is_plain(op) || op == OP_CALL)) {
+      continue;
+    }
+    e->local[slot] = reads_stay_inside(e, slot, def);
+  }
+}
+
+// marks the slots a built step reads, and says whether any was new
+fn mark_reads(e: Emit*, i: int32, used: bool*) -> bool {
+  var st: Step* = &e->f->steps.data[i];
+  var grew: bool = false;
+  if (st->op == OP_CALL || st->op == OP_PRINT) {
+    for k in 0..st->c {
+      grew = read(used, e->f->args.data[st->b + k]) || grew;
+    }
+    return grew;
+  }
+  if (is_settled(e->inst, e->f, i)) {
+    return false;
+  }
+  grew = read(used, st->a) || grew;
+  grew = read(used, st->b) || grew;
+  if (st->op == OP_SLICE) {
+    grew = read(used, st->c) || grew;
+  }
+  return grew;
+}
+
+// finds the steps whose values are read by a step that is built
+fn find_live(e: Emit*) {
+  var count: int32 = e->f->steps.len;
+  var used: bool* = (bool*)grab_zero((int64)e->f->slots.len + 1, sizeof(bool));
+  e->live = (bool*)grab_zero((int64)count + 1, sizeof(bool));
+  var grew: bool = true;
+  while (grew) {
+    grew = false;
+    for i in 0..count {
+      var st: Step* = &e->f->steps.data[i];
+      var wanted: bool = has_effect(e, i);
+      if (is_plain(st->op) && e->inst->seen.data[i] && st->dst >= 0 && used[st->dst]) {
+        wanted = true;
+      }
+      if (wanted) {
+        e->live[i] = true;
+        grew = mark_reads(e, i, used) || grew;
+      }
+    }
+  }
+  free(used);
+  e->reads = (int32*)grab_zero((int64)e->f->slots.len + 1, sizeof(int32));
+  count_reads(e);
+  find_locals(e);
 }
 
 fn keep(e: Emit*, i: int32, text: string) {
@@ -459,14 +671,17 @@ fn loop_head(e: Emit*, i: int32) {
   var bits: string = slot_code(e, st->a);
   var p: string = "{bits}.p";
   line(e, "var i{i}: int64 = 0;");
-  keep(e, i, "while (i{i} < {bits}.n) {{");
-  e->depth = e->depth + 1;
   if (st->kb % 8 == 0 && st->kb <= 56) {
     var w: string = if (st->kb > 32) { "uint64" } else { "uint32" };
-    var index: string = "(i{i} >> 3)";
+    var index: string = "i{i}";
+    line(e, "var n{i}: int64 = {bits}.n >> 3;");
+    keep(e, i, "while (i{i} < n{i}) {{");
+    e->depth = e->depth + 1;
     line(e, "{dst} = {cast(ty, w, joined(p, index, -1, st->kb / 8, (int32)st->kc, w))};");
   } else {
     var helper: string = if (st->kc == BIG) { "assay_take_big" } else { "assay_take_little" };
+    keep(e, i, "while (i{i} < {bits}.n) {{");
+    e->depth = e->depth + 1;
     line(e, "{dst} = ({ty}){helper}({p}, i{i}, {st->kb});");
   }
   e->depth = e->depth - 1;
@@ -479,6 +694,8 @@ fn loop_tail(e: Emit*, head: int32, i: int32) {
     line(e, "r{head} = r{head} + 1;");
   } else if (st->op == OP_FOR) {
     line(e, "i{head} = i{head} + 1;");
+  } else if (st->kb % 8 == 0 && st->kb <= 56) {
+    line(e, "i{head} = i{head} + {st->kb / 8};");
   } else {
     line(e, "i{head} = i{head} + {st->kb};");
   }
@@ -508,7 +725,7 @@ fn block(e: Emit*, from: int32, to: int32) {
           block(e, mid + 1, end);
         }
       } else {
-        keep(e, i, "if ({slot_code(e, st->a)}) {{");
+        keep(e, i, "if ({condition(e, i)}) {{");
         e->depth = e->depth + 1;
         block(e, i + 1, mid);
         e->depth = e->depth - 1;
@@ -521,19 +738,16 @@ fn block(e: Emit*, from: int32, to: int32) {
         keep(e, end, "}");
       }
       i = end + 1;
-    } else if (op == OP_ROWS || op == OP_ROW) {
-      var label: string = if (op == OP_ROWS) { "rows{i}" } else { "row{i}" };
-      keep(e, i, "{label}: while (true) {{");
-      e->depth = e->depth + 1;
-      block(e, i + 1, st->aux);
-      var last: Step* = &e->f->steps.data[st->aux - 1];
-      var left: bool = e->inst->seen.data[st->aux - 1] && (last->op == OP_DONE || last->op == OP_RET);
-      if (!left) {
-        line(e, "break {label};");
-      }
-      e->depth = e->depth - 1;
-      keep(e, st->aux, "}");
+    } else if (op == OP_ROWS) {
+      rows(e, i);
       i = st->aux + 1;
+    } else if (op == OP_NEED) {
+      if (verdict == BOTH) {
+        keep(e, i, "if ({condition(e, i)}) {{");
+        e->depth = e->depth + 1;
+        e->opened = e->opened + 1;
+      }
+      i = i + 1;
     } else if (opens(op)) {
       if (verdict != NO) {
         loop_head(e, i);
@@ -544,11 +758,135 @@ fn block(e: Emit*, from: int32, to: int32) {
       }
       i = st->aux + 1;
     } else {
-      keep(e, i, step_code(e, i));
-      certify(e, i);
+      if (is_plain(op) && (!e->live[i] || is_folded(e, i))) {
+        keep(e, i, "");
+      } else if (is_settled(e->inst, e->f, i)) {
+        keep(e, i, declared(e, i, settled_code(e, i)));
+      } else {
+        keep(e, i, declared(e, i, step_code(e, i)));
+        certify(e, i);
+      }
       i = i + 1;
     }
   }
+}
+
+// turns name = value into a declaration when the slot is declared where it is made
+fn declared(e: Emit*, i: int32, code: string) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  if (st->dst < 0 || !e->local[st->dst] || !(is_plain(st->op) || st->op == OP_CALL)) {
+    return code;
+  }
+  var name: string = slot_code(e, st->dst);
+  var head: string = "{name} = ";
+  if (code.length <= head.length || str_slice(code, 0, (int64)head.length) != head) {
+    return code;
+  }
+  var rest: string = str_slice(code, (int64)head.length, (int64)(code.length - head.length));
+  return "var {name}: {slot_type(e, st->dst)} = {rest}";
+}
+
+// the code of a step whose value the facts know
+fn settled_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var v: AVal = e->inst->facts.data[i];
+  var dst: string = slot_code(e, st->dst);
+  if (v.kind == V_TRUTH) {
+    return if (v.d.lo != 0) { "{dst} = true;" } else { "{dst} = false;" };
+  }
+  return "{dst} = {literal(v.d.lo, slot_type(e, st->dst))};";
+}
+
+// the count of tests a row keeps in the built code
+fn live_needs(e: Emit*, row: int32) -> int32 {
+  var count: int32 = 0;
+  var k: int32 = row + 1;
+  var end: int32 = e->f->steps.data[row].aux;
+  while (k < end) {
+    var st: Step* = &e->f->steps.data[k];
+    if (opens(st->op)) {
+      k = skip_block(e, k);
+      continue;
+    }
+    if (st->op == OP_NEED && e->inst->seen.data[k] && e->inst->verdict.data[k] == BOTH) {
+      count = count + 1;
+    }
+    k = k + 1;
+  }
+  return count;
+}
+
+// true when a later row of the table can still run
+fn row_follows(e: Emit*, from: int32, end: int32) -> bool {
+  var k: int32 = from;
+  while (k < end) {
+    var st: Step* = &e->f->steps.data[k];
+    if (st->op == OP_ROW && e->inst->seen.data[k]) {
+      return true;
+    }
+    k = if (opens(st->op)) { skip_block(e, k) } else { k + 1 };
+  }
+  return false;
+}
+
+// a table: an if and else chain when each row has one test, else nested ifs in one block to leave
+fn rows(e: Emit*, i: int32) {
+  var end: int32 = e->f->steps.data[i].aux;
+  var chain: bool = true;
+  var k: int32 = i + 1;
+  while (k < end) {
+    var st: Step* = &e->f->steps.data[k];
+    if (st->op == OP_ROW && e->inst->seen.data[k] && live_needs(e, k) > 1) {
+      chain = false;
+    }
+    k = if (opens(st->op)) { skip_block(e, k) } else { k + 1 };
+  }
+  e->chain[i] = chain;
+  var outer: int32 = e->opened;
+  var outer_last: bool = e->last_row;
+  e->last_row = false;
+  var elses: int32 = 0;
+  if (!chain) {
+    keep(e, i, "rows{i}: while (true) {{");
+    e->depth = e->depth + 1;
+  }
+  k = i + 1;
+  while (k < end) {
+    var st: Step* = &e->f->steps.data[k];
+    if (st->op != OP_ROW || !e->inst->seen.data[k]) {
+      k = if (opens(st->op)) { skip_block(e, k) } else { k + 1 };
+      continue;
+    }
+    var more: bool = row_follows(e, st->aux + 1, end);
+    var was_last: bool = e->last_row;
+    e->opened = 0;
+    e->last_row = !more && live_needs(e, k) == 0;
+    block(e, k + 1, st->aux);
+    e->last_row = was_last;
+    if (chain && e->opened == 1 && more) {
+      e->depth = e->depth - 1;
+      line(e, "} else {{");
+      e->depth = e->depth + 1;
+      elses = elses + 1;
+    } else {
+      for n in 0..e->opened {
+        e->depth = e->depth - 1;
+        line(e, "}");
+      }
+    }
+    k = st->aux + 1;
+  }
+  for n in 0..elses {
+    e->depth = e->depth - 1;
+    line(e, "}");
+  }
+  if (!chain) {
+    line(e, "break rows{i};");
+    e->depth = e->depth - 1;
+    keep(e, end, "}");
+  }
+  e->opened = outer;
+  e->last_row = outer_last;
 }
 
 fn skip_block(e: Emit*, i: int32) -> int32 {
@@ -579,6 +917,15 @@ fn declare_slots(e: Emit*) {
       is_param = is_param || e->f->params.data[p] == slot;
     }
     var v: AVal = e->inst->hull.data[slot];
+    var written: bool = false;
+    for i in 0..e->f->steps.len {
+      var st: Step* = &e->f->steps.data[i];
+      var built: bool = e->live[i] || (e->inst->seen.data[i] && is_loop(st->op));
+      written = written || (st->dst == slot && built);
+    }
+    if (!written || e->local[slot]) {
+      v.kind = V_NONE;
+    }
     if (!is_param && v.kind == V_BITS) {
       line(e, "var {slot_code(e, slot)}: AssayBits;");
     } else if (!is_param && v.kind == V_TRUTH) {
@@ -616,11 +963,42 @@ fn function(e: Emit*, id: int32) {
     params = if (p == 0) { one } else { "{params}, {one}" };
   }
   var is_main: bool = e->inst->func == e->prog->main;
-  var head: string = if (e->fx->entry.data[e->inst->func] == id) { "export fn" } else { "fn" };
-  line(e, "{head} {inst_name(e, id)}({params}) -> {result_type(e, e->inst)} {{");
+  var is_entry: bool = e->fx->entry.data[e->inst->func] == id;
+  var head: string = if (is_entry && !e->inner) { "export fn" } else { "fn" };
+  var small: bool = e->f->steps.len <= 96 && !is_main;
+  if (small) {
+    head = "@inline {head}";
+  }
+  var name: string = if (e->inner) { "{inst_name(e, id)}_in" } else { inst_name(e, id) };
+  line(e, "{head} {name}({params}) -> {result_type(e, e->inst)} {{");
   e->depth = 1;
+  e->limit = e->f->steps.len;
+  var guard: int32 = 0;
+  for i in 0..e->f->steps.len {
+    if (e->f->steps.data[i].op == OP_WHERE) {
+      guard = i + 1;
+    }
+  }
+  if (is_entry && !e->inner) {
+    e->limit = guard;
+  }
+  e->chain = (bool*)grab_zero((int64)e->f->steps.len + 1, sizeof(bool));
+  e->opened = 0;
+  find_live(e);
   declare_slots(e);
-  block(e, 0, e->f->steps.len);
+  block(e, 0, e->limit);
+  if (is_entry && !e->inner) {
+    var args: string = "";
+    for p in 0..e->f->params.len {
+      var one: string = slot_code(e, e->f->params.data[p]);
+      args = if (p == 0) { one } else { "{args}, {one}" };
+    }
+    line(e, "return {name}_in({args});");
+  }
+  free(e->chain);
+  free(e->live);
+  free(e->reads);
+  free(e->local);
   if (is_main) {
     line(e, "return 0;");
   }
@@ -673,6 +1051,12 @@ export fn emit_program(fx: Facts*, target: int32, prove: bool, with_main: bool) 
   put(e, "\n");
   literals(e);
   for id in 0..fx->insts.len {
+    var inst: Inst* = fx->insts.data[id];
+    if (e->wanted.data[id] && inst->func != fx->prog->main && fx->entry.data[inst->func] == id) {
+      e->inner = true;
+      function(e, id);
+      e->inner = false;
+    }
     if (e->wanted.data[id]) {
       function(e, id);
     }

@@ -1,13 +1,13 @@
 import "std/io";
 
-struct AssayBits {
+export struct AssayBits {
   p: uint8*;
   n: int64;
 }
 
 extern fn assay_exit(code: int32) = "exit";
 
-fn assay_bits(p: uint8*, n: int64) -> AssayBits {
+export fn assay_bits(p: uint8*, n: int64) -> AssayBits {
   var b: AssayBits;
   b.p = p;
   b.n = n;

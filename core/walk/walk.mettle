@@ -23,6 +23,7 @@ export struct Walk {
   proven: int32;
   tested: int32;
   dropped: int32;
+  id: int32;
 }
 
 fn pad(text: string, width: int32) -> string {
@@ -114,6 +115,20 @@ fn note_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
   if (!inst->seen.data[i]) {
     return "";
   }
+  if (is_settled(inst, f, i) && w->e->code.data[w->id][i].length > 0) {
+    return "known before the run, so the value is written in";
+  }
+  var next_code: string = "";
+  if (i + 1 < f->steps.len) {
+    next_code = w->e->code.data[w->id][i + 1];
+  }
+  var bare: bool = st->dst >= 0 && w->e->code.data[w->id][i].length == 0 && !opens(op);
+  if (bare && (is_compare(op) || op == OP_IN) && next_code.length > 0) {
+    return "";
+  }
+  if (bare) {
+    return "nothing reads this value, so it is not built";
+  }
   if ((op == OP_WRAP || op == OP_CLAMP) && verdict == YES) {
     return "the value is in range already, so this is a plain copy";
   }
@@ -181,6 +196,7 @@ fn gutter(line: int32) -> string {
 
 fn step_row(w: Walk*, id: int32, f: Func*, i: int32, depth: int32) {
   var inst: Inst* = w->fx->insts.data[id];
+  w->id = id;
   var text: string = "{indent(depth)}{step_text(w->fx->prog, f, i)}";
   var fact: string = fact_text(w, inst, f, i);
   var code: string = w->e->code.data[id][i];

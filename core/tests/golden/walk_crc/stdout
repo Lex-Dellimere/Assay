@@ -4,32 +4,32 @@ step(c)
     gives   0..255, 8 bits, uint32
     takes   at most 11 steps
    3 │     table c & 0x80
-     │   t2 = and c 128                0..128 step 128, 8 bits, uint32   t2 = c & (uint32)128;
+     │   t2 = and c 128                0..128 step 128, 8 bits, uint32   var t2: uint32 = c & (uint32)128;
      │     <- 0, 0, 128, 128, 0, 0, ... (112 times)
-     │   rows                                                            rows1: while (true) {
+     │   rows
    4 │         0         -> (c << 1) wrap 8
-     │     row                                                           row2: while (true) {
-     │       t3 = eq t2 0              yes or no                         t3 = t2 == (uint32)0;
+     │     row
+     │       t3 = eq t2 0              yes or no
      │         <- yes, yes, no, no, yes, yes, ... (112 times)
-     │       need t3                                                     if (!t3) { break row2; }
-     │       t4 = shl c 1              0..254 step 2, 8 bits, uint32     t4 = c << (uint32)1;
+     │       need t3                                                     if (t2 == (uint32)0) {
+     │       t4 = shl c 1              0..254 step 2, 8 bits, uint32     var t4: uint32 = c << (uint32)1;
      │         <- 98, 196, 50, 100, 200, 154, ... (53 times)
      │       t1 = wrap t4 8            0..254 step 2, 8 bits, uint32     t1 = t4;
      │         the value is in range already, so this is a plain copy
      │         <- 98, 196, 50, 100, 200, 154, ... (53 times)
-     │       done                                                        break rows1;
-     │     end                                                           }
+     │       done
+     │     end
    5 │         otherwise -> ((c << 1) ^ 0x07) wrap 8
-     │     row                                                           row9: while (true) {
-     │       t5 = shl c 1              256..510 step 2, 9 bits, uint32   t5 = c << (uint32)1;
+     │     row
+     │       t5 = shl c 1              256..510 step 2, 9 bits, uint32   var t5: uint32 = c << (uint32)1;
      │         <- 392, 286, 400, 330, 308, 408, ... (59 times)
-     │       t6 = xor t5 7             257..511, 9 bits, uint32          t6 = t5 ^ (uint32)7;
+     │       t6 = xor t5 7             257..511, 9 bits, uint32          var t6: uint32 = t5 ^ (uint32)7;
      │         <- 399, 281, 407, 333, 307, 415, ... (59 times)
      │       t1 = wrap t6 8            1..255, 8 bits, uint32            t1 = t6 & (uint32)255;
      │         <- 143, 25, 151, 77, 51, 159, ... (59 times)
-     │       done                                                        break rows1;
-     │     end                                                           }
-     │   end                                                             }
+     │       done
+     │     end
+     │   end
      │   ret t1                                                          return t1;
 
 crc8(data)
@@ -37,16 +37,16 @@ crc8(data)
     gives   0..255, 8 bits, uint32
     takes   at most 160506 steps
    8 │     where len(data) <= 1500 bytes
-     │   t1 = len data                 at least 0 step 8                 t1 = (uint64)(data.n);
+     │   t1 = len data                 at least 0 step 8                 var t1: uint64 = (uint64)(data.n);
      │     <- 72, 40 (2 times)
-     │   t2 = le t1 0x2ee0             yes or no                         t2 = t1 <= (uint64)0x2ee0;
+     │   t2 = le t1 0x2ee0             yes or no
      │     <- yes, yes (2 times)
-     │   where t2                      given                             if (!t2) { assay_fail(8); }
+     │   where t2                      given                             if (!(t1 <= (uint64)0x2ee0)) { assay_fail(8); }
    9 │     c = 0
      │   c = 0                         0, 1 bits, uint32                 c = (uint32)0;
      │     <- 0, 0 (2 times)
   10 │     for byte in data by 8
-     │   each byte in data by 8 big    0..1500 passes                    while (i4 < data.n) {
+     │   each byte in data by 8 big    0..1500 passes                    while (i4 < n4) {
      │     <- 49, 50, 51, 52, 53, 54, ... (14 times)
   11 │         c = c ^ byte
      │     c = xor c byte              0..255, 8 bits, uint32            c = c ^ byte;
@@ -64,17 +64,17 @@ crc8(data)
 the lines outside every definition
     takes   at most 1517 steps
   16 │ check crc8("123456789") = 0xf4
-     │   t1 = lit 72 bits              72 bits long                      t1 = assay_bits(&ASSAY_LIT_0[0], 72);
+     │   t1 = lit 72 bits              72 bits long                      var t1: AssayBits = assay_bits(&ASSAY_LIT_0[0], 72);
      │     <- 72
-     │   t2 = call crc8 t1             0..255, 8 bits, uint32            t2 = crc8(t1);
+     │   t2 = call crc8 t1             0..255, 8 bits, uint32            var t2: uint32 = crc8_in(t1);
      │     <- 244
-     │   t3 = eq t2 244                yes or no                         t3 = t2 == (uint32)244;
+     │   t3 = eq t2 244                yes or no
      │     <- yes
-     │   check t3                      tested when run                   if (!t3) { assay_fail(16); }
+     │   check t3                      tested when run                   if (!(t2 == (uint32)244)) { assay_fail(16); }
   17 │ print crc8("hello")
-     │   t4 = lit 40 bits              40 bits long                      t4 = assay_bits(&ASSAY_LIT_1[0], 40);
+     │   t4 = lit 40 bits              40 bits long                      var t4: AssayBits = assay_bits(&ASSAY_LIT_1[0], 40);
      │     <- 40
-     │   t5 = call crc8 t4             0..255, 8 bits, uint32            t5 = crc8(t4);
+     │   t5 = call crc8 t4             0..255, 8 bits, uint32            var t5: uint32 = crc8_in(t4);
      │     <- 146
      │   print t5                                                        assay_put((int64)t5); assay_end();
 

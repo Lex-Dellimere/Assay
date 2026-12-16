@@ -8,12 +8,12 @@ total(n)
     gives   0..1000000, 20 bits, uint32
     takes   at most 2007 steps
    4 │     where n >= 0 and n <= 1000
-     │   t1 = ge n 0                   yes or no                         t1 = n >= (uint32)0;
+     │   t1 = ge n 0                   yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t1                      given                             if (!t1) { assay_fail(4); }
-     │   t2 = le n 0x3e8               yes or no                         t2 = n <= (uint32)0x3e8;
+     │   where t1                      given                             if (!(n >= (uint32)0)) { assay_fail(4); }
+     │   t2 = le n 0x3e8               yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t2                      given                             if (!t2) { assay_fail(4); }
+     │   where t2                      given                             if (!(n <= (uint32)0x3e8)) { assay_fail(4); }
    5 │     sum = 0
      │   sum = 0                       0, 1 bits, uint32                 sum = (uint32)0;
      │     <- 0, 0, 0, 0 (4 times)
@@ -33,26 +33,26 @@ power(base, n)
     gives   0..3486784401, 32 bits, uint32
     takes   at most 71 steps
   11 │     where base >= 0 and base <= 3
-     │   t1 = ge base 0                yes or no                         t1 = base >= (uint32)0;
+     │   t1 = ge base 0                yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t1                      given                             if (!t1) { assay_fail(11); }
-     │   t2 = le base 3                yes or no                         t2 = base <= (uint32)3;
+     │   where t1                      given                             if (!(base >= (uint32)0)) { assay_fail(11); }
+     │   t2 = le base 3                yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t2                      given                             if (!t2) { assay_fail(11); }
+     │   where t2                      given                             if (!(base <= (uint32)3)) { assay_fail(11); }
   12 │     where n >= 0 and n <= 20
-     │   t3 = ge n 0                   yes or no                         t3 = n >= (uint32)0;
+     │   t3 = ge n 0                   yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t3                      given                             if (!t3) { assay_fail(12); }
-     │   t4 = le n 20                  yes or no                         t4 = n <= (uint32)20;
+     │   where t3                      given                             if (!(n >= (uint32)0)) { assay_fail(12); }
+     │   t4 = le n 20                  yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t4                      given                             if (!t4) { assay_fail(12); }
+     │   where t4                      given                             if (!(n <= (uint32)20)) { assay_fail(12); }
   13 │     p = 1
      │   p = 1                         1, 1 bits, uint32                 p = (uint32)1;
      │     <- 1, 1, 1 (3 times)
   14 │     repeat n
      │   repeat n                      0..20 passes                      while (r9 < (int64)n) {
   15 │         p = (p * base) clamp 0..3486784401
-     │     t5 = mul p base             0..3486784401, 32 bits, uint32    t5 = p * base;
+     │     t5 = mul p base             0..3486784401, 32 bits, uint32    var t5: uint32 = p * base;
      │       <- 2, 4, 8, 16, 32, 64, ... (30 times)
      │     p = clamp t5 0..0xcfd41b91  0..3486784401, 32 bits, uint32    p = t5;
      │       the value is in range already, so this is a plain copy
@@ -67,53 +67,55 @@ find(data, wanted)
     gives   any number
     takes   at most 714 steps
   20 │     where len(data) <= 64 bytes
-     │   t1 = len data                 at least 0 step 8                 t1 = (uint64)(data.n);
+     │   t1 = len data                 at least 0 step 8                 var t1: uint64 = (uint64)(data.n);
      │     <- 40, 40, 0 (3 times)
-     │   t2 = le t1 0x200              yes or no                         t2 = t1 <= (uint64)0x200;
+     │   t2 = le t1 0x200              yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t2                      given                             if (!t2) { assay_fail(20); }
+     │   where t2                      given                             if (!(t1 <= (uint64)0x200)) { assay_fail(20); }
   21 │     where wanted >= 0 and wanted <= 255
-     │   t3 = ge wanted 0              yes or no                         t3 = wanted >= (uint32)0;
+     │   t3 = ge wanted 0              yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t3                      given                             if (!t3) { assay_fail(21); }
-     │   t4 = le wanted 255            yes or no                         t4 = wanted <= (uint32)255;
+     │   where t3                      given                             if (!(wanted >= (uint32)0)) { assay_fail(21); }
+     │   t4 = le wanted 255            yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t4                      given                             if (!t4) { assay_fail(21); }
+     │   where t4                      given                             if (!(wanted <= (uint32)255)) { assay_fail(21); }
   22 │     at = 0
      │   at = 0                        0, 1 bits, uint32                 at = (uint32)0;
      │     <- 0, 0, 0 (3 times)
   23 │     for byte in data by 8
-     │   each byte in data by 8 big    0..64 passes                      while (i8 < data.n) {
+     │   each byte in data by 8 big    0..64 passes                      while (i8 < n8) {
      │     <- 104, 101, 108, 104, 101, 108, ... (8 times)
   24 │         at = at + 1
      │     at = add at 1               1..64, 7 bits, uint32             at = at + (uint32)1;
      │       <- 1, 2, 3, 1, 2, 3, ... (8 times)
   25 │         table byte = wanted
-     │     t5 = eq byte wanted         yes or no                         t5 = byte == wanted;
+     │     t5 = eq byte wanted         yes or no                         var t5: bool = byte == wanted;
      │       <- no, no, yes, no, no, no, ... (8 times)
-     │     rows                                                          rows11: while (true) {
+     │     rows
   26 │             yes -> return at
-     │       row                                                         row12: while (true) {
-     │         t6 = yes                yes                               t6 = true;
+     │       row
+     │         t6 = yes                yes                               var t6: bool = true;
      │           <- yes, yes, yes, yes, yes, yes, ... (8 times)
-     │         t7 = eq t5 t6           yes or no                         t7 = t5 == t6;
+     │         t7 = eq t5 t6           yes or no
      │           <- no, no, yes, no, no, no, ... (8 times)
-     │         need t7                                                   if (!t7) { break row12; }
+     │         need t7                                                   if (t5 == t6) {
      │         ret at                                                    return (int64)at;
      │         done                    never runs
-     │       end                                                         }
+     │       end
   27 │             no  -> nothing
-     │       row                                                         row19: while (true) {
-     │         t8 = no                 no                                t8 = false;
+     │       row
+     │         t8 = no                 no
+     │           nothing reads this value, so it is not built
      │           <- no, no, no, no, no, no, ... (7 times)
-     │         t9 = eq t5 t8           yes                               t9 = t5 == t8;
+     │         t9 = eq t5 t8           yes
+     │           nothing reads this value, so it is not built
      │           <- yes, yes, yes, yes, yes, yes, ... (7 times)
      │         need t9                 always
      │           the test always holds, so it is not built
-     │         done                                                      break rows11;
-     │       end                                                         }
+     │         done
+     │       end
      │       miss t5                   never runs
-     │     end                                                           }
+     │     end
      │   next                                                            }
   28 │     0
      │   ret 0                                                           return (int64)0;
@@ -123,23 +125,23 @@ words(data)
     gives   0..2097122097126, 41 bits, uint64
     takes   at most 178 steps
   32 │     where len(data) <= 64 bytes and len(data) mod 32 = 0
-     │   t1 = len data                 at least 0 step 8                 t1 = (uint64)(data.n);
+     │   t1 = len data                 at least 0 step 8                 var t1: uint64 = (uint64)(data.n);
      │     <- 64
-     │   t2 = le t1 0x200              yes or no                         t2 = t1 <= (uint64)0x200;
+     │   t2 = le t1 0x200              yes or no
      │     <- yes
-     │   where t2                      given                             if (!t2) { assay_fail(32); }
-     │   t3 = len data                 0..512 step 8, 10 bits, uint32    t3 = (uint32)(data.n);
+     │   where t2                      given                             if (!(t1 <= (uint64)0x200)) { assay_fail(32); }
+     │   t3 = len data                 0..512 step 8, 10 bits, uint32    var t3: uint32 = (uint32)(data.n);
      │     <- 64
-     │   t4 = mod t3 32                0..24 step 8, 5 bits, uint32      t4 = t3 % (uint32)32;
+     │   t4 = mod t3 32                0..24 step 8, 5 bits, uint32      var t4: uint32 = t3 % (uint32)32;
      │     <- 0
-     │   t5 = eq t4 0                  yes or no                         t5 = t4 == (uint32)0;
+     │   t5 = eq t4 0                  yes or no
      │     <- yes
-     │   where t5                      given                             if (!t5) { assay_fail(32); }
+     │   where t5                      given                             if (!(t4 == (uint32)0)) { assay_fail(32); }
   33 │     big_sum = 0
      │   big_sum = 0                   0, 1 bits, uint32                 big_sum = (uint32)0;
      │     <- 0
   34 │     for w in data by 16 big
-     │   each w in data by 16 big      0..32 passes                      while (i8 < data.n) {
+     │   each w in data by 16 big      0..32 passes                      while (i8 < n8) {
      │     <- 258, 772, 1286, 1800 (4 times)
   35 │         big_sum = big_sum + w
      │     big_sum = add big_sum w     0..2097120, 21 bits, uint32       big_sum = big_sum + w;
@@ -149,7 +151,7 @@ words(data)
      │   little_sum = 0                0, 1 bits, uint32                 little_sum = (uint32)0;
      │     <- 0
   37 │     for w in data by 16 little
-     │   each w in data by 16 little   0..32 passes                      while (i12 < data.n) {
+     │   each w in data by 16 little   0..32 passes                      while (i12 < n12) {
      │     <- 513, 1027, 1541, 2055 (4 times)
   38 │         little_sum = little_sum + w
      │     little_sum = add little_sum w  0..2097120, 21 bits, uint32       little_sum = little_sum + w;
@@ -159,20 +161,20 @@ words(data)
      │   wide = 0                      0, 1 bits, uint32                 wide = (uint32)0;
      │     <- 0
   40 │     for w in data by 32 big
-     │   each w in data by 32 big      0..16 passes                      while (i16 < data.n) {
+     │   each w in data by 32 big      0..16 passes                      while (i16 < n16) {
      │     <- 16909060, 84281096 (2 times)
   41 │         wide = wide ^ w
      │     wide = xor wide w           0..4294967295, 32 bits, uint32    wide = wide ^ w;
      │       <- 16909060, 67372044 (2 times)
      │   next                                                            }
   42 │     big_sum * 1000000 + little_sum + wide mod 7
-     │   t6 = mul big_sum 0xf4240      0..2097120000000 step 64, 41 bits, uint64  t6 = (uint64)big_sum * (uint64)0xf4240;
+     │   t6 = mul big_sum 0xf4240      0..2097120000000 step 64, 41 bits, uint64  var t6: uint64 = (uint64)big_sum * (uint64)0xf4240;
      │     <- 4116000000
-     │   t7 = add t6 little_sum        0..2097122097120, 41 bits, uint64  t7 = t6 + (uint64)little_sum;
+     │   t7 = add t6 little_sum        0..2097122097120, 41 bits, uint64  var t7: uint64 = t6 + (uint64)little_sum;
      │     <- 4116005136
-     │   t8 = mod wide 7               0..6, 3 bits, uint32              t8 = wide % (uint32)7;
+     │   t8 = mod wide 7               0..6, 3 bits, uint32              var t8: uint32 = wide % (uint32)7;
      │     <- 5
-     │   t9 = add t7 t8                0..2097122097126, 41 bits, uint64  t9 = t7 + (uint64)t8;
+     │   t9 = add t7 t8                0..2097122097126, 41 bits, uint64  var t9: uint64 = t7 + (uint64)t8;
      │     <- 4116005141
      │   ret t9                                                          return t9;
 
@@ -181,12 +183,12 @@ grid(n)
     gives   0..20736, 15 bits, uint32
     takes   at most 463 steps
   46 │     where n >= 0 and n <= 12
-     │   t1 = ge n 0                   yes or no                         t1 = n >= (uint32)0;
+     │   t1 = ge n 0                   yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t1                      given                             if (!t1) { assay_fail(46); }
-     │   t2 = le n 12                  yes or no                         t2 = n <= (uint32)12;
+     │   where t1                      given                             if (!(n >= (uint32)0)) { assay_fail(46); }
+     │   t2 = le n 12                  yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t2                      given                             if (!t2) { assay_fail(46); }
+     │   where t2                      given                             if (!(n <= (uint32)12)) { assay_fail(46); }
   47 │     cells = 0
      │   cells = 0                     0, 1 bits, uint32                 cells = (uint32)0;
      │     <- 0, 0, 0 (3 times)
@@ -197,7 +199,7 @@ grid(n)
      │     for col in 1..row           1..12 passes                      while (i6 <= n6) {
      │       <- 1, 1, 2, 1, 2, 3, ... (84 times)
   50 │             cells = cells + row * col
-     │       t3 = mul row col          1..144, 8 bits, uint32            t3 = row * col;
+     │       t3 = mul row col          1..144, 8 bits, uint32            var t3: uint32 = row * col;
      │         <- 1, 2, 4, 3, 6, 9, ... (84 times)
      │       cells = add cells t3      1..20736, 15 bits, uint32         cells = cells + t3;
      │         <- 1, 3, 7, 10, 16, 25, ... (84 times)
@@ -209,81 +211,81 @@ grid(n)
 the lines outside every definition
     takes   at most 3080 steps
   53 │ print total(0), total(1), total(100), total(1000)
-     │   t1 =                          0, 1 bits, uint32                 t1 = (uint32)0;
+     │   t1 =                          0, 1 bits, uint32                 var t1: uint32 = (uint32)0;
      │     <- 0
-     │   t2 = call total t1            0, 1 bits, uint32                 t2 = total(t1);
+     │   t2 = call total t1            0, 1 bits, uint32                 var t2: uint32 = total_in(t1);
      │     <- 0
-     │   t3 =                          1, 1 bits, uint32                 t3 = (uint32)1;
+     │   t3 =                          1, 1 bits, uint32                 var t3: uint32 = (uint32)1;
      │     <- 1
-     │   t4 = call total t3            1, 1 bits, uint32                 t4 = total(t3);
+     │   t4 = call total t3            1, 1 bits, uint32                 var t4: uint32 = total_in(t3);
      │     <- 1
-     │   t5 =                          100, 7 bits, uint32               t5 = (uint32)100;
+     │   t5 =                          100, 7 bits, uint32               var t5: uint32 = (uint32)100;
      │     <- 100
-     │   t6 = call total t5            1..10000, 14 bits, uint32         t6 = total(t5);
+     │   t6 = call total t5            1..10000, 14 bits, uint32         var t6: uint32 = total_in(t5);
      │     <- 5050
-     │   t7 =                          1000, 10 bits, uint32             t7 = (uint32)0x3e8;
+     │   t7 =                          1000, 10 bits, uint32             var t7: uint32 = (uint32)0x3e8;
      │     <- 1000
-     │   t8 = call total t7            1..1000000, 20 bits, uint32       t8 = total(t7);
+     │   t8 = call total t7            1..1000000, 20 bits, uint32       var t8: uint32 = total_in(t7);
      │     <- 500500
      │   print t2 t4 t6 t8                                               assay_put((int64)t2); assay_gap(); assay_put((int64)t4); assay_gap(); assay_put((int64)t6); assay_gap(); assay_put((int64)t8); assay_end();
   54 │ print power(2, 10), power(3, 20), power(0, 0)
-     │   t9 =                          2, 2 bits, uint32                 t9 = (uint32)2;
+     │   t9 =                          2, 2 bits, uint32                 var t9: uint32 = (uint32)2;
      │     <- 2
-     │   t10 =                         10, 4 bits, uint32                t10 = (uint32)10;
+     │   t10 =                         10, 4 bits, uint32                var t10: uint32 = (uint32)10;
      │     <- 10
-     │   t11 = call power t9 t10       1024, 11 bits, uint32             t11 = power(t9, t10);
+     │   t11 = call power t9 t10       1024, 11 bits, uint32             var t11: uint32 = power_in(t9, t10);
      │     <- 1024
-     │   t12 =                         3, 2 bits, uint32                 t12 = (uint32)3;
+     │   t12 =                         3, 2 bits, uint32                 var t12: uint32 = (uint32)3;
      │     <- 3
-     │   t13 =                         20, 5 bits, uint32                t13 = (uint32)20;
+     │   t13 =                         20, 5 bits, uint32                var t13: uint32 = (uint32)20;
      │     <- 20
-     │   t14 = call power t12 t13      3486784401, 32 bits, uint32       t14 = power(t12, t13);
+     │   t14 = call power t12 t13      3486784401, 32 bits, uint32       var t14: uint32 = power_in(t12, t13);
      │     <- 3486784401
-     │   t15 =                         0, 1 bits, uint32                 t15 = (uint32)0;
+     │   t15 =                         0, 1 bits, uint32                 var t15: uint32 = (uint32)0;
      │     <- 0
-     │   t16 =                         0, 1 bits, uint32                 t16 = (uint32)0;
+     │   t16 =                         0, 1 bits, uint32                 var t16: uint32 = (uint32)0;
      │     <- 0
-     │   t17 = call power t15 t16      1, 1 bits, uint32                 t17 = power(t15, t16);
+     │   t17 = call power t15 t16      1, 1 bits, uint32                 var t17: uint32 = power_in(t15, t16);
      │     <- 1
      │   print t11 t14 t17                                               assay_put((int64)t11); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t17); assay_end();
   55 │ print find("hello", 0x6c), find("hello", 0x7a), find("", 1)
-     │   t18 = lit 40 bits             40 bits long                      t18 = assay_bits(&ASSAY_LIT_0[0], 40);
+     │   t18 = lit 40 bits             40 bits long                      var t18: AssayBits = assay_bits(&ASSAY_LIT_0[0], 40);
      │     <- 40
-     │   t19 =                         108, 7 bits, uint32               t19 = (uint32)108;
+     │   t19 =                         108, 7 bits, uint32               var t19: uint32 = (uint32)108;
      │     <- 108
-     │   t20 = call find t18 t19       any number                        t20 = find(t18, t19);
+     │   t20 = call find t18 t19       any number                        var t20: int64 = find_in(t18, t19);
      │     <- 3
-     │   t21 = lit 40 bits             40 bits long                      t21 = assay_bits(&ASSAY_LIT_1[0], 40);
+     │   t21 = lit 40 bits             40 bits long                      var t21: AssayBits = assay_bits(&ASSAY_LIT_1[0], 40);
      │     <- 40
-     │   t22 =                         122, 7 bits, uint32               t22 = (uint32)122;
+     │   t22 =                         122, 7 bits, uint32               var t22: uint32 = (uint32)122;
      │     <- 122
-     │   t23 = call find t21 t22       any number                        t23 = find(t21, t22);
+     │   t23 = call find t21 t22       any number                        var t23: int64 = find_in(t21, t22);
      │     <- 0
-     │   t24 = lit 0 bits              0 bits long                       t24 = assay_bits(&ASSAY_LIT_2[0], 0);
+     │   t24 = lit 0 bits              0 bits long                       var t24: AssayBits = assay_bits(&ASSAY_LIT_2[0], 0);
      │     <- 0
-     │   t25 =                         1, 1 bits, uint32                 t25 = (uint32)1;
+     │   t25 =                         1, 1 bits, uint32                 var t25: uint32 = (uint32)1;
      │     <- 1
-     │   t26 = call find t24 t25       0, 1 bits, uint32                 t26 = (uint32)(find(t24, t25));
+     │   t26 = call find t24 t25       0, 1 bits, uint32                 var t26: uint32 = (uint32)(find_in(t24, t25));
      │     <- 0
      │   print t20 t23 t26                                               assay_put((int64)t20); assay_gap(); assay_put((int64)t23); assay_gap(); assay_put((int64)t26); assay_end();
   56 │ print words(hex "0102 0304 0506 0708")
-     │   t27 = lit 64 bits             64 bits long                      t27 = assay_bits(&ASSAY_LIT_3[0], 64);
+     │   t27 = lit 64 bits             64 bits long                      var t27: AssayBits = assay_bits(&ASSAY_LIT_3[0], 64);
      │     <- 64
-     │   t28 = call words t27          0..262140262146, 38 bits, uint64  t28 = words(t27);
+     │   t28 = call words t27          0..262140262146, 38 bits, uint64  var t28: uint64 = words_in(t27);
      │     <- 4116005141
      │   print t28                                                       assay_put((int64)t28); assay_end();
   57 │ print grid(0), grid(3), grid(12)
-     │   t29 =                         0, 1 bits, uint32                 t29 = (uint32)0;
+     │   t29 =                         0, 1 bits, uint32                 var t29: uint32 = (uint32)0;
      │     <- 0
-     │   t30 = call grid t29           0, 1 bits, uint32                 t30 = grid(t29);
+     │   t30 = call grid t29           0, 1 bits, uint32                 var t30: uint32 = grid_in(t29);
      │     <- 0
-     │   t31 =                         3, 2 bits, uint32                 t31 = (uint32)3;
+     │   t31 =                         3, 2 bits, uint32                 var t31: uint32 = (uint32)3;
      │     <- 3
-     │   t32 = call grid t31           1..81, 7 bits, uint32             t32 = grid(t31);
+     │   t32 = call grid t31           1..81, 7 bits, uint32             var t32: uint32 = grid_in(t31);
      │     <- 25
-     │   t33 =                         12, 4 bits, uint32                t33 = (uint32)12;
+     │   t33 =                         12, 4 bits, uint32                var t33: uint32 = (uint32)12;
      │     <- 12
-     │   t34 = call grid t33           1..20736, 15 bits, uint32         t34 = grid(t33);
+     │   t34 = call grid t33           1..20736, 15 bits, uint32         var t34: uint32 = grid_in(t33);
      │     <- 3367
      │   print t30 t32 t34                                               assay_put((int64)t30); assay_gap(); assay_put((int64)t32); assay_gap(); assay_put((int64)t34); assay_end();
 

@@ -7,19 +7,21 @@ parity(n)
     gives   0, 1 bits, uint32
     takes   at most 6 steps
    5 │     table n & 1
-     │   t2 = and n 1                  0, 1 bits, uint32                 t2 = n & (uint32)1;
+     │   t2 = and n 1                  0, 1 bits, uint32
+     │     nothing reads this value, so it is not built
      │     <- 0
-     │   rows                                                            rows1: while (true) {
+     │   rows
    6 │         0 -> 0
-     │     row                                                           row2: while (true) {
-     │       t3 = eq t2 0              yes                               t3 = t2 == (uint32)0;
+     │     row
+     │       t3 = eq t2 0              yes
+     │         nothing reads this value, so it is not built
      │         <- yes
      │       need t3                   always
      │         the test always holds, so it is not built
      │       t1 = 0                    0, 1 bits, uint32                 t1 = (uint32)0;
      │         <- 0
-     │       done                                                        break rows1;
-     │     end                                                           }
+     │       done
+     │     end
    7 │         1 -> 1
      │     row                         never runs
      │       t4 = eq t2 1              never runs
@@ -28,7 +30,7 @@ parity(n)
      │       done                      never runs
      │     end
      │     miss t2                     never runs
-     │   end                                                             }
+     │   end
      │   ret t1                                                          return t1;
 
 parity(n)
@@ -36,30 +38,33 @@ parity(n)
     gives   1, 1 bits, uint32
     takes   at most 8 steps
    5 │     table n & 1
-     │   t2 = and n 1                  1, 1 bits, uint32                 t2 = n & (uint32)1;
+     │   t2 = and n 1                  1, 1 bits, uint32
+     │     nothing reads this value, so it is not built
      │     <- 1
-     │   rows                                                            rows1: while (true) {
+     │   rows
    6 │         0 -> 0
-     │     row                                                           row2: while (true) {
-     │       t3 = eq t2 0              no                                t3 = t2 == (uint32)0;
+     │     row
+     │       t3 = eq t2 0              no
+     │         nothing reads this value, so it is not built
      │         <- no
-     │       need t3                   never                             break row2;
+     │       need t3                   never
      │         the test never holds, so the rest of this row is not built
      │       t1 = 0                    never runs
      │       done                      never runs
-     │     end                                                           }
+     │     end
    7 │         1 -> 1
-     │     row                                                           row8: while (true) {
-     │       t4 = eq t2 1              yes                               t4 = t2 == (uint32)1;
+     │     row
+     │       t4 = eq t2 1              yes
+     │         nothing reads this value, so it is not built
      │         <- yes
      │       need t4                   always
      │         the test always holds, so it is not built
      │       t1 = 1                    1, 1 bits, uint32                 t1 = (uint32)1;
      │         <- 1
-     │       done                                                        break rows1;
-     │     end                                                           }
+     │       done
+     │     end
      │     miss t2                     never runs
-     │   end                                                             }
+     │   end
      │   ret t1                                                          return t1;
 
 class(port)
@@ -67,39 +72,39 @@ class(port)
     gives   1..3, 2 bits, uint32
     takes   at most 15 steps
   11 │     where port >= 0 and port <= 65535
-     │   t1 = ge port 0                yes or no                         t1 = port >= (uint32)0;
+     │   t1 = ge port 0                yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t1                      given                             if (!t1) { assay_fail(11); }
-     │   t2 = le port 0xffff           yes or no                         t2 = port <= (uint32)0xffff;
+     │   where t1                      given                             if (!(port >= (uint32)0)) { assay_fail(11); }
+     │   t2 = le port 0xffff           yes or no
      │     <- yes, yes, yes (3 times)
-     │   where t2                      given                             if (!t2) { assay_fail(11); }
+     │   where t2                      given                             if (!(port <= (uint32)0xffff)) { assay_fail(11); }
   12 │     table port
-     │   rows                                                            rows4: while (true) {
+     │   rows
   13 │         0..1023      -> 1
-     │     row                                                           row5: while (true) {
-     │       t4 = in port 0..0x3ff     yes or no                         t4 = (port - (uint32)0) <= (uint32)0x3ff;
+     │     row
+     │       t4 = in port 0..0x3ff     yes or no
      │         <- yes, no, no (3 times)
-     │       need t4                                                     if (!t4) { break row5; }
+     │       need t4                                                     if ((port - (uint32)0) <= (uint32)0x3ff) {
      │       t3 = 1                    1, 1 bits, uint32                 t3 = (uint32)1;
      │         <- 1
-     │       done                                                        break rows4;
-     │     end                                                           }
+     │       done
+     │     end
   14 │         1024..49151  -> 2
-     │     row                                                           row11: while (true) {
-     │       t5 = in port 0x400..0xbfff  yes or no                         t5 = (port - (uint32)0x400) <= (uint32)0xbbff;
+     │     row
+     │       t5 = in port 0x400..0xbfff  yes or no
      │         <- yes, no (2 times)
-     │       need t5                                                     if (!t5) { break row11; }
+     │       need t5                                                     if ((port - (uint32)0x400) <= (uint32)0xbbff) {
      │       t3 = 2                    2, 2 bits, uint32                 t3 = (uint32)2;
      │         <- 2
-     │       done                                                        break rows4;
-     │     end                                                           }
+     │       done
+     │     end
   15 │         otherwise    -> 3
-     │     row                                                           row17: while (true) {
+     │     row
      │       t3 = 3                    3, 2 bits, uint32                 t3 = (uint32)3;
      │         <- 3
-     │       done                                                        break rows4;
-     │     end                                                           }
-     │   end                                                             }
+     │       done
+     │     end
+     │   end
      │   ret t3                                                          return t3;
 
 grade(score, late)
@@ -108,69 +113,69 @@ grade(score, late)
     gives   0..4, 3 bits, uint32
     takes   at most 31 steps
   19 │     where score >= 0 and score <= 100
-     │   t1 = ge score 0               yes or no                         t1 = score >= (uint32)0;
+     │   t1 = ge score 0               yes or no
      │     <- yes, yes, yes, yes, yes (5 times)
-     │   where t1                      given                             if (!t1) { assay_fail(19); }
-     │   t2 = le score 100             yes or no                         t2 = score <= (uint32)100;
+     │   where t1                      given                             if (!(score >= (uint32)0)) { assay_fail(19); }
+     │   t2 = le score 100             yes or no
      │     <- yes, yes, yes, yes, yes (5 times)
-     │   where t2                      given                             if (!t2) { assay_fail(19); }
+     │   where t2                      given                             if (!(score <= (uint32)100)) { assay_fail(19); }
   20 │     where late >= 0 and late <= 30
-     │   t3 = ge late 0                yes or no                         t3 = late >= (uint32)0;
+     │   t3 = ge late 0                yes or no
      │     <- yes, yes, yes, yes, yes (5 times)
-     │   where t3                      given                             if (!t3) { assay_fail(20); }
-     │   t4 = le late 30               yes or no                         t4 = late <= (uint32)30;
+     │   where t3                      given                             if (!(late >= (uint32)0)) { assay_fail(20); }
+     │   t4 = le late 30               yes or no
      │     <- yes, yes, yes, yes, yes (5 times)
-     │   where t4                      given                             if (!t4) { assay_fail(20); }
+     │   where t4                      given                             if (!(late <= (uint32)30)) { assay_fail(20); }
   21 │     table
      │   rows                                                            rows8: while (true) {
   22 │         score >= 90 and late = 0 -> 4
-     │     row                                                           row9: while (true) {
-     │       t6 = ge score 90          yes or no                         t6 = score >= (uint32)90;
+     │     row
+     │       t6 = ge score 90          yes or no
      │         <- yes, yes, no, no, no (5 times)
-     │       need t6                                                     if (!t6) { break row9; }
-     │       t7 = eq late 0            yes or no                         t7 = late == (uint32)0;
+     │       need t6                                                     if (score >= (uint32)90) {
+     │       t7 = eq late 0            yes or no
      │         <- yes, no (2 times)
-     │       need t7                                                     if (!t7) { break row9; }
+     │       need t7                                                     if (late == (uint32)0) {
      │       t5 = 4                    4, 3 bits, uint32                 t5 = (uint32)4;
      │         <- 4
      │       done                                                        break rows8;
-     │     end                                                           }
+     │     end
   23 │         score >= 90              -> 3
-     │     row                                                           row17: while (true) {
-     │       t8 = ge score 90          yes or no                         t8 = score >= (uint32)90;
+     │     row
+     │       t8 = ge score 90          yes or no
      │         <- yes, no, no, no (4 times)
-     │       need t8                                                     if (!t8) { break row17; }
+     │       need t8                                                     if (score >= (uint32)90) {
      │       t5 = 3                    3, 2 bits, uint32                 t5 = (uint32)3;
      │         <- 3
      │       done                                                        break rows8;
-     │     end                                                           }
+     │     end
   24 │         score >= 50 and late < 7 -> 2
-     │     row                                                           row23: while (true) {
-     │       t9 = ge score 50          yes or no                         t9 = score >= (uint32)50;
+     │     row
+     │       t9 = ge score 50          yes or no
      │         <- yes, yes, no (3 times)
-     │       need t9                                                     if (!t9) { break row23; }
-     │       t10 = lt late 7           yes or no                         t10 = late < (uint32)7;
+     │       need t9                                                     if (score >= (uint32)50) {
+     │       t10 = lt late 7           yes or no
      │         <- yes, no (2 times)
-     │       need t10                                                    if (!t10) { break row23; }
+     │       need t10                                                    if (late < (uint32)7) {
      │       t5 = 2                    2, 2 bits, uint32                 t5 = (uint32)2;
      │         <- 2
      │       done                                                        break rows8;
-     │     end                                                           }
+     │     end
   25 │         score >= 50              -> 1
-     │     row                                                           row31: while (true) {
-     │       t11 = ge score 50         yes or no                         t11 = score >= (uint32)50;
+     │     row
+     │       t11 = ge score 50         yes or no
      │         <- yes, no (2 times)
-     │       need t11                                                    if (!t11) { break row31; }
+     │       need t11                                                    if (score >= (uint32)50) {
      │       t5 = 1                    1, 1 bits, uint32                 t5 = (uint32)1;
      │         <- 1
      │       done                                                        break rows8;
-     │     end                                                           }
+     │     end
   26 │         otherwise                -> 0
-     │     row                                                           row37: while (true) {
+     │     row
      │       t5 = 0                    0, 1 bits, uint32                 t5 = (uint32)0;
      │         <- 0
-     │       done                                                        break rows8;
-     │     end                                                           }
+     │       done
+     │     end
      │   end                                                             }
      │   ret t5                                                          return t5;
 
@@ -180,149 +185,149 @@ shape(a, b)
     gives   10..43, 6 bits, uint32
     takes   at most 25 steps
   30 │     where a >= 0 and a <= 3
-     │   t1 = ge a 0                   yes or no                         t1 = a >= (uint32)0;
+     │   t1 = ge a 0                   yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t1                      given                             if (!t1) { assay_fail(30); }
-     │   t2 = le a 3                   yes or no                         t2 = a <= (uint32)3;
+     │   where t1                      given                             if (!(a >= (uint32)0)) { assay_fail(30); }
+     │   t2 = le a 3                   yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t2                      given                             if (!t2) { assay_fail(30); }
+     │   where t2                      given                             if (!(a <= (uint32)3)) { assay_fail(30); }
   31 │     where b >= 0 and b <= 3
-     │   t3 = ge b 0                   yes or no                         t3 = b >= (uint32)0;
+     │   t3 = ge b 0                   yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t3                      given                             if (!t3) { assay_fail(31); }
-     │   t4 = le b 3                   yes or no                         t4 = b <= (uint32)3;
+     │   where t3                      given                             if (!(b >= (uint32)0)) { assay_fail(31); }
+     │   t4 = le b 3                   yes or no
      │     <- yes, yes, yes, yes (4 times)
-     │   where t4                      given                             if (!t4) { assay_fail(31); }
+     │   where t4                      given                             if (!(b <= (uint32)3)) { assay_fail(31); }
   32 │     kind = table a
-     │   rows                                                            rows8: while (true) {
+     │   rows
   33 │         0 -> 10
-     │     row                                                           row9: while (true) {
-     │       t5 = eq a 0               yes or no                         t5 = a == (uint32)0;
+     │     row
+     │       t5 = eq a 0               yes or no
      │         <- yes, no, no, no (4 times)
-     │       need t5                                                     if (!t5) { break row9; }
+     │       need t5                                                     if (a == (uint32)0) {
      │       kind = 10                 10, 4 bits, uint32                kind = (uint32)10;
      │         <- 10
-     │       done                                                        break rows8;
-     │     end                                                           }
+     │       done
+     │     end
   34 │         1 -> 20
-     │     row                                                           row15: while (true) {
-     │       t6 = eq a 1               yes or no                         t6 = a == (uint32)1;
+     │     row
+     │       t6 = eq a 1               yes or no
      │         <- yes, no, no (3 times)
-     │       need t6                                                     if (!t6) { break row15; }
+     │       need t6                                                     if (a == (uint32)1) {
      │       kind = 20                 20, 5 bits, uint32                kind = (uint32)20;
      │         <- 20
-     │       done                                                        break rows8;
-     │     end                                                           }
+     │       done
+     │     end
   35 │         otherwise ->
-     │     row                                                           row21: while (true) {
+     │     row
   36 │             table b
-     │       rows                                                        rows22: while (true) {
+     │       rows
   37 │                 0 -> 30
-     │         row                                                       row23: while (true) {
-     │           t7 = eq b 0           yes or no                         t7 = b == (uint32)0;
+     │         row
+     │           t7 = eq b 0           yes or no
      │             <- yes, no (2 times)
-     │           need t7                                                 if (!t7) { break row23; }
+     │           need t7                                                 if (b == (uint32)0) {
      │           kind = 30             30, 5 bits, uint32                kind = (uint32)30;
      │             <- 30
-     │           done                                                    break rows22;
-     │         end                                                       }
+     │           done
+     │         end
   38 │                 otherwise -> 40
-     │         row                                                       row29: while (true) {
+     │         row
      │           kind = 40             40, 6 bits, uint32                kind = (uint32)40;
      │             <- 40
-     │           done                                                    break rows22;
-     │         end                                                       }
-     │       end                                                         }
-     │       done                                                        break rows8;
-     │     end                                                           }
-     │   end                                                             }
+     │           done
+     │         end
+     │       end
+     │       done
+     │     end
+     │   end
   39 │     kind + a
-     │   t8 = add kind a               10..43, 6 bits, uint32            t8 = kind + a;
+     │   t8 = add kind a               10..43, 6 bits, uint32            var t8: uint32 = kind + a;
      │     <- 10, 21, 32, 43 (4 times)
      │   ret t8                                                          return t8;
 
 the lines outside every definition
     takes   at most 245 steps
   41 │ print parity(6), parity(7)
-     │   t1 =                          6, 3 bits, uint32                 t1 = (uint32)6;
+     │   t1 =                          6, 3 bits, uint32                 var t1: uint32 = (uint32)6;
      │     <- 6
-     │   t2 = call parity t1           0, 1 bits, uint32                 t2 = parity_1(t1);
+     │   t2 = call parity t1           0, 1 bits, uint32                 var t2: uint32 = parity_1(t1);
      │     <- 0
-     │   t3 =                          7, 3 bits, uint32                 t3 = (uint32)7;
+     │   t3 =                          7, 3 bits, uint32                 var t3: uint32 = (uint32)7;
      │     <- 7
-     │   t4 = call parity t3           1, 1 bits, uint32                 t4 = parity_2(t3);
+     │   t4 = call parity t3           1, 1 bits, uint32                 var t4: uint32 = parity_2(t3);
      │     <- 1
      │   print t2 t4                                                     assay_put((int64)t2); assay_gap(); assay_put((int64)t4); assay_end();
   42 │ print class(80), class(8080), class(60000)
-     │   t5 =                          80, 7 bits, uint32                t5 = (uint32)80;
+     │   t5 =                          80, 7 bits, uint32                var t5: uint32 = (uint32)80;
      │     <- 80
-     │   t6 = call class t5            1, 1 bits, uint32                 t6 = class(t5);
+     │   t6 = call class t5            1, 1 bits, uint32                 var t6: uint32 = class_in(t5);
      │     <- 1
-     │   t7 =                          8080, 13 bits, uint32             t7 = (uint32)0x1f90;
+     │   t7 =                          8080, 13 bits, uint32             var t7: uint32 = (uint32)0x1f90;
      │     <- 8080
-     │   t8 = call class t7            2, 2 bits, uint32                 t8 = class(t7);
+     │   t8 = call class t7            2, 2 bits, uint32                 var t8: uint32 = class_in(t7);
      │     <- 2
-     │   t9 =                          60000, 16 bits, uint32            t9 = (uint32)0xea60;
+     │   t9 =                          60000, 16 bits, uint32            var t9: uint32 = (uint32)0xea60;
      │     <- 60000
-     │   t10 = call class t9           3, 2 bits, uint32                 t10 = class(t9);
+     │   t10 = call class t9           3, 2 bits, uint32                 var t10: uint32 = class_in(t9);
      │     <- 3
      │   print t6 t8 t10                                                 assay_put((int64)t6); assay_gap(); assay_put((int64)t8); assay_gap(); assay_put((int64)t10); assay_end();
   43 │ print grade(95, 0), grade(95, 3), grade(60, 3), grade(60, 9), grade(10, 0)
-     │   t11 =                         95, 7 bits, uint32                t11 = (uint32)95;
+     │   t11 =                         95, 7 bits, uint32                var t11: uint32 = (uint32)95;
      │     <- 95
-     │   t12 =                         0, 1 bits, uint32                 t12 = (uint32)0;
+     │   t12 =                         0, 1 bits, uint32                 var t12: uint32 = (uint32)0;
      │     <- 0
-     │   t13 = call grade t11 t12      4, 3 bits, uint32                 t13 = grade(t11, t12);
+     │   t13 = call grade t11 t12      4, 3 bits, uint32                 var t13: uint32 = grade_in(t11, t12);
      │     <- 4
-     │   t14 =                         95, 7 bits, uint32                t14 = (uint32)95;
+     │   t14 =                         95, 7 bits, uint32                var t14: uint32 = (uint32)95;
      │     <- 95
-     │   t15 =                         3, 2 bits, uint32                 t15 = (uint32)3;
+     │   t15 =                         3, 2 bits, uint32                 var t15: uint32 = (uint32)3;
      │     <- 3
-     │   t16 = call grade t14 t15      3, 2 bits, uint32                 t16 = grade(t14, t15);
+     │   t16 = call grade t14 t15      3, 2 bits, uint32                 var t16: uint32 = grade_in(t14, t15);
      │     <- 3
-     │   t17 =                         60, 6 bits, uint32                t17 = (uint32)60;
+     │   t17 =                         60, 6 bits, uint32                var t17: uint32 = (uint32)60;
      │     <- 60
-     │   t18 =                         3, 2 bits, uint32                 t18 = (uint32)3;
+     │   t18 =                         3, 2 bits, uint32                 var t18: uint32 = (uint32)3;
      │     <- 3
-     │   t19 = call grade t17 t18      2, 2 bits, uint32                 t19 = grade(t17, t18);
+     │   t19 = call grade t17 t18      2, 2 bits, uint32                 var t19: uint32 = grade_in(t17, t18);
      │     <- 2
-     │   t20 =                         60, 6 bits, uint32                t20 = (uint32)60;
+     │   t20 =                         60, 6 bits, uint32                var t20: uint32 = (uint32)60;
      │     <- 60
-     │   t21 =                         9, 4 bits, uint32                 t21 = (uint32)9;
+     │   t21 =                         9, 4 bits, uint32                 var t21: uint32 = (uint32)9;
      │     <- 9
-     │   t22 = call grade t20 t21      1, 1 bits, uint32                 t22 = grade(t20, t21);
+     │   t22 = call grade t20 t21      1, 1 bits, uint32                 var t22: uint32 = grade_in(t20, t21);
      │     <- 1
-     │   t23 =                         10, 4 bits, uint32                t23 = (uint32)10;
+     │   t23 =                         10, 4 bits, uint32                var t23: uint32 = (uint32)10;
      │     <- 10
-     │   t24 =                         0, 1 bits, uint32                 t24 = (uint32)0;
+     │   t24 =                         0, 1 bits, uint32                 var t24: uint32 = (uint32)0;
      │     <- 0
-     │   t25 = call grade t23 t24      0, 1 bits, uint32                 t25 = grade(t23, t24);
+     │   t25 = call grade t23 t24      0, 1 bits, uint32                 var t25: uint32 = grade_in(t23, t24);
      │     <- 0
      │   print t13 t16 t19 t22 t25                                       assay_put((int64)t13); assay_gap(); assay_put((int64)t16); assay_gap(); assay_put((int64)t19); assay_gap(); assay_put((int64)t22); assay_gap(); assay_put((int64)t25); assay_end();
   44 │ print shape(0, 0), shape(1, 2), shape(2, 0), shape(3, 3)
-     │   t26 =                         0, 1 bits, uint32                 t26 = (uint32)0;
+     │   t26 =                         0, 1 bits, uint32                 var t26: uint32 = (uint32)0;
      │     <- 0
-     │   t27 =                         0, 1 bits, uint32                 t27 = (uint32)0;
+     │   t27 =                         0, 1 bits, uint32                 var t27: uint32 = (uint32)0;
      │     <- 0
-     │   t28 = call shape t26 t27      10, 4 bits, uint32                t28 = shape(t26, t27);
+     │   t28 = call shape t26 t27      10, 4 bits, uint32                var t28: uint32 = shape_in(t26, t27);
      │     <- 10
-     │   t29 =                         1, 1 bits, uint32                 t29 = (uint32)1;
+     │   t29 =                         1, 1 bits, uint32                 var t29: uint32 = (uint32)1;
      │     <- 1
-     │   t30 =                         2, 2 bits, uint32                 t30 = (uint32)2;
+     │   t30 =                         2, 2 bits, uint32                 var t30: uint32 = (uint32)2;
      │     <- 2
-     │   t31 = call shape t29 t30      21, 5 bits, uint32                t31 = shape(t29, t30);
+     │   t31 = call shape t29 t30      21, 5 bits, uint32                var t31: uint32 = shape_in(t29, t30);
      │     <- 21
-     │   t32 =                         2, 2 bits, uint32                 t32 = (uint32)2;
+     │   t32 =                         2, 2 bits, uint32                 var t32: uint32 = (uint32)2;
      │     <- 2
-     │   t33 =                         0, 1 bits, uint32                 t33 = (uint32)0;
+     │   t33 =                         0, 1 bits, uint32                 var t33: uint32 = (uint32)0;
      │     <- 0
-     │   t34 = call shape t32 t33      32, 6 bits, uint32                t34 = shape(t32, t33);
+     │   t34 = call shape t32 t33      32, 6 bits, uint32                var t34: uint32 = shape_in(t32, t33);
      │     <- 32
-     │   t35 =                         3, 2 bits, uint32                 t35 = (uint32)3;
+     │   t35 =                         3, 2 bits, uint32                 var t35: uint32 = (uint32)3;
      │     <- 3
-     │   t36 =                         3, 2 bits, uint32                 t36 = (uint32)3;
+     │   t36 =                         3, 2 bits, uint32                 var t36: uint32 = (uint32)3;
      │     <- 3
-     │   t37 = call shape t35 t36      43, 6 bits, uint32                t37 = shape(t35, t36);
+     │   t37 = call shape t35 t36      43, 6 bits, uint32                var t37: uint32 = shape_in(t35, t36);
      │     <- 43
      │   print t28 t31 t34 t37                                           assay_put((int64)t28); assay_gap(); assay_put((int64)t31); assay_gap(); assay_put((int64)t34); assay_gap(); assay_put((int64)t37); assay_end();
 

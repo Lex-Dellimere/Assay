@@ -1411,6 +1411,16 @@ fn lower_statement(l: Lower*, id: int32) {
   } else if (n->kind == N_PRINT) {
     lower_print(l, id);
   } else if (n->kind == N_RULE) {
+    var first: bool = l->f != l->prog->funcs.data[l->prog->main];
+    for i in 0..l->f->steps.len {
+      var op: int32 = l->f->steps.data[i].op;
+      var guard: bool = op == OP_WHERE || op == OP_LEN || op == OP_MOD || is_compare(op);
+      first = first && (guard || op == OP_IN || op == OP_CONST);
+    }
+    if (!first) {
+      err(l, id, "where lines are the first lines of a definition");
+      return;
+    }
     lower_where(l, n->a);
   } else if (n->kind != N_NOTHING) {
     err(l, id, "this value is not used");

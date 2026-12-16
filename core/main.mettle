@@ -27,6 +27,7 @@ struct Options {
   out: string;
   target: int32;
   prove: bool;
+  lib: bool;
   fuel: int64;
 }
 
@@ -42,6 +43,7 @@ fn usage() {
   println("");
   println("  --target x86_64|riscv64     the machine the Mettle is written for");
   println("  --prove                     hand every fact to Mettle's prover in the build");
+  println("  --lib                       with emit: leave out main, for use from a Mettle program");
   println("  --fuel N                    stop a run after N steps");
 }
 
@@ -212,6 +214,8 @@ fn parse_options(args: string*, n: int32, o: Options*) -> int32 {
       i = i + 1;
     } else if (a == "--prove") {
       o->prove = true;
+    } else if (a == "--lib") {
+      o->lib = true;
     } else if (o->file.length == 0) {
       o->file = a;
     } else if (o->name.length == 0) {
@@ -266,7 +270,7 @@ fn main() -> int32 {
     return walk_file(fx, &o);
   }
   if (o.command == "emit") {
-    var e: Emit* = emit_program(fx, o.target, o.prove, true);
+    var e: Emit* = emit_program(fx, o.target, o.prove, !o.lib);
     print(emit_text(e));
     return 0;
   }
