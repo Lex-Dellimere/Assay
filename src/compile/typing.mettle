@@ -347,7 +347,12 @@ fn define_layouts(t: Typing*) {
 }
 
 fn alternative_of(t: Typing*, alt: AltNode) -> Alternative {
-  var made: Alternative = { name: alt.name, text: -1, number: 0.0 };
+  var made: Alternative = {
+    name: alt.name,
+    text: -1,
+    number: 0.0,
+    at: place(alt.line, alt.col)
+  };
   match (t->ast->nodes.data[alt.value]) {
     case IntLit(n): {
       made.number = (float64)n;

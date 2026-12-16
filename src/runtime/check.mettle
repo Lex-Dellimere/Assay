@@ -5,6 +5,7 @@ import "std/io";
 import "std/mem";
 import "../compile/bytecode";
 import "../common/diag";
+import "../common/numtext";
 import "../common/vec";
 import "heap";
 import "calc";
@@ -843,6 +844,47 @@ fn check_laws(ck: Checker*) {
   p->laws_from = p->types.len;
 }
 
+fn alternatives_hold(ck: Checker*, index: int32, slot: int32) {
+  var vm: Vm* = ck->vm;
+  var p: Program* = vm->prog;
+  var t: TypeDef = p->types.data[index];
+  var held: string = p->names.text(p->types.data[type_at(t.a)].name);
+  for k in 0..t.alt_count {
+    var alt: Alternative = p->alternatives.data[t.alts + k];
+    if (alt.text >= 0) {
+      continue;
+    }
+    var arg: Value = v_num(alt.number);
+    vm->max_frames = check_frames(ck);
+    if (!probe(ck, vm->globals[slot], &arg, 1)) {
+      if (vm->raised == RAISE_FAULT || vm->raised == RAISE_FAILURE) {
+        vm_report(vm);
+        ck->failed = ck->failed + 1;
+      }
+      return;
+    }
+    if (!is_true(vm->result)) {
+      var who: string = p->names.text(alt.name);
+      var shown: string = num_text(alt.number);
+      var msg: string = "the alternative {who} holds {shown}, which {held} cannot hold";
+      complain(ck, t.unit, alt.at, msg);
+    }
+  }
+}
+
+fn check_choices(ck: Checker*) {
+  var p: Program* = ck->vm->prog;
+  for i in p->laws_from..p->types.len {
+    var t: TypeDef = p->types.data[i];
+    if (t.alt_count > 0 && is_type(t.a)) {
+      var held: TypeDef = p->types.data[type_at(t.a)];
+      if (held.maker >= 0 && is_fun(ck->vm->globals[held.test])) {
+        alternatives_hold(ck, i, held.test);
+      }
+    }
+  }
+}
+
 // each function starts from the values the top level gave the vars so no other changes them
 fn restore_vars(vm: Vm*, start: int32) {
   var o: HObj = vm->heap.objs.data[start];
@@ -974,6 +1016,7 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
     array_push(&vm->heap, start, vm->globals[i]);
   }
   var outcomes: Vec<int32>;
+  check_choices(&ck);
   for i in from..vm->prog->checked.len {
     var calls: int32 = 0;
     restore_vars(vm, start);

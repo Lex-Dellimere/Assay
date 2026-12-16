@@ -110,11 +110,13 @@ export struct TypeDef {
   once: bool;
 }
 
-// An alternative of a choice: its name, the string it holds as `text` or -1, and its number.
+// An alternative of a choice: its name, the string it holds as `text` or -1, its number and
+// the place where it is written.
 export struct Alternative {
   name: int32;
   text: int32;
   number: float64;
+  at: int32;
 }
 
 export const LAYOUT_NONE: int32 = -1;

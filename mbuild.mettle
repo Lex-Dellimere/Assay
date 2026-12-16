@@ -370,6 +370,7 @@ fn project() {
   failure("check_literal_text", "pick(\"boom\") fails");
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("choice_range", "the alternative a holds 2147483648, which i32 cannot hold");
+  failure("choice_where", "the alternative a holds 20, which small cannot hold");
   failure("size_record", "the test of frame does not hold for");
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");
   failure("size_later", "'length' is not a field before the one that this size is for");

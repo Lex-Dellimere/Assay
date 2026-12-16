@@ -23,3 +23,7 @@ assert(reading.decode("\x03\xe8") == reading { level: high }, "expected a wide a
 type size = one: 1 | huge: 4000000000 as u32
 type measure = { size: size } big
 assert(measure.decode("\xee\x6b\x28\x00") == measure { size: huge }, "expected a large alternative")
+
+type digit = u8 where it < 10
+type pip = lo: 1 | hi: 9 as digit
+assert(lo + hi == 10, "expected numbers that pass the test of the type")
