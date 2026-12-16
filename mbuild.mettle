@@ -58,6 +58,24 @@ fn cli_tests() {
     "answer not tried, it has no parameters"
   );
   cli(
+    "check_call_label",
+    "assay tests/errors/check_literal_number.as",
+    "1",
+    "---- the check pass called pick(4041)"
+  );
+  cli(
+    "check_call_label_text",
+    "assay tests/errors/check_literal_text.as",
+    "1",
+    "---- the check pass called pick(\"boom\")"
+  );
+  cli(
+    "check_call_note",
+    "assay tests/errors/check_function.as",
+    "1",
+    "the check pass called first([]) before the program started"
+  );
+  cli(
     "check_list_set_aside",
     "assay -c tests/programs/coverage.as",
     "0",
@@ -323,7 +341,7 @@ fn project() {
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
   failure("check_claim", "the left side is 4, the right side is 5");
-  failure("check_function", "first([]) fails");
+  failure("check_function", "index 0 is out of range (it is empty)");
   failure("check_property", "this check does not hold for (0, 1)");
   failure("condition", "a condition must be true or false, not 3");
   failure("constant", "cannot assign to 'limit': define it with var to change it");
@@ -367,8 +385,8 @@ fn project() {
   failure("gives_broken", "the result of bump breaks r > n");
   failure("where_condition", "a condition must be true or false, not number");
   failure("fn_untyped", "the function 'add' needs a type for its parameter 'a', which may be any");
-  failure("check_literal_number", "pick(4041) fails");
-  failure("check_literal_text", "pick(\"boom\") fails");
+  failure("check_literal_number", "index 0 is out of range (it is empty)");
+  failure("check_literal_text", "index 0 is out of range (it is empty)");
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("choice_range", "the alternative a holds 2147483648, which i32 cannot hold");
   failure("choice_where", "the alternative a holds 20, which small cannot hold");

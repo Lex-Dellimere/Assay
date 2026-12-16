@@ -561,8 +561,12 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
       return TRY_STOPPED;
     }
     if (!ok && (vm->raised == RAISE_FAULT || must_hold)) {
-      complain(ck, unit, at, "{call_text(ck, f, &args[0], argc)} fails");
-      vm_report(vm);
+      var len: int32 = 0;
+      if (!must_hold && proto->name >= 0) {
+        len = (int32)vm->prog->names.text(proto->name).length;
+      }
+      vm_report_called(vm, unit, at, len, call_text(ck, f, &args[0], argc));
+      ck->failed = ck->failed + 1;
       return TRY_RAN;
     }
     if (ok && must_hold && !is_true(vm->result)) {

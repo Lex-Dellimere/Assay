@@ -2184,6 +2184,20 @@ export fn vm_report(vm: Vm*) {
   report_trace(&vm->heap, e->props[3]);
 }
 
+export fn vm_report_called(vm: Vm*, unit: int32, at: int32, len: int32, call: string) {
+  var e = &vm->heap.objs.data[id_of(vm->error)];
+  var u: Unit = vm->prog->units.data[vm->error_unit];
+  var line: int32 = place_line(vm->error_at);
+  var msg: string = str_view(&vm->heap, e->props[0]);
+  var r: Report = report_new(u.name, u.src, line, place_col(vm->error_at), msg);
+  if (len > 0 && vm->error_unit == unit && place_line(at) != line) {
+    report_label(&r, place_line(at), place_col(at), len, "the check pass called {call}");
+  }
+  report_note(&r, "the check pass called {call} before the program started");
+  report_print(&r);
+  report_trace(&vm->heap, e->props[3]);
+}
+
 export fn report_trace(h: Heap*, lines: Value) {
   if (is_array(h, lines)) {
     var trace = &h->objs.data[id_of(lines)];
