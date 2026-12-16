@@ -1214,6 +1214,17 @@ struct Contract {
   test_cur: Token;
 }
 
+fn token_lead(p: Parser*, t: Token) -> int32 {
+  if (t.kind == Tk.TStr || t.kind == Tk.TInterp || t.kind == Tk.TChar) {
+    return 1;
+  }
+  return if (t.kind == Tk.TInt && is_prefixed(p->src, t.start)) { 2 } else { 0 };
+}
+
+fn token_trail(t: Token) -> int32 {
+  return if (t.kind == Tk.TStr || t.kind == Tk.TInterp || t.kind == Tk.TChar) { 1 } else { 0 };
+}
+
 // Reads a test and keeps its source text.
 fn parse_test(p: Parser*, test: int32*, text: int32*) -> bool {
   var first: Token = p->cur;
@@ -1221,8 +1232,9 @@ fn parse_test(p: Parser*, test: int32*, text: int32*) -> bool {
   if (*test < 0) {
     return false;
   }
-  var length: int32 = p->prev.start + p->prev.len - first.start;
-  *text = p->ast->strings->intern(str_slice(p->src, (int64)first.start, (int64)length));
+  var from: int32 = first.start - token_lead(p, first);
+  var length: int32 = p->prev.start + p->prev.len + token_trail(p->prev) - from;
+  *text = p->ast->strings->intern(str_slice(p->src, (int64)from, (int64)length));
   return true;
 }
 

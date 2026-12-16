@@ -1417,6 +1417,20 @@ fn compile_jump(c: Compiler*, id: int32, value: int32, is_break: bool) {
   }
 }
 
+// a type of another file is tested through its global slot because its name may mean another here
+fn test_place(c: Compiler*, ref: int32, maker: int32, at: int32) -> Place {
+  var t: TypeDef* = &c->prog->types.data[type_at(ref)];
+  if (t->unit == c->unit || t->test < 0) {
+    return find_place(c, at, maker);
+  }
+  var p: Place;
+  p.load = Op.LoadGlobal;
+  p.store = Op.StoreGlobal;
+  p.slot = t->test;
+  p.constant = true;
+  return p;
+}
+
 // nil passes a type that takes it. `field` is 1 plus the record field the value is for, 0 for
 // a plain value and -1 for a whole record.
 fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, field: int32, at: int32) {
@@ -1429,7 +1443,7 @@ fn emit_test(c: Compiler*, ref: int32, maker: int32, slot: int32, field: int32, 
     value = cur(c)->result_temp;
     emit(c, Op.StoreLocal, value, 0, at);
   }
-  var p: Place = find_place(c, at, maker);
+  var p: Place = test_place(c, ref, maker, at);
   if (takes_nil(ref)) {
     emit(c, Op.LoadLocal, value, 0, at);
     emit(c, Op.IsNil, 0, 0, at);
