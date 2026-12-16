@@ -137,6 +137,9 @@ fn project() {
   mb_test_cmd("h2", "sh -c 'sh examples/h2/run.sh {built}'");
   mb_test_set("h2", "expect-output", "frames that fit: 48527, agree: 100000, differ: 0");
   mb_test_set("h2", "matrix", "release");
+  mb_test_cmd("wire", "sh -c 'sh examples/wire/run.sh {built}'");
+  mb_test_set("wire", "expect-output", "5: 2 2 104 105 255");
+  mb_test_set("wire", "matrix", "release");
   mb_test_cmd("facts", "mettle run -I . tests/facts_test.mettle");
   mb_test_set("facts", "expect-output", "facts: 35 checks, 0 failures");
   mb_test_set("facts", "matrix", "debug");

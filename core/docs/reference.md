@@ -200,33 +200,97 @@ The row fits when the bits are long enough for every field, every rule holds and
 below 0. Inside the row `p.FIELD` reads a field. There is no other way to index bits, so a
 read cannot leave its bits.
 
-## A layout in one number
+## A table row on a number
 
-A layout whose fields are numbers with no unit and no rule, 62 bits at most in all, also
-describes one number. `LAYOUT.field(number)` reads a field out of a number, and
-`LAYOUT(field: value, ...)` makes the number from its fields. Each value must be known to fit
-its field.
+A table row reads a number through a layout the same way it reads bits. Every field of the
+layout is then a number of fixed width, and the fields are 62 bits at most in all. The row
+fits when the number is at least 0, has no bit above the layout, and every rule holds.
 
 ```assay
-layout counts big
-    a 8
-    b 8
-    c 8
-    d 8
+layout status little
+    rx_ready   1
+    tx_empty   1
+    parity     2    <= 2
+    reserved   4    = 0
+    divisor    16   >= 1
+    count      8
 
-add4(x, y) =
-    where x >= 0 and x <= 0xffffffff and x & 0x80808080 = 0
-    where y >= 0 and y <= 0xffffffff and y & 0x80808080 = 0
-    counts(
-        a: counts.a(x) + counts.a(y),
-        b: counts.b(x) + counts.b(y),
-        c: counts.c(x) + counts.c(y),
-        d: counts.d(x) + counts.d(y))
+baud(word) =
+    where word >= 0 and word <= 0xffffffff
+    table word
+        status(s) -> 115200 / s.divisor
+        otherwise -> 0
 ```
 
-When every field is the same operator (`+`, `&`, `|` or `^`) on that field of the same two
-numbers, the build uses one operation on the whole numbers. The `where` lines above keep each
-count at most 127, so no sum passes 8 bits, and `add4` is built as `x + y`.
+`LAYOUT.field(number)` reads one field out of a number with no test.
+
+## Making bits
+
+`LAYOUT(field: value, ...)` makes a run of bits.
+
+```assay
+layout record big
+    kind       8    in 1..3
+    size       8 of bytes
+    data       size
+    mark       8    = 0xff
+
+frame(kind, data) =
+    where kind >= 1 and kind <= 3
+    where len(data) <= 255 bytes
+    record(kind: kind, data: data)
+```
+
+- A field whose rule is `= N` is filled in, so `mark` is not given.
+- A number field that the size of a later field reads is solved from the bits given for that
+  field, so `size` is not given. A field of bits that is not given is empty.
+- Every other number field is given. Assay refuses a call that leaves one out.
+- Each value must be known to fit its field, to be a whole count of its unit, and to pass its
+  rule. Each run of bits must be known to have the size the layout gives its field. Assay
+  proves these before the run or refuses the program with the duty it could not prove.
+
+A name bound to made bits is a row of the layout, so its fields are read with no test:
+
+```assay
+twice(kind, data) =
+    where kind >= 1 and kind <= 3
+    where len(data) <= 255 bytes
+    r = record(kind: kind, data: data)
+    r.size + len(r.data)
+```
+
+Bits made inside a loop last until the end of the line that makes them. A name does not keep
+them for a later pass.
+
+## Setting fields
+
+`LAYOUT(base, field: value, ...)` gives the base with those fields set and every other bit
+kept. The base decides what comes back.
+
+- A number gives a number. The layout must fit one number.
+- The name of a row, or a name bound to made bits, gives bits. Only number fields are set,
+  and a field that a size reads keeps its value.
+
+```assay
+layout control little
+    enable   1
+    parity   2
+    stop     1
+    reserved 4
+    divisor  16
+    spare    8
+
+set_divisor(word, d) =
+    where word >= 0 and word <= 0xffffffff
+    where d >= 1 and d <= 0xffff
+    control(word, reserved: 0, divisor: d)
+```
+
+When every field is given as the same operator (`+`, `-`, `&`, `|` or `^`) on that field of
+the same two numbers, and each result is known to fit its field, the build uses one operation
+on the whole numbers.
+
+Two runs of bits compare with `=` and `/=`. Both lengths must be whole bytes.
 
 ## check
 
@@ -247,32 +311,24 @@ After a check, the lines below it know that it holds.
 
 ## From a Mettle program
 
-`assay emit --lib FILE` writes the definitions as a Mettle module with no `main`. Each
-definition with `where` lines is an exported function. A run of bits is an `AssayBits`, made
-with `assay_bits(pointer, length in bits)`.
+`assay emit --lib FILE` writes a Mettle module. For each layout `NAME` it holds:
 
-```mettle
-import "std/io";
-import "ipv4";
+- `NAME_fits(src: uint8[]) -> bool`, the test that bytes fit the layout.
+- A type for bytes that passed the test, with the name in capitals as Mettle writes types:
+  `type H2Head = uint8[] where h2_head_fits(value);`.
+- `NAME_FIELD(src: TYPE*)` for each field and each span, which reads that field. A number
+  comes back in a declared type that holds its range. A run of bits comes back as `uint8[]`.
+- `NAME_make(FIELDS..., out: uint8[]) -> int64`, which writes the bits into `out` and answers
+  the count of bytes, or -1 when a size does not fit. It takes the fields that making bits
+  takes, each number in the declared type of its range.
 
-fn main() -> int32 {
-  var packet: uint8[20] = [
-    0x45, 0x00, 0x00, 0x14, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11,
-    0xb8, 0xc0, 0xc0, 0xa8, 0x00, 0x01, 0xc0, 0xa8, 0x00, 0xc7
-  ];
-  println("hops left: {hops(assay_bits(&packet[0], 160))}");
-  return 0;
-}
-```
+The [guide](guide.md) walks through one layout and a program that uses it.
 
-`examples/embed/run.sh` writes the module from `ipv4.as`, builds this program and runs it:
-
-```text
-hops left: 64
-```
-
-An exported function stops the program when a `where` line does not hold or when a length
-is below 0 or a part of a byte.
+Each definition with `where` lines is also an exported function. A run of bits is an
+`AssayBits`, made with `assay_bits(pointer, length in bits)`. A definition that gives back
+bits it made takes one more parameter, a `uint8*` to at least as many bytes as the longest
+run the facts allow. An exported function stops the program when a `where` line does not hold
+or when a length is below 0 or a part of a byte.
 
 ## Commands
 

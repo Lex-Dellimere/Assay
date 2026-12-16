@@ -1,9 +1,8 @@
 # Assay
 
-Assay is a language for code that reads and checks bits where they enter a system, such as
-packet headers and device registers. It has no declared types. You write the layout and its
-rules as the RFC or the datasheet gives them, and Assay works out the range of every value,
-picks its width, and writes Mettle.
+Assay describes bits that come from outside a Mettle program: a packet header, a device
+register. You write the fields and rules as the RFC or the datasheet gives them. Assay writes
+a Mettle module from that, and Mettle's prover checks the module and the code that uses it.
 
 ## Build
 
@@ -19,66 +18,66 @@ The binary is `build/linux/release/assay`. `mbuild test` and `mbuild test -r` ru
 
 ## Example
 
-`docs/examples/step.as` is one step of a CRC:
+`examples/h2/h2.as` is the header of an HTTP/2 frame:
 
 ```assay
-# one step of a crc with the polynomial 0x07
-step(c) =
-    where c >= 0 and c <= 255
-    table c & 0x80
-        0         -> (c << 1) wrap 8
-        otherwise -> ((c << 1) ^ 0x07) wrap 8
-
-print step(0x31), step(0x80)
+layout h2_head big
+    length     24
+    kind       8
+    flags      8
+    reserved   1
+    stream     31
+    payload    length bytes
 ```
 
 ```bash
-assay docs/examples/step.as
+assay emit --lib examples/h2/h2.as > h2.mettle
+```
+
+`examples/h2/use.mettle` reads a frame through the module:
+
+```mettle
+// reads one http 2 frame through the module written from h2.as
+import "std/io";
+import "h2";
+
+fn main() -> int32 {
+  var bytes: uint8[12] = [0, 0, 3, 1, 4, 0, 0, 0, 5, 0xaa, 0xbb, 0xcc];
+  var src: uint8[] = { data: &bytes[0], length: 12 };
+  if (!h2_head_fits(src)) {
+    return 1;
+  }
+  var head: H2Head = src;
+  println("stream {h2_head_stream(&head)}, {h2_head_length(&head)} bytes");
+  return 0;
+}
 ```
 
 ```text
-98 7
+stream 5, 3 bytes
 ```
 
-`assay walk docs/examples/step.as step` lists each source line, the steps it became, what is
-known of each value, the values of the run, and the Mettle written for it:
-
-```text
-   4 │     table c & 0x80
-     │   t4 = and c 128                0..128 step 128, 8 bits     var t4: uint32 = c & (uint32)128;
-     │     <- 0, 128 (2 times)
-     │   rows
-   5 │         0         -> (c << 1) wrap 8
-     │     row
-     │       t5 = eq t4 0              yes or no
-     │         <- yes, no (2 times)
-     │       need t5                                               if (t4 == (uint32)0) {
-     │       t6 = shl c 1              0..254 step 2, 8 bits       var t6: uint32 = c << (uint32)1;
-     │         <- 98
-     │       t3 = wrap t6 8            0..254 step 2, 8 bits       t3 = t6;
-     │         the value is in range already, so this is a plain copy
-     │         <- 98
-```
-
-In the first row `c & 0x80` is 0, so `c` is at most 127 and `c << 1` is at most 254. Assay
-knows that, and the `wrap 8` of that row costs nothing in the build.
+`H2Head` is the type of bytes that passed `h2_head_fits`. Mettle refuses a program that reads
+a field of bytes it has not tested.
 
 ## Commands
 
-- `assay FILE` checks the file and runs it.
-- `assay walk FILE [NAME]` prints the listing, for every definition or for one.
-- `assay steps FILE` prints the steps of each definition.
+- `assay emit --lib FILE` prints the Mettle module for the layouts of a file.
+- `assay walk FILE [NAME]` lists each step with what is known of its value and its Mettle line.
+- `assay FILE` checks a file and runs the lines outside its layouts and definitions.
 - `assay check FILE` checks without running.
-- `assay emit FILE` prints the Mettle. With `--lib` it leaves out `main`, so a Mettle program
-  can import the result.
-- `assay build FILE -o OUT` writes `OUT.mettle` and builds `OUT` with `mettle --build --release`.
+- `assay steps FILE` prints the steps of each definition.
+- `assay build FILE -o OUT` builds a file that runs alone to a program through Mettle.
 - `assay prove FILE` has Mettle's prover check every fact Assay used.
 
 ## Documents
 
+- [Guide](docs/guide.md): a layout, the Mettle it becomes, and how a program uses it.
 - [Reference](docs/reference.md): every form of the language.
 - [Design](docs/design.md): how it works and how each part is checked.
 - [Prior work](docs/prior-work.md): the search behind each claim, with sources.
+- [Prior work for the Mettle module](docs/prior-work-boundary.md): the search of 2026-12-16
+  for layouts that come out as typed host code.
 
 ## License
 

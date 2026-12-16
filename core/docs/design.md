@@ -2,13 +2,21 @@
 
 ## What Assay is for
 
-Assay is for the small pieces of a system that read bits at a boundary: a packet header, a
-device register, a framed record. An RFC or a datasheet gives each as fields with widths and
-rules. In Assay you write those fields and rules and nothing else. There are no declared
-types.
+Mettle proves things about code. A byte that arrives from a wire or a register is any `uint8`
+to it until code tests it. Assay states what such bytes are: the fields, their widths and
+units, and the rules an RFC or a datasheet gives. It computes nothing that Mettle computes.
 
-A program runs in the interpreter, builds to a native binary through Mettle, or is written as
-a Mettle file that a larger Mettle program imports.
+From a layout Assay writes a Mettle module: the test that bytes fit, a declared type for
+bytes that passed it, a reader for each field, and a maker. Mettle's prover checks the module
+and refuses a program that reads a field of bytes it has not tested.
+
+A layout is a relation between a run of bits and its fields. Reading asks for the fields
+given the bits, making asks for the bits given the fields, and a length field that is not
+given is solved from the sizes of the data. Assay settles which side is known when it writes
+the Mettle, so each use is straight code with no search when it runs.
+
+A file can also hold definitions, tables, loops and `print`, and can run alone. The tests use
+that to run a description in the interpreter and to compare it with the build.
 
 ## One description for the wire and for every value
 
@@ -58,6 +66,12 @@ The same steps are used three times.
 - The emitter writes one Mettle statement for each step.
 
 `assay walk` prints all three for each step, under the source line the step came from.
+
+The steps read and write bits with five operations. `take` reads a field, `slice` views a
+run, `room` makes a run of a size the facts bound, `put` writes a number into it and `fill`
+copies a run into it. A layout holds no step of its own: lowering breaks a read or a make of
+a layout into these, with `need` for a test that can fail and `must` for a duty the facts
+have to prove.
 
 ## How facts are found
 
@@ -131,8 +145,15 @@ Every claim in this document rests on one of these checks, and each check is in 
   with a bound that width cannot hold. One was in the facts pass, which ran without end on a
   name copied to itself. Two let a constant leave the range of a number unnoticed. One
   refused a valid call whose `where` line takes `mod 3`. The rest broke the build of the
-  written Mettle. Each is fixed, and 23 of its programs are tests under `tests/found`. After
-  the fixes 1 000 fresh programs gave no finding.
+  written Mettle. Each is fixed, and 23 of its programs are tests under `tests/found`. A later
+  run found one more in the facts: the bound of a `for` loop was read again on each pass when
+  the body bound it again. Reading the emitter found two that the fuzzer had not: the build
+  read the count of a `repeat` and the bits of a `for` again on each pass. Those three are
+  fixed and kept as tests, and 4 500 fresh programs gave no finding after them.
+- The module written for a layout is checked by Mettle itself, since every number it gives
+  back has a declared type that Mettle proves, and by `examples/h2`, which runs it beside the
+  frame header code of Mettle's `std/http2` on 100 000 frames of random bytes. Both agree on
+  every frame, and the maker gives back the bytes of each frame that fits.
 - Each idea was searched in published work before it was called new, and the search with its
   sources is in [prior work](prior-work.md).
 
@@ -142,10 +163,12 @@ Every claim in this document rests on one of these checks, and each check is in 
   them to lie. Each fact of a step is a `prove` line. Each call is preceded by `prove` lines
   for the range and the step of each value it gives, and the range of its result is proven at
   each `return` of the definition called. Each loop starts with an `invariant` line. A test
-  that the fast build drops is a `prove` line here. Mettle proves 13 facts of `crc.as`, 13 of
-  `sum.as`, 4 of `tables.as`, 25 of `ipv4.as`, 39 of `layouts.as`, 77 of `lanes.as` and 25 of
-  `register.as` under `tests/programs`, 196 in all, and these are tests of the suite. A wrong
-  fact is
+  that the fast build drops is a `prove` line here. Mettle proves 13 facts of
+  `crc.as`, 12 of `sum.as`, 10 of `tables.as`, 29 of `loops.as`, 24 of `ipv4.as`, 39 of
+  `layouts.as`, 75 of `lanes.as`, 9 of `register.as`, 24 of `words.as` and 66 of `make.as`
+  under `tests/programs`, 301 in all, and these are tests of the suite. A loop inside a loop
+  gets an invariant against the value at its entry, and a loop the facts solved pass by pass
+  gets one that states each pass. A wrong fact is
   refused with the value that breaks it: with the bound of one step lowered by 1, Mettle
   answers `prove in step_3 does not hold; it fails at c = 255`. The proof covers ranges and
   the steps of lengths. A `where` line that states more than a range is checked at a call by
@@ -166,6 +189,19 @@ The checksum loop takes 1.64 billion instructions in the Assay build and 1.63 bi
 hand written Mettle, counted by source line. Outside the loop the Assay build does three
 things the hand written code does not: it tests that the length given is a whole count of
 bytes, it tests the `where` line, and it keeps sizes in bits and turns them back to bytes.
+
+## Measured against std/http2
+
+`examples/h2/bench.sh` reads 10 240 000 frame headers, a quarter of them cut short.
+
+- `h2_frame_header_read` of `std/http2` with the two length tests its caller writes:
+  588 762 581 instructions, 57 a read.
+- The module written from the 7 line layout: 869 961 897 instructions, 85 a read.
+
+Both give the same result. Counted by source line, the code of each field costs the same or
+less in the written module (9 instructions for the stream field against 15). The extra cost
+is the slice that is built for the test and read again by each reader, and the length field,
+which the test and its reader both read.
 
 ## Borrowed and new
 
@@ -189,12 +225,27 @@ bytes, it tests the `where` line, and it keeps sizes in bits and turns them back
 
 [Prior work](prior-work.md) has each source with its link and what was read of it.
 
+A second search on 2026-12-16 covered the Mettle module. It is in
+[prior work for the Mettle module](prior-work-boundary.md).
+
+- A parser whose results carry the host's own refinement types exists: EverParse for F*, a
+  packet language inside Idris, and RecordFlux for SPARK.
+- One description read both ways exists: Nail, Narcissus, construct, DFDL and Scapy. In each
+  the length on output equals a count, or the author writes the expression for it. The search
+  found no tool that solves the length field from the size rule of the parse side alone.
+- Register descriptions that give typed accessors exist: svd2rust and tock-registers.
+- The search found no work that states that the host compiler removes later checks in user
+  code on the strength of the types a parser gives back. `mettle --explain` reports that for
+  the module Assay writes.
+- The search found no single system that covers wire layouts, makers and registers from one
+  description for one host. RecordFlux is the nearest.
+
 ## Not built
 
-- Tables that hold state, with a row count and a rule for when they fill.
-- Reactions to a port or a timer, and a deadline checked against the step count.
-- Registers at an address with read and write rules.
-- Writing bits through a layout.
-- `assay prove` for a loop that Assay solved pass by pass and for a name that two nested
-  loops both move. Mettle does not prove those from the lines Assay writes today.
+- A field that is itself a layout, and a field whose value picks the layout that follows.
+- A register at an address with a rule for each field on how it may be read and written.
+- The order of accesses or messages, and a bound on steps, beside a layout.
+- A rule that calls a Mettle function, such as a checksum.
+- Content facts for bits a call gives back. A row has to test bits a call made, though a
+  name bound to made bits in the same definition is read with no test.
 - Numbers of 64 bits without a sign.

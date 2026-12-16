@@ -788,8 +788,11 @@ fn step_code(e: Emit*, i: int32) -> string {
     e->proofs = e->proofs + 1;
     return "prove({condition(e, i)});";
   }
-  if (op == OP_WHERE && e->role != ROLE_PLAIN && !(e->role == ROLE_MAKE && limits_length(e, i))) {
+  if (op == OP_WHERE && e->role != ROLE_PLAIN && !tests_length(e, i)) {
     return "";
+  }
+  if (op == OP_WHERE && e->role == ROLE_FITS) {
+    return if (verdict == YES) { "" } else { "if (!({condition(e, i)})) {{ return false; }" };
   }
   if ((op == OP_MUST || op == OP_WHERE) && e->role == ROLE_MAKE) {
     return if (verdict == YES) { "" } else { "if (!({condition(e, i)})) {{ return -1; }" };
@@ -856,6 +859,12 @@ fn limits_length(e: Emit*, i: int32) -> bool {
   return from >= 0 && e->f->steps.data[from].op == OP_LEN;
 }
 
+// true when a where line bounds the length of a slice in a test or a maker written for a
+// layout which then tests it since the type of a slice does not say its length
+fn tests_length(e: Emit*, i: int32) -> bool {
+  return (e->role == ROLE_MAKE || e->role == ROLE_FITS) && limits_length(e, i);
+}
+
 // true for a step that does work beyond making a value and so is always built
 fn has_effect(e: Emit*, i: int32) -> bool {
   var op: int32 = e->f->steps.data[i].op;
@@ -869,7 +878,7 @@ fn has_effect(e: Emit*, i: int32) -> bool {
   if (op == OP_IF || op == OP_NEED) {
     return verdict == BOTH || e->prove;
   }
-  if (op == OP_WHERE && e->role == ROLE_MAKE && limits_length(e, i)) {
+  if (op == OP_WHERE && tests_length(e, i)) {
     return verdict != YES;
   }
   if (op == OP_WHERE && (e->inner || e->role != ROLE_PLAIN)) {
@@ -1235,7 +1244,8 @@ fn invariant(e: Emit*, head: int32) {
       var count: string = passes(e, head);
       if (mine && gain.inner && gain.down != NEG && gain.up != POS) {
         var from: string = centry(e, head, slot);
-        test = "{name} >= {from} + {count} * ({gain.down}) && {name} <= {from} + {count} * {gain.up}";
+        var low: string = "{name} >= {from} + {count} * ({gain.down})";
+        test = "{low} && {name} <= {from} + {count} * {gain.up}";
         bounded = true;
       } else if (mine && !gain.inner && d_bounded(gain.first)) {
         var low: string = "{name} >= {literal(gain.first.lo, "int64")} + {count} * ({gain.down})";

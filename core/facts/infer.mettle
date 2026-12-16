@@ -484,7 +484,8 @@ fn check_kept(r: Run*, i: int32, slot: int32, v: AVal) {
   for m in 0..r->f->steps.len {
     var mine: bool = table[m] > 0 && ((v.own >> (uint64)(table[m] - 1)) & 1) != 0;
     if (mine && share_loop(r, m, i)) {
-      var what: string = "bits made inside a loop are kept in '{slot_name(r, slot)}' for a later pass";
+      var kept: string = slot_name(r, slot);
+      var what: string = "bits made inside a loop are kept in '{kept}' for a later pass";
       fault(r, i, what, "use them in the line that makes them, or make them before the loop");
       return;
     }
@@ -984,7 +985,7 @@ fn run_take_word(r: Run*, s: State*, i: int32) {
   var word: Desc = s->vals[st->a].d;
   if (st->ka < 0 || st->b != IMM) {
     var name: string = slot_name(r, st->a);
-    var why: string = "a layout read from a number has number fields of fixed width, 62 bits in all";
+    var why: string = "one number holds a layout of number fields of fixed width, 62 bits in all";
     fault(r, i, "this layout reads a run of bits, and '{name}' is a number", why);
     s->dead = true;
     return;
@@ -1002,7 +1003,7 @@ fn run_len_word(r: Run*, s: State*, i: int32) {
   var word: Desc = s->vals[st->a].d;
   if (st->aux != 1 || st->kb < 0) {
     var name: string = slot_name(r, st->a);
-    var why: string = "a layout read from a number has number fields of fixed width, 62 bits in all";
+    var why: string = "one number holds a layout of number fields of fixed width, 62 bits in all";
     var what: string = "this layout reads a run of bits";
     if (st->aux != 1) {
       what = "len takes a run of bits";

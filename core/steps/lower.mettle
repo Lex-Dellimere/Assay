@@ -1616,7 +1616,8 @@ fn make(l: Lower*, id: int32) -> Opnd {
   }
   var arg: int32 = first;
   while (arg >= 0) {
-    var fi: int32 = if (nd(l, arg)->kind == N_NAMED) { find_field(lay, nd(l, arg)->name) } else { -1 };
+    var named_one: bool = nd(l, arg)->kind == N_NAMED;
+    var fi: int32 = if (named_one) { find_field(lay, nd(l, arg)->name) } else { -1 };
     if (fi < 0 || lay->fields.data[fi].kind > F_BITS) {
       err(l, arg, "name a field of the layout and its value, as in field: value");
       return imm(0);
@@ -2747,7 +2748,7 @@ fn fits_def(l: Lower*, li: int32) -> int32 {
   nd(l, def)->b = body;
   var last: int32 = -1;
   var size: int32 = node_call(l, at, names->intern("len"), node_name(l, at, src));
-  node_add(l, body, &last, node_where(l, at, T_GE, size, 0));
+  node_add(l, body, &last, node_where(l, at, T_LE, size, RUN_MOST));
   var table: int32 = node_with(l, at, N_TABLE, node_name(l, at, src));
   node_add(l, body, &last, table);
   var hit: int32 = node_new(l, N_ROW, at);
@@ -2778,7 +2779,7 @@ fn lower_getter(l: Lower*, func: int32) {
   l->f->params.push(src);
   here(l, lay->node);
   var size: Opnd = op1(l, OP_LEN, in_slot(src));
-  var known: int32 = in_a_slot(l, op2(l, OP_GE, size, imm(0)));
+  var known: int32 = in_a_slot(l, op2(l, OP_LE, size, imm(RUN_MOST)));
   var w: int32 = emit(l, OP_WHERE);
   at(l, w)->a = known;
   l->trust = true;
@@ -2868,8 +2869,10 @@ fn maker_def(l: Lower*, li: int32, given: bool*) -> int32 {
     var hi: int64 = ((int64)1 << f.width) - 1;
     var ruled: bool = true;
     rule_range(l, f, &lo, &hi, &ruled);
-    node_add(l, body, &last_line, node_where(l, f.node, T_GE, node_name(l, f.node, f.name), lo * f.scale));
-    node_add(l, body, &last_line, node_where(l, f.node, T_LE, node_name(l, f.node, f.name), hi * f.scale));
+    var low: int32 = node_name(l, f.node, f.name);
+    var high: int32 = node_name(l, f.node, f.name);
+    node_add(l, body, &last_line, node_where(l, f.node, T_GE, low, lo * f.scale));
+    node_add(l, body, &last_line, node_where(l, f.node, T_LE, high, hi * f.scale));
     if (f.scale > 1) {
       var unit: int32 = node_num(l, f.node, f.scale);
       var rest: int32 = node_pair(l, f.node, K_MOD, node_name(l, f.node, f.name), unit);
