@@ -26,7 +26,7 @@ string as it was. Indexes count bytes from 0.
 
 `use string` gives these methods as functions, and one function more:
 
-- `string.from_bytes(bytes)` makes a string from an array of numbers from 0 to 255.
+- `string.from_bytes(bytes)` makes a string from an array of whole numbers from 0 to 255.
 
 ## Splitting and joining
 
@@ -221,10 +221,11 @@ Hi
 - `string.from_bytes([72, 105])` makes `Hi`. Output line 11.
 - `string.from_bytes([])` makes the empty string. Output line 12.
 
-`from_bytes` faults on a number outside 0 to 255. `string.from_bytes([72, 300])` gives this.
+`from_bytes` faults on an item that is not a whole number from 0 to 255, and the message gives
+the index and the value of the item. `string.from_bytes([72, 300])` gives this.
 
 ```text
-example.as:3:24: error: string.from_bytes: item 1 is not a byte
+example.as:3:24: error: string.from_bytes: item 1 must be a whole number from 0 to 255, not 300
    │
  3 │ print(string.from_bytes([72, 300]))
    │                        ^

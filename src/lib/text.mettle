@@ -307,9 +307,11 @@ fn text_from_bytes(c: NativeCall*) -> bool {
   var out: Vec<uint8>;
   for i in 0..src->item_len {
     var item: Value = src->items[i];
-    if (!is_num(item) || as_num(item) < 0.0 || as_num(item) >= 256.0) {
+    var x: float64 = if (is_num(item)) { as_num(item) } else { -1.0 };
+    if (!is_whole(x) || x < 0.0 || x > 255.0) {
       out.release();
-      return bad(c, "item {i} is not a byte");
+      var seen: string = if (is_num(item)) { num_text(x) } else { type_of(c->heap, item) };
+      return bad(c, "item {i} must be a whole number from 0 to 255, not {seen}");
     }
     out.push((uint8)to_i32(item));
   }

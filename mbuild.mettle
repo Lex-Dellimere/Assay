@@ -448,6 +448,18 @@ fn project() {
   failure("native_arity_less", "string.find takes 1 to 2 arguments but got 0");
   failure("native_arity_builtin", "len takes 1 argument but got 0");
   failure("native_arity_run", "array.pop takes 0 arguments but got 1");
+  failure(
+    "from_bytes_fraction",
+    "string.from_bytes: item 1 must be a whole number from 0 to 255, not 65.9"
+  );
+  failure(
+    "from_bytes_nan",
+    "string.from_bytes: item 1 must be a whole number from 0 to 255, not nan"
+  );
+  failure(
+    "from_bytes_text",
+    "string.from_bytes: item 1 must be a whole number from 0 to 255, not string"
+  );
   failure("repeat_huge", "string.repeat: cannot repeat 1000000000 times");
   failure("arm_shadow", "arm_shadow.as:4:25: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
