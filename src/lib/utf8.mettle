@@ -1,4 +1,4 @@
-// The utf8 module: code points of UTF-8 text.
+// the utf8 module over std utf8
 import "std/utf8";
 import "../compile/bytecode";
 import "../common/vec";
@@ -10,30 +10,104 @@ const MAX_POINT: float64 = 1114111.0;
 
 @noinline fn not_utf8(c: NativeCall*) -> bool = refuse(c, "encoding", "the text is not UTF-8");
 
+// a walk over the text costs one step for each 64 bytes
+fn scan(c: NativeCall*, text: string) -> bool = spend(c, text.length >> 6);
+
+// a number past 32 bits goes to Mettle as -1, which it writes as U+FFFD
+fn point_arg(c: NativeCall*, i: int32, out: int32*) -> bool {
+  var n: int64 = 0;
+  if (!whole_arg(c, i, &n)) {
+    return false;
+  }
+  *out = if (n < 0 || n > 2147483647) { -1 } else { (int32)n };
+  return true;
+}
+
+fn utf8_span_(c: NativeCall*) -> bool {
+  var text = "";
+  var at: int64 = 0;
+  if (!str_arg(c, 0, &text) || !whole_arg(c, 1, &at)) {
+    return false;
+  }
+  c->out = v_num((float64)utf8_span(text, at));
+  return true;
+}
+
+fn utf8_at_(c: NativeCall*) -> bool {
+  var text = "";
+  var at: int64 = 0;
+  if (!str_arg(c, 0, &text) || !whole_arg(c, 1, &at)) {
+    return false;
+  }
+  c->out = v_num((float64)utf8_at(text, at));
+  return true;
+}
+
+fn utf8_count_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text) || !scan(c, text)) {
+    return false;
+  }
+  c->out = v_num((float64)utf8_count(text));
+  return true;
+}
+
 fn utf8_valid_(c: NativeCall*) -> bool {
   var text = "";
-  if (!str_arg(c, 0, &text)) {
+  if (!str_arg(c, 0, &text) || !scan(c, text)) {
     return false;
   }
   c->out = v_bool(utf8_valid(text));
   return true;
 }
 
-fn utf8_count_(c: NativeCall*) -> bool {
+fn utf8_offset_(c: NativeCall*) -> bool {
   var text = "";
-  if (!str_arg(c, 0, &text)) {
+  var index: int64 = 0;
+  if (!str_arg(c, 0, &text) || !whole_arg(c, 1, &index) || !scan(c, text)) {
     return false;
   }
-  if (!utf8_valid(text)) {
-    return not_utf8(c);
+  c->out = v_num((float64)utf8_offset(text, index));
+  return true;
+}
+
+fn utf8_len_(c: NativeCall*) -> bool {
+  var point: int32 = 0;
+  if (!point_arg(c, 0, &point)) {
+    return false;
   }
-  c->out = v_num((float64)utf8_count(text));
+  c->out = v_num((float64)utf8_len(point));
+  return true;
+}
+
+fn utf8_encode_(c: NativeCall*) -> bool {
+  var point: int32 = 0;
+  var buf: uint8[4];
+  if (!point_arg(c, 0, &point)) {
+    return false;
+  }
+  var n: int64 = utf8_encode((cstring)&buf[0], point);
+  var out: int32 = new_array(c->heap, (int32)n);
+  for i in 0..n {
+    array_push(c->heap, out, v_num((float64)buf[i]));
+  }
+  c->out = v_obj(out);
+  return true;
+}
+
+fn utf8_string_(c: NativeCall*) -> bool {
+  var point: int32 = 0;
+  var buf: uint8[4];
+  if (!point_arg(c, 0, &point)) {
+    return false;
+  }
+  c->out = str_new_text(c->heap, utf8_string((cstring)&buf[0], point));
   return true;
 }
 
 fn utf8_points(c: NativeCall*) -> bool {
   var text = "";
-  if (!str_arg(c, 0, &text)) {
+  if (!str_arg(c, 0, &text) || !scan(c, text)) {
     return false;
   }
   if (!utf8_valid(text)) {
@@ -73,7 +147,6 @@ fn utf8_text(c: NativeCall*) -> bool {
   return true;
 }
 
-// Reads the bounds of `utf8.slice` in code points, with the rules of `s.slice`.
 fn point_bounds(c: NativeCall*, count: int32, from: int32*, to: int32*) -> bool {
   var a = 0;
   var b = count;
@@ -104,7 +177,7 @@ fn utf8_slice(c: NativeCall*) -> bool {
   var text = "";
   var from = 0;
   var to = 0;
-  if (!str_arg(c, 0, &text)) {
+  if (!str_arg(c, 0, &text) || !scan(c, text)) {
     return false;
   }
   if (!utf8_valid(text)) {
@@ -121,8 +194,14 @@ fn utf8_slice(c: NativeCall*) -> bool {
 
 export fn natives_utf8(p: Program*) {
   module_add(p, "utf8");
-  member_fn(p, "valid", &utf8_valid_);
+  member_fn(p, "span", &utf8_span_);
+  member_fn(p, "at", &utf8_at_);
   member_fn(p, "count", &utf8_count_);
+  member_fn(p, "valid", &utf8_valid_);
+  member_fn(p, "offset", &utf8_offset_);
+  member_fn(p, "len", &utf8_len_);
+  member_fn(p, "encode", &utf8_encode_);
+  member_fn(p, "string", &utf8_string_);
   member_fn(p, "points", &utf8_points);
   member_fn(p, "text", &utf8_text);
   member_fn(p, "slice", &utf8_slice);

@@ -385,6 +385,7 @@ fn project() {
   failure("record_test", "the test of range does not hold for range {{ low: 3, high: 1 }");
   failure("pack_range", "bytes.pack: u8 cannot hold argument 3");
   failure("utf8_point", "utf8.text: item 1 of the array is not a code point");
+  failure("utf8_index", "utf8.span: argument 2 must be a whole number, not number");
   failure("style_word", "term.style: 'sparkly' is not a word of a look");
   failure("net_closed", "net.write: the connection is closed");
   failure("no_arm", "no arm of this when is true");
