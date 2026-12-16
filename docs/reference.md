@@ -300,6 +300,9 @@ other five names, which makes the output line.
 - A part of a pattern can be a pattern, as in `let [id, { name }] = row`.
 - The value is evaluated once, before the names are defined. Each name obeys the rules of
   [names](#names).
+- Inside a function or a block, each name of a pattern must be read, and a `var` pattern must
+  assign at least one of its names, or the load error `never changes, use let` points at its
+  first name.
 
 The program `let [a, b] = [1, 2, 3]` stops with a fault:
 

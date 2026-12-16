@@ -75,6 +75,7 @@ assert(in_arm == 14 and len(others) == 0, "Expected a pattern as the whole arm o
 let tails = []
 for i in 0..3000 {
     let [skip, ...tail] = [i, i + 1, "text {i}"]
+    assert(tail[0] == skip + 1, "Expected the rest after the first item")
     tails.push(tail)
 }
 assert(tails[2999][0] == 3000 and tails[7][1] == "text 7", "Expected many arrays to survive")

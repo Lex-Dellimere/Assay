@@ -30,7 +30,8 @@ const KEEP_NAMES: int32 = -2;
 
 // A visible name. `global` marks a name of the top level outside any block, and `ready` is
 // false until the statement that defines such a name has been compiled. `watched` marks a
-// `let` or `var` of a function or a block: it must be read, and a `var` must change.
+// `let` or `var` of a function or a block: it must be read, and a `var` must change. `group`
+// is one more than the index of the first name of the pattern that bound it, or 0.
 struct Local {
   name: int32;
   slot: int32;
@@ -47,6 +48,7 @@ struct Local {
   touch: int32;
   macro: bool;
   waits: bool;
+  group: int32;
 }
 
 // `closes` are the Close instructions before the jumps out of the loop body, which become
@@ -1050,7 +1052,21 @@ fn open_scope(fs: FuncState*) -> int32 {
   for i in mark..fs->locals.len {
     var l: Local = fs->locals.data[i];
     var what: string = if (l.used) { "never changes, use let" } else { "is never used" };
-    var fine: bool = !l.watched || (l.used && (l.constant || l.changed));
+    var moves: bool = l.changed;
+    if (l.group > 0 && !l.constant) {
+      var first: int32 = l.group - 1;
+      moves = false;
+      if (first == i) {
+        var j: int32 = i;
+        while (j < fs->locals.len && fs->locals.data[j].group == l.group) {
+          moves = moves || fs->locals.data[j].changed;
+          j = j + 1;
+        }
+      } else {
+        moves = true;
+      }
+    }
+    var fine: bool = !l.watched || (l.used && (l.constant || moves));
     if (!fine && str_contains(name_text(c, l.name), "#") == 0) {
       report_place(c, place(l.line, l.col), "'{name_text(c, l.name)}' {what}");
     }
@@ -1440,7 +1456,14 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
     var at: int32 = place(b.line, b.col);
     if (b.name < 0) {
       expr(c, b.init);
+      var first: int32 = fs->locals.len;
       compile_pattern(c, b.pattern, b.constant);
+      if (!outer) {
+        for k in first..fs->locals.len {
+          fs->locals.data[k].watched = true;
+          fs->locals.data[k].group = first + 1;
+        }
+      }
       continue;
     }
     if (outer && b.timing == BIND_LAZY) {

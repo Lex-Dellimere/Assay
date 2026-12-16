@@ -339,6 +339,8 @@ fn project() {
   failure("pattern_key", "pattern_key.as:4:14: error: map has no key \"y\"");
   failure("pattern_rest", "pattern_rest.as:3:22: error: expected ']': the name after '...'");
   failure("pattern_shadow", "pattern_shadow.as:5:17: error: 'total' is already defined");
+  failure("pattern_unchanged", "pattern_unchanged.as:4:10: error: 'left' never changes, use let");
+  failure("pattern_unused", "pattern_unused.as:4:16: error: 'tail' is never used");
   failure("shadow", "'total' is already defined on line 3");
   failure("whole_index", "an index must be a whole number, not 0.5");
   failure("add_string_number", "cannot add string and number");
