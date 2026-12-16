@@ -10,6 +10,8 @@ import "token";
 import "../common/vec";
 
 const MAX_DEPTH: int32 = 200;
+const MAX_CHAIN: int32 = 2000;
+const MAX_COPIED: int32 = 1000000;
 const MAX_ERRORS: int32 = 5;
 
 // The loosest binary level, and the level of the operand of `not`.
@@ -29,6 +31,8 @@ struct Parser {
   prev: Token;
   errors: int32;
   depth: int32;
+  chain: int32;
+  copied: int32;
   soft: int32;
   in_arm: bool;
   past_uses: bool;
@@ -876,6 +880,16 @@ fn qualify(p: Parser*, g: GuardNode*) -> bool {
 // A kind such as `num` or the name of a type, and a `?` after it to let nil through. Returns
 // its place in the guards of the tree, or -1 after an error.
 fn parse_guard(p: Parser*) -> int32 {
+  if (too_deep(p)) {
+    return -1;
+  }
+  p->depth = p->depth + 1;
+  var made: int32 = guard_at(p);
+  p->depth = p->depth - 1;
+  return made;
+}
+
+fn guard_at(p: Parser*) -> int32 {
   var t: Token = p->cur;
   var g: GuardNode;
   g.space = -1;
@@ -1015,9 +1029,20 @@ fn gives_again(p: Parser*, c: Contract*) -> int32 {
   var lx: Lexer = p->lx;
   var cur: Token = p->cur;
   var prev: Token = p->prev;
+  if (p->copied == MAX_COPIED + 1) {
+    return -1;
+  }
+  if (p->copied > MAX_COPIED) {
+    var why: string = "this gives test is copied to each return, and the copies make too much code";
+    report(p, c->gives_at.line, c->gives_at.col, why);
+    p->copied = MAX_COPIED + 1;
+    return -1;
+  }
   p->lx = c->test_lx;
   p->cur = c->test_cur;
+  var before: int32 = p->ast->nodes.len;
   var made: int32 = parse_binary(p, OR_LEVEL);
+  p->copied = p->copied + p->ast->nodes.len - before;
   p->lx = lx;
   p->cur = cur;
   p->prev = prev;
@@ -1344,7 +1369,7 @@ fn parse_unary(p: Parser*) -> int32 {
   }
   bump(p);
   p->depth = p->depth + 1;
-  node.inner = if (t.kind == Tk.TKwNot) { parse_binary(p, NOT_LEVEL) } else { parse_unary(p) };
+  node.inner = if (t.kind == Tk.TKwNot) { binary_at(p, NOT_LEVEL) } else { parse_unary(p) };
   p->depth = p->depth - 1;
   if (node.inner < 0) {
     return -1;
@@ -1408,22 +1433,41 @@ fn has_operator(p: Parser*, level: int32) -> bool {
 }
 
 fn parse_binary(p: Parser*, level: int32) -> int32 {
+  if (too_deep(p)) {
+    return -1;
+  }
+  p->depth = p->depth + 1;
+  var made: int32 = binary_at(p, level);
+  p->depth = p->depth - 1;
+  return made;
+}
+
+fn binary_at(p: Parser*, level: int32) -> int32 {
   if (level == 0) {
     return parse_unary(p);
   }
-  var lhs: int32 = parse_binary(p, level - 1);
+  var lhs: int32 = binary_at(p, level - 1);
+  var start: int32 = p->chain;
   while (lhs >= 0 && has_operator(p, level)) {
     var t: Token = p->cur;
+    p->chain = p->chain + 1;
+    if (p->chain + p->depth > MAX_CHAIN) {
+      p->chain = start;
+      report_here(p, "this expression is nested too deeply");
+      return -1;
+    }
     bump(p);
     var node: BinaryNode;
     node.op = binop_of(t.kind);
     node.lhs = lhs;
-    node.rhs = parse_binary(p, level - 1);
+    node.rhs = binary_at(p, level - 1);
     if (node.rhs < 0) {
+      p->chain = start;
       return -1;
     }
     lhs = add(p, Node.Binary(node), t.line, t.col);
   }
+  p->chain = start;
   return lhs;
 }
 
@@ -1455,7 +1499,7 @@ fn assign_op_of(kind: Tk, out: AssignOp*) -> bool {
 }
 
 fn parse_assignment(p: Parser*) -> int32 {
-  var dest: int32 = parse_binary(p, OR_LEVEL);
+  var dest: int32 = binary_at(p, OR_LEVEL);
   var node: AssignNode;
   node.op = AssignOp.AsSet;
   var t: Token = p->cur;
@@ -2405,16 +2449,21 @@ fn alt_is(p: Parser*, alt: AltNode) -> int32 {
   return add(p, Node.Binary(same), alt.line, alt.col);
 }
 
-// The test that `it` is the number of one of the alternatives.
+// The test that `it` is the number of one of the alternatives, split in halves so that a
+// long choice makes a shallow tree.
 fn choice_test(p: Parser*, alts: Span) -> int32 {
-  var test: int32 = -1;
-  for i in 0..alts.count {
-    var alt: AltNode = p->ast->alts.data[alts.first + i];
-    var same: int32 = alt_is(p, alt);
-    var either: BinaryNode = { op: BinOp.OpOr, lhs: test, rhs: same };
-    test = if (test < 0) { same } else { add(p, Node.Binary(either), alt.line, alt.col) };
+  if (alts.count == 0) {
+    return -1;
   }
-  return test;
+  var alt: AltNode = p->ast->alts.data[alts.first];
+  if (alts.count == 1) {
+    return alt_is(p, alt);
+  }
+  var half: int32 = alts.count / 2;
+  var left: int32 = choice_test(p, { first: alts.first, count: half });
+  var right: int32 = choice_test(p, { first: alts.first + half, count: alts.count - half });
+  var either: BinaryNode = { op: BinOp.OpOr, lhs: left, rhs: right };
+  return add(p, Node.Binary(either), alt.line, alt.col);
 }
 
 // One alternative `name` of a choice without numbers: a constant that holds its own name.
@@ -2734,6 +2783,8 @@ export fn parse(file: string, src: string, ast: Ast*) -> bool {
   ast->sources.push(src);
   p.errors = 0;
   p.depth = 0;
+  p.chain = 0;
+  p.copied = 0;
   p.soft = 0;
   p.in_arm = false;
   p.past_uses = false;
@@ -2759,6 +2810,8 @@ export fn parse_more(file: string, src: string, ast: Ast*, top: bool, out: Vec<i
   ast->sources.push(src);
   p.errors = 0;
   p.depth = if (top) { 0 } else { 1 };
+  p.chain = 0;
+  p.copied = 0;
   p.soft = 0;
   p.in_arm = false;
   p.past_uses = true;

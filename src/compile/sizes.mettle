@@ -15,6 +15,7 @@ struct Sizer {
   record: int32;
   upto: int32;
   first: int32;
+  depth: int32;
   fault: SizeFault*;
 }
 
@@ -136,6 +137,16 @@ fn size_unary(z: Sizer*, id: int32, u: UnaryNode) -> bool {
 }
 
 fn size_expr(z: Sizer*, id: int32) -> bool {
+  if (z->depth >= CALC_STACK) {
+    return refuse(z, id, "this size is too long");
+  }
+  z->depth = z->depth + 1;
+  var ok: bool = size_of_node(z, id);
+  z->depth = z->depth - 1;
+  return ok;
+}
+
+fn size_of_node(z: Sizer*, id: int32) -> bool {
   match (z->ast->nodes.data[id]) {
     case IntLit(n): {
       return push_op(z, id, op_of(CALC_NUM, 0, -1, (float64)n));
