@@ -130,19 +130,20 @@ With the `basic` arm removed, the loader refuses the program:
 
 ```text
 disc.as:8:5: error: discount does not answer basic
-        when o.tier {
-        ^
+   │
+ 8 │     when o.tier {
+   │     ^^^^^^^^^^^
 ```
 
 With `gold -> o.total / 10`, the check pass finds an order whose discount has a fraction:
 
 ```text
-disc.as:5:4: error: discount(order { total: 1, tier: "gold" }) fails
-    fn discount(o: order) -> cents
-       ^
 disc.as:5:1: error: the result of discount must be cents, not 0.1
-    fn discount(o: order) -> cents
-    ^
+   │
+ 5 │ fn discount(o: order) -> cents
+   │ ^
+   │
+    the check pass called discount(order { total: 1, tier: "gold" }) before the program started
   in discount (disc.as:5)
 ```
 
@@ -167,8 +168,11 @@ fn charge(total: cents, coupon: cents) -> cents {
 
 ```text
 hold.as:10:5: error: this when hands the once value h on in some arms only
-        when {
-        ^
+    │
+ 10 │     when {
+    │     ^^^^
+ 11 │         coupon >= total -> 0
+    │         ------ h is not handed on here
 ```
 
 ## The check pass
@@ -236,8 +240,12 @@ static n = bump()
 
 ```text
 bump.as:8:8: error: the static n reads the var count through bump, and a static touches nothing
-    static n = bump()
-           ^
+   │
+ 1 │ var count = 0
+   │     ----- count is a var
+   ┆
+ 8 │ static n = bump()
+   │        ^
 ```
 
 ## Errors

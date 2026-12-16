@@ -251,8 +251,9 @@ The run stops at the end of the region and prints this, and the last `print` nev
 
 ```text
 broken_region.as:4:10: error: an array made in gc.region is still held after the region ends
-    gc.region(fn () {
-             ^
+   │
+ 4 │ gc.region(fn () {
+   │          ^
   in top level (broken_region.as:4)
 ```
 
@@ -262,6 +263,7 @@ A `static` that calls one of these functions does not load.
 
 ```text
 broken_static.as:3:8: error: the static n reaches the world with stats, and a static touches nothing
-    static n = gc.stats()
-           ^
+   │
+ 3 │ static n = gc.stats()
+   │        ^
 ```

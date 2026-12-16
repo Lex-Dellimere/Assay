@@ -73,8 +73,9 @@ ababab
 
 ```text
 example.as:2:19: error: string.replace: the text to replace is empty
-    print(line.replace("", "+"))
-                      ^
+   │
+ 2 │ print(line.replace("", "+"))
+   │                   ^
   in top level (example.as:2)
 ```
 
@@ -125,8 +126,10 @@ true
 
 ```text
 example.as:2:16: error: string.find: argument 1 must be a string, not number
-    print(path.find(47))
-                   ^
+   │
+ 2 │ print(path.find(47))
+   │                ^
+  in top level (example.as:2)
 ```
 
 ## Changing case and trimming
@@ -217,7 +220,8 @@ Hi
 
 ```text
 example.as:3:24: error: string.from_bytes: item 1 is not a byte
-    print(string.from_bytes([72, 300]))
-                           ^
+   │
+ 3 │ print(string.from_bytes([72, 300]))
+   │                        ^
   in top level (example.as:3)
 ```

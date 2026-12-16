@@ -82,6 +82,18 @@ operands and the source line and column.
   both, under a handler that sets it aside when a check cannot finish it. Any other statement
   is jumped over in the check pass, and a `check` is jumped over in the run.
 
+A `Needs` statement compiles its test once and queues a second copy of the test after the code
+of the function. In the second copy an instruction follows each operator, call, field, item and
+name that stands on the line of the test, and it records the value that part gave. When the
+test is false, the `Needs` instruction jumps to the second copy. The copy runs the test again
+and ends in an `Unmet` instruction, which raises the error with the recorded values under the
+test. A test that is true never reaches the copy, so a passing test costs nothing more. A test
+that reads a top level `var`, reaches the world or spawns has no copy, since running it twice
+could give another answer. A `check` gets the same copy behind a `Gate` instruction. When the
+checker finds a claim false, it calls the claim again with a flag set, the `Gate` jumps to the
+copy, and the values show under the claim. When the checker calls a function itself and the
+`where` of that call fails, it leaves the combination out and skips the copy.
+
 ## Macros
 
 The parser keeps the byte span of each argument of a call. When a unit defines a macro or uses

@@ -38,15 +38,15 @@ fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
 print(largest([3, 9, 4]))
 ```
 
-The program does not start. The loader tried `largest` on small arrays of numbers first:
+The program does not start. The check pass tried `largest` on small arrays of numbers first:
 
 ```text
-largest.as:3:4: error: largest([]) fails
-    fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
-       ^
 largest.as:3:43: error: index -1 is out of range (it is empty)
-    fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
-                                              ^
+   │
+ 3 │ fn largest(xs: numbers) -> num { xs.sort()[len(xs) - 1] }
+   │                                           ^
+   │
+    the check pass called largest([]) before the program started
   in largest (largest.as:3)
 ```
 

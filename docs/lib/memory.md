@@ -176,12 +176,14 @@ print(t.count)
 t.count = 1
 ```
 
-The `print` shows `7` and the write on the last line ends the program:
+The `print` writes `7` and the write on the last line ends the program:
 
 ```text
+7
 readonly.as:7:3: error: timer.count is read only
-    t.count = 1
-      ^
+   │
+ 7 │ t.count = 1
+   │   ^
   in top level (readonly.as:7)
 ```
 
@@ -201,8 +203,9 @@ The write on line 6 passes and the read on line 7 ends the program:
 
 ```text
 writeonly.as:7:9: error: port.data is write only
-    print(p.data)
-            ^
+   │
+ 7 │ print(p.data)
+   │         ^
   in top level (writeonly.as:7)
 ```
 

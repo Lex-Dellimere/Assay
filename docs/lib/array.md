@@ -83,15 +83,17 @@ nil
 
 ```text
 remove.as:2:13: error: array.remove: index 5 is out of range
-    queue.remove(5)
-                ^
+   │
+ 2 │ queue.remove(5)
+   │             ^
   in top level (remove.as:2)
 ```
 
 ```text
 insert.as:2:13: error: array.insert: needs an index from 0 to 2 and a value
-    queue.insert(3, "cap")
-                ^
+   │
+ 2 │ queue.insert(3, "cap")
+   │             ^
   in top level (insert.as:2)
 ```
 
@@ -187,8 +189,9 @@ A sort with no function faults when the items cannot be compared.
 
 ```text
 array:40:29: error: array._sort: cannot order string with number
-            less == nil -> _sort(items)
-                                ^
+    │
+ 40 │         less == nil -> _sort(items)
+    │                             ^
   in sort (array:40)
   in the test of sort.array (array:38)
   in top level (sort.as:2)

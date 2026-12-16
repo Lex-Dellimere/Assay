@@ -118,8 +118,9 @@ A program that makes `late` with `time.date(10000, 1, 1)` on line 3 and calls
 
 ```text
 late.as:4:23: error: time.format_date: the year must be from 0 to 9999
-    print(time.format_date(late))
-                          ^
+   │
+ 4 │ print(time.format_date(late))
+   │                       ^
   in top level (late.as:4)
 ```
 

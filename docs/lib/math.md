@@ -214,7 +214,8 @@ it. A program with `use math` on line 1 and `print(math.is_nan("x"))` on line 3 
 
 ```text
 check.as:3:18: error: math.is_nan: argument 1 must be a number, not string
-    print(math.is_nan("x"))
-                     ^
+   │
+ 3 │ print(math.is_nan("x"))
+   │                  ^
   in top level (check.as:3)
 ```

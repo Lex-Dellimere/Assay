@@ -108,8 +108,9 @@ A call of `num` with a number stops the program:
 
 ```text
 ne.as:1:10: error: num: argument 1 must be a string, not number
-    print(num(5))
-             ^
+   │
+ 1 │ print(num(5))
+   │          ^
   in top level (ne.as:1)
 ```
 
@@ -161,8 +162,9 @@ A failed `assert` writes its message with the place and exits with status 1:
 
 ```text
 check.as:2:7: error: no tea left
-    assert(stock > 0, "no tea left")
-          ^
+   │
+ 2 │ assert(stock > 0, "no tea left")
+   │       ^
   in top level (check.as:2)
 ```
 
@@ -200,8 +202,9 @@ print(ch.receive(), len(ch))
 
 ```text
 load.as:1:7: error: cannot take the length of number
-    print(len(5))
-          ^
+   │
+ 1 │ print(len(5))
+   │       ^
 ```
 
 ## Channels and tasks
@@ -253,7 +256,8 @@ A capacity that is not a whole number from 0 up is a fault:
 
 ```text
 ch.as:1:16: error: channel: the capacity must be a whole number from 0 up
-    let c = channel(-1)
-                   ^
+   │
+ 1 │ let c = channel(-1)
+   │                ^
   in top level (ch.as:1)
 ```
