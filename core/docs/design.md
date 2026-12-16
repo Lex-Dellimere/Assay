@@ -128,7 +128,7 @@ Every claim in this document rests on one of these checks, and each check is in 
   `invariant` line. Mettle proves all 12 facts of `tests/programs/crc.as` and all 12 of
   `tests/programs/sum.as`, the checksum with its running total included, and these are tests
   of the suite. A wrong fact is refused with the value that breaks it: with the bound of one
-  step lowered by 1, Mettle answers `prove in step_k does not hold; it fails at c = 255`.
+  step lowered by 1, Mettle answers `prove in step_3 does not hold; it fails at c = 255`.
 
 ## Measurements
 
