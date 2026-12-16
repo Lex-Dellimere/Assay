@@ -2560,7 +2560,7 @@ fn compile_parsed(
     prog->session_types = own;
   }
   c.first_type = if (keep) { prog->session_types } else { own };
-  var typing: Typing = resolve_types(&ast, prog, unit, c.first_type);
+  var typing: Typing = resolve_types(&ast, prog, unit, c.first_type, !expand);
   for i in 0..typing.errors.len {
     report_place(&c, typing.errors.data[i].at, typing.errors.data[i].msg);
   }

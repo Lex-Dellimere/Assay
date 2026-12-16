@@ -37,6 +37,7 @@ export struct Typing {
   own: int32;
   unit: int32;
   it: int32;
+  quiet: bool;
 }
 
 fn complain(t: Typing*, at: int32, msg: string) {
@@ -206,7 +207,7 @@ fn resolve(t: Typing*, gi: int32) {
   }
   var index: int32 = find_type(t->prog, t->first, g->name);
   g->ref = if (index >= 0) { type_ref(index, g->or_nil) } else { GUARD_ANY };
-  if (index < 0) {
+  if (index < 0 && !t->quiet) {
     unknown_type(t, g);
   }
 }
@@ -1044,10 +1045,18 @@ fn make_tests(t: Typing*) {
 
 // Resolves the types of a parsed unit. `first` is the first type of the program that the
 // unit can name. The errors it found are in the result.
-export fn resolve_types(ast: Ast*, prog: Program*, unit: int32, first: int32) -> Typing {
+// `quiet` leaves unknown type names as any for the pass that runs macros before they expand
+export fn resolve_types(
+  ast: Ast*,
+  prog: Program*,
+  unit: int32,
+  first: int32,
+  quiet: bool
+) -> Typing {
   var state: Typing;
   var t: Typing* = &state;
   var names: Interner* = &prog->names;
+  t->quiet = quiet;
   t->ast = ast;
   t->prog = prog;
   t->first = first;
