@@ -15,6 +15,7 @@ const TAG_ARRAY: uint8 = 2;
 const TAG_MAP: uint8 = 3;
 const TAG_SHARED: uint8 = 4;
 const TAG_RECORD: uint8 = 5;
+const TAG_SEEN: uint8 = 6;
 
 // A row of values. `shared` lists the tasks and channels the bytes name, and the message
 // holds one count of each.
@@ -173,9 +174,75 @@ fn put_count(m: Msg*, tag: uint8, n: int32) {
   bytes_add(&m->bytes, (uint8*)&count, 4);
 }
 
-// Appends a copy of a value. Returns the empty string, or what cannot leave its machine. The
-// mark of an array or map is set while its items are copied, which finds one that holds itself.
+// the containers a message already holds and the number of each in the order they began
+struct Seen {
+  keys: uint64*;
+  vals: int32*;
+  cap: int32;
+  used: int32;
+}
+
+fn seen_slot(s: Seen*, key: uint64) -> int32 {
+  var at: int32 = (int32)((key * 0x9E3779B97F4A7C15) >> 40) & (s->cap - 1);
+  while (s->vals[at] >= 0 && s->keys[at] != key) {
+    at = (at + 1) & (s->cap - 1);
+  }
+  return at;
+}
+
+fn seen_grow(s: Seen*) {
+  var keys: uint64* = s->keys;
+  var vals: int32* = s->vals;
+  var old: int32 = s->cap;
+  s->cap = if (old == 0) { 64 } else { old * 2 };
+  s->keys = (uint64*)grab_zero((int64)s->cap, 8);
+  s->vals = (int32*)grab_zero((int64)s->cap, 4);
+  for i in 0..s->cap {
+    s->vals[i] = -1;
+  }
+  for i in 0..old {
+    if (vals[i] >= 0) {
+      var at: int32 = seen_slot(s, keys[i]);
+      s->keys[at] = keys[i];
+      s->vals[at] = vals[i];
+    }
+  }
+  if (old > 0) {
+    free(keys);
+    free(vals);
+  }
+}
+
+// the number of a container the message holds or -1 after it numbers the container
+fn seen_number(s: Seen*, v: Value) -> int32 {
+  if (s->used * 2 >= s->cap) {
+    seen_grow(s);
+  }
+  var at: int32 = seen_slot(s, bits_of(v));
+  if (s->vals[at] >= 0) {
+    return s->vals[at];
+  }
+  s->keys[at] = bits_of(v);
+  s->vals[at] = s->used;
+  s->used = s->used + 1;
+  return -1;
+}
+
+// Appends a copy of a value. Returns the empty string, or what cannot leave its machine. A
+// container that the value holds twice is copied once and then named by its number.
 export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
+  var s: Seen;
+  s.cap = 0;
+  s.used = 0;
+  var why: string = add_value(h, m, &s, v, depth);
+  if (s.cap > 0) {
+    free(s.keys);
+    free(s.vals);
+  }
+  return why;
+}
+
+fn add_value(h: Heap*, m: Msg*, s: Seen*, v: Value, depth: int32) -> string {
   var why = "";
   if (is_num(v) || is_nil(v) || is_bool(v)) {
     var word: uint64 = bits_of(v);
@@ -192,119 +259,170 @@ export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
   if (depth >= MAX_DEPTH) {
     return "a value nested this deeply";
   }
-  if (is_map(v)) {
-    var cell = &h->maps.data[id_of(v)];
-    if (cell->marked) {
-      return "a map that holds itself";
-    }
-    cell->marked = true;
-    put_count(m, TAG_MAP, cell->used);
-    var e: int32 = map_next(h, v, 0);
-    while (e >= 0 && why.length == 0) {
-      why = msg_add(h, m, map_key_at(h, v, e), depth + 1);
-      if (why.length == 0) {
-        why = msg_add(h, m, map_value_at(h, v, e), depth + 1);
-      }
-      e = map_next(h, v, e + 1);
-    }
-    cell->marked = false;
-    return why;
-  }
-  if (!is_obj(v)) {
+  if (!is_obj(v) && !is_map(v)) {
     return "a function";
   }
   var o = &h->objs.data[id_of(v)];
-  if (o->kind == KIND_PLAIN && record_of(h, v) == 0) {
+  if (is_obj(v) && o->kind == KIND_PLAIN && record_of(h, v) == 0) {
     return "a description of a type";
   }
-  if (o->kind == KIND_POINTER) {
+  if (is_obj(v) && o->kind == KIND_POINTER) {
     return "a pointer, which points into the memory of its own task";
   }
-  if (is_shared(o->kind)) {
+  if (is_obj(v) && is_shared(o->kind)) {
     put_count(m, TAG_SHARED, m->shared.len);
     shared_keep((rawptr)o->items);
     m->shared.push((rawptr)o->items);
     return why;
   }
-  if (o->marked) {
-    return "a value that holds itself";
+  var known: int32 = seen_number(s, v);
+  var busy: bool = if (is_map(v)) { h->maps.data[id_of(v)].marked } else { o->marked };
+  if (known >= 0 && busy) {
+    return if (is_map(v)) { "a map that holds itself" } else { "a value that holds itself" };
+  }
+  if (known >= 0) {
+    put_count(m, TAG_SEEN, known);
+    return why;
+  }
+  if (is_map(v)) {
+    var cell = &h->maps.data[id_of(v)];
+    cell->marked = true;
+    put_count(m, TAG_MAP, cell->used);
+    var e: int32 = map_next(h, v, 0);
+    while (e >= 0 && why.length == 0) {
+      why = add_value(h, m, s, map_key_at(h, v, e), depth + 1);
+      if (why.length == 0) {
+        why = add_value(h, m, s, map_value_at(h, v, e), depth + 1);
+      }
+      e = map_next(h, v, e + 1);
+    }
+    h->maps.data[id_of(v)].marked = false;
+    return why;
   }
   o->marked = true;
   if (o->kind == KIND_PLAIN) {
-    why = record_add(h, m, v, depth);
-    h->objs.data[id_of(v)].marked = false;
-    return why;
-  }
-  put_count(m, TAG_ARRAY, o->item_len);
-  for i in 0..o->item_len {
-    if (why.length == 0) {
-      why = msg_add(h, m, o->items[i], depth + 1);
+    var count: int32 = h->shapes->shapes.data[o->shape].count;
+    put_count(m, TAG_RECORD, record_of(h, v));
+    for i in 0..count {
+      if (why.length == 0) {
+        why = add_value(h, m, s, h->objs.data[id_of(v)].props[i], depth + 1);
+      }
+    }
+  } else {
+    put_count(m, TAG_ARRAY, o->item_len);
+    for i in 0..h->objs.data[id_of(v)].item_len {
+      if (why.length == 0) {
+        why = add_value(h, m, s, h->objs.data[id_of(v)].items[i], depth + 1);
+      }
     }
   }
-  o->marked = false;
+  h->objs.data[id_of(v)].marked = false;
   return why;
 }
 
-fn record_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
-  var why = "";
-  var o = &h->objs.data[id_of(v)];
-  var count: int32 = h->shapes->shapes.data[o->shape].count;
-  put_count(m, TAG_RECORD, record_of(h, v));
-  for i in 0..count {
-    if (why.length == 0) {
-      why = msg_add(h, m, h->objs.data[id_of(v)].props[i], depth + 1);
-    }
-  }
-  return why;
+// the state of one value being built from a message, which stops at bytes that end too soon
+struct Taker {
+  c: NativeCall*;
+  m: Msg*;
+  at: int32;
+  made: Vec<Value>;
+  broken: bool;
 }
 
-fn record_take(c: NativeCall*, m: Msg*, at: int32*, record: int32) -> Value {
-  var shape: int32 = c->prog->types.data[record - 1].shape;
-  var count: int32 = c->prog->shapes.shapes.data[shape].count;
-  var props: Value* = props_for(count);
-  for i in 0..count {
-    props[i] = msg_take(c, m, at);
-  }
-  return v_obj(new_obj(c->heap, shape, -1, props));
+fn has(t: Taker*, n: int32) -> bool {
+  t->broken = t->broken || n < 0 || t->at + n > t->m->bytes.len;
+  return !t->broken;
 }
 
 // Builds the value at `*at` in the caller's heap and moves `*at` past it. It never collects.
 export fn msg_take(c: NativeCall*, m: Msg*, at: int32*) -> Value {
-  var h: Heap* = c->heap;
-  var bytes: uint8* = m->bytes.data;
-  var tag: uint8 = bytes[*at];
+  var t: Taker;
+  t.c = c;
+  t.m = m;
+  t.at = *at;
+  t.broken = false;
+  var v: Value = take_value(&t);
+  *at = t.at;
+  t.made.release();
+  return v;
+}
+
+fn take_value(t: Taker*) -> Value {
+  var h: Heap* = t->c->heap;
+  var bytes: uint8* = t->m->bytes.data;
+  if (!has(t, 1)) {
+    return v_nil();
+  }
+  var tag: uint8 = bytes[t->at];
   var n = 0;
   if (tag == TAG_WORD) {
     var word: uint64 = 0;
-    mem_copy((cstring)&word, (cstring)bytes + *at + 1, 8);
-    *at = *at + 9;
+    if (!has(t, 9)) {
+      return v_nil();
+    }
+    mem_copy((cstring)&word, (cstring)bytes + t->at + 1, 8);
+    t->at = t->at + 9;
     return (Value)word;
   }
-  mem_copy((cstring)&n, (cstring)bytes + *at + 1, 4);
-  *at = *at + 5;
+  if (!has(t, 5)) {
+    return v_nil();
+  }
+  mem_copy((cstring)&n, (cstring)bytes + t->at + 1, 4);
+  t->at = t->at + 5;
   if (tag == TAG_TEXT) {
-    *at = *at + n;
-    return new_str(h, bytes + *at - n, n);
+    if (!has(t, n)) {
+      return v_nil();
+    }
+    t->at = t->at + n;
+    return new_str(h, bytes + t->at - n, n);
   }
   if (tag == TAG_SHARED) {
-    return shared_value(c, m->shared.data[n]);
+    var known: bool = n >= 0 && n < t->m->shared.len;
+    return if (known) { shared_value(t->c, t->m->shared.data[n]) } else { v_nil() };
+  }
+  if (tag == TAG_SEEN) {
+    return if (n >= 0 && n < t->made.len) { t->made.data[n] } else { v_nil() };
   }
   if (tag == TAG_RECORD) {
-    return record_take(c, m, at, n);
+    return take_record(t, n);
+  }
+  if (!has(t, n)) {
+    return v_nil();
   }
   if (tag == TAG_MAP) {
     var made: Value = new_map(h);
+    t->made.push(made);
     for i in 0..n {
-      var key: Value = msg_take(c, m, at);
-      var value: Value = msg_take(c, m, at);
-      map_set(h, made, key, value);
+      var key: Value = take_value(t);
+      var value: Value = take_value(t);
+      if (!t->broken) {
+        map_set(h, made, key, value);
+      }
     }
     return made;
   }
   var id: int32 = new_array(h, n);
+  t->made.push(v_obj(id));
   for i in 0..n {
-    var item: Value = msg_take(c, m, at);
+    var item: Value = take_value(t);
     array_push(h, id, item);
   }
   return v_obj(id);
+}
+
+fn take_record(t: Taker*, record: int32) -> Value {
+  if (record < 1 || record > t->c->prog->types.len) {
+    t->broken = true;
+    return v_nil();
+  }
+  var shape: int32 = t->c->prog->types.data[record - 1].shape;
+  var count: int32 = t->c->prog->shapes.shapes.data[shape].count;
+  var props: Value* = props_for(count);
+  var made: Value = v_obj(new_obj(t->c->heap, shape, -1, props));
+  t->made.push(made);
+  for i in 0..count {
+    var item: Value = take_value(t);
+    props[i] = item;
+  }
+  return made;
 }

@@ -175,7 +175,7 @@ fn native_channel(c: NativeCall*) -> bool {
   if (!(cap >= 0.0 && cap <= MAX_CAPACITY) || !is_whole(cap)) {
     return bad(c, "the capacity must be a whole number from 0 up");
   }
-  var ch: Channel* = new Channel;
+  var ch: Channel* = (Channel*)grab_zero(1, sizeof(Channel));
   ch->kind = KIND_CHANNEL;
   ch->cap = (int32)cap;
   c->out = shared_value(c, (rawptr)ch);
@@ -387,7 +387,7 @@ fn task_spawn(c: NativeCall*) -> bool {
     }
     return bad(c, "cannot send {why} to a task");
   }
-  var t: Task* = new Task;
+  var t: Task* = (Task*)grab_zero(1, sizeof(Task));
   t->kind = KIND_TASK;
   t->refs = 1;
   t->args = m;

@@ -121,3 +121,16 @@ type parcel = { id: int, tags: [str], inner: parcel? }
 fn open_parcel(p: parcel) -> str { "{p.id} {len(p.tags)} {(p.inner ?? p).id}" }
 let sent = parcel { id: 1, tags: ["a"], inner: parcel { id: 2, tags: [], inner: nil } }
 assert(spawn open_parcel(sent).wait() == "1 1 2", "Expected a record to cross into a task")
+
+fn doubled(n: int) -> any {
+    var x = [1]
+    for i in 0..n { x = [x, x] }
+    return x
+}
+let wide = doubled(30)
+let pipe = channel(1)
+pipe.send(wide)
+let back = pipe.receive()
+assert(back == wide, "Expected a value with shared parts to arrive whole")
+back[0].push(2)
+assert(len(back[1]) == 3, "Expected the shared parts to stay shared")

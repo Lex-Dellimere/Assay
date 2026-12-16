@@ -29,3 +29,16 @@ assert(
     [[1], [2]].has([2]) and [[1], [2]].find([2]) == 1,
     "Expected has and find to compare items"
 )
+
+fn layered(n: int) -> any {
+    var x = [1]
+    for step in 0..n { x = [x, x] }
+    return x
+}
+assert(layered(40) == layered(40), "Expected arrays with shared parts to compare once per part")
+assert(layered(40) != layered(39), "Expected arrays of other depths to differ")
+let ring = [1]
+ring.push(ring)
+let loop = [1]
+loop.push(loop)
+assert(ring == loop, "Expected two arrays that hold themselves in the same shape to be equal")

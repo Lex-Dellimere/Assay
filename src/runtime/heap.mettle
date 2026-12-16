@@ -78,6 +78,9 @@ export struct Heap {
   pages: Vec<int64>;
   page_data: Vec<uint8*>;
   attached: Vec<int64>;
+  pairs: Vec<uint64>;
+  pairs_used: int32;
+  compares: int32;
   region: bool;
   region_end: int32;
   region_starts: Vec<int32>;
@@ -466,7 +469,9 @@ export fn region_close(h: Heap*) {
   }
 }
 
-export fn is_shared(kind: int32) -> bool = kind == KIND_TASK || kind == KIND_CHANNEL;
+export fn is_shared(kind: int32) -> bool {
+  return kind == KIND_TASK || kind == KIND_CHANNEL;
+}
 
 export fn type_of(h: Heap*, v: Value) -> string {
   return if (is_obj(v)) { OBJECT_KINDS[h->objs.data[id_of(v)].kind] } else { type_name(v) };
@@ -592,9 +597,9 @@ export fn trace_all(h: Heap*, shapes: Shapes*) {
   }
 }
 
-// Frees everything unmarked and returns how many cells survive. `drop` gives back the record
+// Frees everything unmarked and returns how many cells survive. `let_go` gives back the record
 // that a task or channel value points to through `items`.
-export fn sweep(h: Heap*, drop: fn(rawptr) -> void) -> int32 {
+export fn sweep(h: Heap*, let_go: fn(rawptr) -> void) -> int32 {
   var objs = 0;
   var other = 0;
   for i in 0..h->objs.len {
@@ -610,7 +615,7 @@ export fn sweep(h: Heap*, drop: fn(rawptr) -> void) -> int32 {
         free(o->props);
       }
       if (o->items != 0 && is_shared(o->kind)) {
-        drop((rawptr)o->items);
+        let_go((rawptr)o->items);
       } else if (o->items != 0) {
         free(o->items);
       }

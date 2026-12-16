@@ -213,11 +213,70 @@ fn fields_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
   return true;
 }
 
+fn pair_slot(h: Heap*, a: uint64, b: uint64) -> int32 {
+  var mask: int32 = h->pairs.len / 2 - 1;
+  var at: int32 = (int32)(((a * 0x9E3779B97F4A7C15) ^ b) * 0xC2B2AE3D27D4EB4F >> 40) & mask;
+  while (h->pairs.data[at * 2] != 0) {
+    if (h->pairs.data[at * 2] == a && h->pairs.data[at * 2 + 1] == b) {
+      return at;
+    }
+    at = (at + 1) & mask;
+  }
+  return at;
+}
+
+fn pairs_clear(h: Heap*, size: int32) {
+  h->pairs.len = 0;
+  for i in 0..size * 2 {
+    h->pairs.push(0);
+  }
+  h->pairs_used = 0;
+}
+
+// true when the pair was met before in this comparison, which then holds unless a part differs
+fn pair_seen(h: Heap*, a: Value, b: Value) -> bool {
+  if (h->pairs_used * 2 >= h->pairs.len / 2) {
+    var old: Vec<uint64> = h->pairs;
+    h->pairs.data = 0;
+    h->pairs.cap = 0;
+    pairs_clear(h, if (old.len == 0) { 256 } else { old.len });
+    for i in 0..old.len / 2 {
+      if (old.data[i * 2] != 0) {
+        var to: int32 = pair_slot(h, old.data[i * 2], old.data[i * 2 + 1]);
+        h->pairs.data[to * 2] = old.data[i * 2];
+        h->pairs.data[to * 2 + 1] = old.data[i * 2 + 1];
+        h->pairs_used = h->pairs_used + 1;
+      }
+    }
+    old.release();
+  }
+  var at: int32 = pair_slot(h, bits_of(a), bits_of(b));
+  if (h->pairs.data[at * 2] != 0) {
+    return true;
+  }
+  h->pairs.data[at * 2] = bits_of(a);
+  h->pairs.data[at * 2 + 1] = bits_of(b);
+  h->pairs_used = h->pairs_used + 1;
+  return false;
+}
+
 // True when two arrays hold equal items in order, or two maps hold equal values under equal
-// keys. Values nested deeper than 100 levels compare as different.
+// keys. A pair of values met again during one comparison counts as equal, so shared parts are
+// compared once and values that hold themselves compare by shape. Values nested deeper than
+// 1000 levels compare as different.
 @noinline export fn deep_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
-  if (is_num(a) || depth > 100) {
+  if (is_num(a) || depth > 1000) {
     return false;
+  }
+  if (depth == 0) {
+    h->compares = 0;
+    if (h->pairs_used > 0) {
+      pairs_clear(h, h->pairs.len / 2);
+    }
+  }
+  h->compares = h->compares + 1;
+  if (h->compares > 64 && pair_seen(h, a, b)) {
+    return true;
   }
   var record: int32 = record_of(h, a);
   if (record > 0 && record == record_of(h, b)) {

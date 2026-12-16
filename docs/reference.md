@@ -86,7 +86,8 @@ A word or a symbol that other languages use is a load error that says what to wr
 Two numbers are equal when their values are equal, and two strings when their bytes are. Two
 arrays are equal when they hold equal items in the same order, and two maps when they hold
 equal values under the same keys. Any other two values are equal only when they are the same
-value.
+value. Arrays and maps that hold themselves are equal when they have the same shape, and
+values nested deeper than 1000 levels are never equal.
 
 ## Lines
 
