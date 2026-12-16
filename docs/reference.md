@@ -151,6 +151,10 @@ The `print` call writes `sum` and `text` on one line, which is the output line.
 - A line goes on when the next line starts with `.`, with `catch` or with a binary operator
   other than `-`.
 - A line that starts with `-`, `[` or `(` starts a statement.
+- A statement that ends with the `}` of a `fn` definition, a `when`, a `for`, a `try` or a block
+  needs no `;`, so the next statement may follow on the same line. Any other statement, such as
+  `let`, `var`, `type`, `check`, `return` or a call, needs a line break or `;` before the next
+  one: `let a = 1 let b = 2` is an error.
 - `# text` is a comment that runs to the end of its line.
 
 ## Values inside strings
@@ -405,7 +409,9 @@ output line in the order of the calls.
 
 A type is one of these, or the name of a type:
 
-- `num` is a number and `int` a number without a fraction.
+- `num` is a number and `int` a number without a fraction that lies from -9223372036854775808
+  up to but below 9223372036854775808. The greatest `int` is 9223372036854774784, the largest
+  64 bit float below 2 to the power of 63, and a larger number, infinity and NaN fail the test.
 - `str`, `bool`, `array`, `map`, `record`, `fn` and `nil` name the other kinds of value.
   `record` lets every record through, whatever its type.
 - `any` lets every value through.
@@ -1071,7 +1077,8 @@ again.
 - A size is made of names of earlier fields, `.` to reach a field of a record field, numbers,
   parentheses, unary `-` and the operators `+ - * / % & | ^ << >>`. A function call or any
   other operator is an error at load, and so is a name that is no field before the sized one.
-  The bit operators work on 32 bit integers, as they do in a program.
+  The bit operators work on 32 bit integers, as they do in a program. An operand or a shift
+  count outside their range fails the decode with the data `"size"`.
 - The size has to come to a whole number from 0 up. Anything else fails decode with the data
   `"size"`, and a value whose size differs from its field fails its type.
 - A sized field has no fixed place after it, so what follows lies from the end of the sized
@@ -1223,7 +1230,15 @@ flowchart TB
 - `+ - * / %` and unary `-` need numbers. `a / b` is the IEEE quotient, so `7 / 2` is `3.5`
   and `1 / 0` is infinity. `a % b` has the sign of `a`.
 - `a + b` also joins two strings, and `< <= > >=` also order two strings by bytes.
-- `& | ^ << >> ~` round their operands down to 32 bit integers.
+- `& | ^ << >> ~` work on 32 bit integers. An operand is a whole number from -2147483648 to
+  4294967295, and a number above 2147483647 stands for the same 32 bits as a negative one, so
+  `4294967295 & 255` is 255 and `~4294967295` is 0. The result is from -2147483648 to
+  2147483647. A shift count is a whole number from 0 to 32. `x << n` drops the bits that leave
+  the top, `x >> n` keeps the sign, and a count of 32 gives 0 for `<<` and 0 or -1 for `>>`.
+  An operand with a fraction or outside its range, NaN and infinity are a fault that names the
+  operator and the value, as in `& needs a whole number from -2147483648 to 4294967295, not
+  3.5`. The check pass finds that fault in a function whose parameters allow such values, so
+  give them a type of bits such as `u32` or `i32`.
 - `x == nil` is `true` when `x` is `nil`, and `a ?? b` is `b` when `a` is `nil` and `a`
   otherwise.
 - `not x` needs a boolean. It takes everything up to the next `and` or `or`, so `not a == b`
@@ -1334,7 +1349,7 @@ run. The limits `--fuel`, `--memory` and `--depth` end a program the same way.
 ```assay
 fn parse_port(text: str) -> int {
     let n = num(text) ?? error("not a number: " + text, "bad_port")
-    when { n != (n | 0) or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
+    when { n % 1 != 0 or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
     return n
 }
 
@@ -1363,10 +1378,10 @@ last lines hold one line for each active call, innermost first.
 A call `parse_port("70000")` outside a `try` ends the program with:
 
 ```text
-port.as:3:57: error: out of range
+port.as:3:55: error: out of range
    │
- 3 │     when { n != (n | 0) or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
-   │                                                         ^
+ 3 │     when { n % 1 != 0 or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
+   │                                                       ^
   in parse_port (port.as:3)
   in top level (port.as:9)
 ```

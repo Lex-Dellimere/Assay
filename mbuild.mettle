@@ -1,4 +1,8 @@
 import "mbuild/api";
+import "std/conv";
+
+const VERSION_FILE: string = import_str "src/version.txt";
+
 
 fn program(name: string) {
   mb_test_cmd("program_{name}", "assay tests/programs/{name}.as");
@@ -33,7 +37,7 @@ fn cli(name: string, cmd: string, status: string, text: string) {
 }
 
 fn cli_tests() {
-  var piped = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay";
+  var piped = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   var down = "fn d(n: num) -> num {{ when {{ n < 1 -> 0, else -> d(n - 1) } }; ";
   cli("eval", "assay -e 'print(6 * 7)'", "0", "42");
   cli(
@@ -215,24 +219,49 @@ fn cli_tests() {
   cli("help", "assay -h", "0", "assay -f [-w] FILE...");
   cli("bad_option", "assay --nope x", "2", "cannot use the option --nope");
   cli("missing_file", "assay tests/none.as", "2", "cannot read tests/none.as");
-  cli("version", "assay -v", "0", "assay 0.4.0");
+  cli("version", "assay -v", "0", "assay {str_trim(VERSION_FILE)}");
   cli("host", "host", "0", "area 42.0\nhello world!");
   cli("hold", "hold", "0", "wrong 0");
   cli("prompt", "sh -c 'printf \"let x = 20\\nx + 1\\n\" | {piped} -i'", "0", "21");
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
   cli("native", "sh -c '{piped} tests/native.as {piped}'", "0", "files ran the same both ways");
+  var probe: string = "\"$MBUILD_ROOT/build/dump_probe\"";
+  var dump: string = "ASSAY_DUMP={probe} {piped} tests/native/loops.as > /dev/null";
+  cli("no_dump", "sh -c '{dump}; test ! -e {probe} && echo no dump file'", "0", "no dump file");
+  var attrs: string = "README.md tests/docs.as src/main.mettle tests/golden/example_bank/stdout";
+  cli("attributes", "sh -c 'git check-attr eol -- {attrs} | grep -c \"eol: lf\"'", "0", "4");
+  var root: string = "\"$MBUILD_ROOT/build\"";
+  var bench: string = "cd {root} && {piped} \"$MBUILD_ROOT/bench/compare.as\"";
+  cli("bench_missing", "sh -c '{bench}'", "1", "build/linux/release/assay is missing");
+  var seen: string = "grep -rlF \"$(cat src/version.txt)\" src mbuild.mettle | wc -l";
+  cli("version_once", "sh -c '{seen}'", "0", "1");
+  cli("bits", "sh -c '{piped} tests/bits.as {piped}'", "0", "ran the same three ways");
+  cli("where_pub", "assay tests/modules/where_user.as", "0", "8 6 200");
+  cli(
+    "where_pub_refused",
+    "assay tests/modules/where_refused.as",
+    "1",
+    "'n' of double must be small, not 40"
+  );
   cli("native_mark", "assay -d bench/fib.as", "0", "native");
   var crc: string = "crc 133 1.75 3 0.30000000000000004 true\ndone 133 and 3.5";
-  var out: string = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/crc";
+  var out: string = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/crc\"";
   var made: string = "{piped} build -o {out} tests/build/crc.as";
   cli("build", "sh -c '{made} && {out}'", "0", crc);
   var ck: string = "{piped} build -o {out}_ck examples/checksum.as && {out}_ck";
   cli("build_checksum", "sh -c '{ck}'", "0", "crc8 of the digits 1 to 9 is 244");
   var rv: string = "{piped} build --target riscv64-linux -o {out}_rv tests/build/crc.as";
   cli("build_riscv", "sh -c '{rv} && qemu-riscv64 {out}_rv'", "0", crc);
+  var bits: string = "{piped} build -o {out}_bits tests/build/bits.as && {out}_bits";
+  cli("build_bits", "sh -c '{bits}'", "0", "254 -2147483393 -1 0\n0 0 -1 -1 -2147483647 2");
+  var bc: string = "{piped} build -o {out}_bc tests/build/bits_count.as && {out}_bc";
+  cli("build_bits_count", "sh -c '{bc}'", "1", "error: << needs a shift count that is a whole");
+  var bf: string = "{piped} build -o {out}_bf tests/build/bits_fraction.as && {out}_bf";
+  cli("build_bits_fraction", "sh -c '{bf}'", "1", "error: & needs a whole number from -2147483648");
   cli("build_plain", "assay build tests/build/plain.as", "1", "the function plain is not fixed");
   cli("format", "sh -c '{piped} tests/format.as {piped}'", "0", "files keep their format");
   cli("format_runs", "assay tests/format/messy.as", "0", "");
+  cli("format_one_line_runs", "assay tests/format/one_line.as", "0", "three\n3\n8\n3\n1");
   cli("format_syntax", "assay -f tests/errors/syntax.as", "1", "syntax.as:3:10: error:");
   var first: string = "{piped} tests/errors/syntax_first.as 2>&1 | grep -c error:";
   cli("syntax_first_only", "sh -c '{first} | sed s/^/errors:/'", "0", "errors:1");
@@ -292,7 +321,7 @@ fn cli_tests() {
 }
 
 fn project() {
-  mb_package("assay", "0.4.0");
+  mb_package("assay", str_trim(VERSION_FILE));
   mb_meta("description", "The Assay scripting language");
   mb_meta("repository", "https://github.com/Lex-Dellimere/Assay");
   mb_import_root("src");
@@ -326,6 +355,7 @@ fn project() {
   program("lists");
   program("coverage");
   program("contracts");
+  program("int_edge");
   program("choice_words");
   program("choices_value");
   program("sizes");
@@ -402,6 +432,7 @@ fn project() {
   example("bank");
 
   formatted("messy");
+  formatted("one_line");
 
   failure("add_nil", "add_nil.as:4:7: error: cannot add nil and number");
   failure("arity", "add takes 2 arguments but got 1");
@@ -452,6 +483,18 @@ fn project() {
   failure("when_missing_many", "step does not answer locked, push");
   failure("when_missing_values", "go does not answer red");
   failure("when_patterns", "this when has 2 subjects, so each arm needs 2 patterns");
+  failure("bit_range", "| needs a whole number from -2147483648 to 4294967295, not 4294967296");
+  failure("bit_fraction", "error: & needs a whole number from -2147483648 to 4294967295, not 3.5");
+  failure("bit_not", "error: ~ needs a whole number from -2147483648 to 4294967295, not 0.5");
+  failure("bit_count", "error: << needs a shift count that is a whole number from 0 to 32, not 33");
+  failure("bit_count_negative", ">> needs a shift count that is a whole number from 0 to 32, not");
+  failure("int_edge_high", "'n' of keep must be int, not 9.223372036854776e18");
+  failure("int_edge_low", "'n' of keep must be int, not -9.223372036854778e18");
+  failure("where_string_text", "pick needs \"{{x}\" == \"1\"");
+  failure("where_string_end", "pick needs x == 1 and \"a\" == \"a\"");
+  failure("gives_string_text", "breaks \"{{r}\" == \"2\" and \"a\" == \"b\"");
+  failure("where_char_hex", "pick needs 0xFF == x and x == 'a'");
+  failure("one_line_let", "one_line_let.as:3:10: error: expected a line break or ';' after this");
   failure("where_unmet", "where_unmet.as:4:11: error: clamp needs lo <= hi");
   failure("gives_broken", "the result of bump breaks r > n");
   failure("where_values", "where_values.as:4:11: error: within needs lo <= x and x <= hi");
