@@ -11,10 +11,10 @@ import "../runtime/value";
 import "../runtime/wire";
 import "../common/vec";
 
-const PROPS: string[8] = [
-  "size", "min_size", "fields", "encode", "decode", "decode_at", "wrap", "#type"
+const PROPS: string[9] = [
+  "size", "min_size", "fields", "encode", "decode", "decode_at", "wrap", "name", "#type"
 ];
-const PROP_TYPE: int32 = 7;
+const PROP_TYPE: int32 = 8;
 
 fn show_text(h: Heap*, v: Value) -> string {
   var out: Vec<uint8>;
@@ -213,6 +213,46 @@ fn describe_wrap(c: NativeCall*) -> bool {
   return true;
 }
 
+fn alternative_at(c: NativeCall*, t: TypeDef, v: Value) -> int32 {
+  var p: Program* = c->prog;
+  var record: int32 = record_of(c->heap, v);
+  for k in 0..t.alt_count {
+    var alt: Alternative = p->alternatives.data[t.alts + k];
+    if (alt.value && record > 0 && alt.record == record - 1) {
+      return k;
+    }
+    var word: bool = !alt.value && alt.text >= 0 && is_str(v);
+    if (word && str_view(c->heap, v) == p->strings.text(alt.text)) {
+      return k;
+    }
+    if (!alt.value && alt.text < 0 && is_num(v) && as_num(v) == alt.number) {
+      return k;
+    }
+  }
+  return -1;
+}
+
+fn describe_name(c: NativeCall*) -> bool {
+  var index: int32 = type_of_self(c);
+  if (c->argc != 1 || index < 0) {
+    return bad(c, "call it on a choice, as in kind.name(3)");
+  }
+  var d: TypeDef = c->prog->types.data[index];
+  var name: string = c->prog->names.text(d.name);
+  c->plain = true;
+  if (d.alt_count == 0) {
+    return bad(c, "{name}.name: {name} is not a choice");
+  }
+  var k: int32 = alternative_at(c, d, c->args[0]);
+  if (k < 0) {
+    var shown: string = show_text(c->heap, c->args[0]);
+    return refuse(c, "range", "{name}.name: {shown} is not an alternative of {name}");
+  }
+  c->plain = false;
+  c->out = str_new_text(c->heap, c->prog->names.text(c->prog->alternatives.data[d.alts + k].name));
+  return true;
+}
+
 fn raw_encode(c: NativeCall*) -> bool {
   return encode_value(c, (int32)as_num(c->args[0]), c->args[1]);
 }
@@ -231,6 +271,7 @@ export fn natives_describe(p: Program*) {
   member_fn(p, "#decode_at", &raw_decode_at);
   member_fn(p, "#type_decode_at", &describe_decode_at);
   member_fn(p, "#type_wrap", &describe_wrap);
+  member_fn(p, "#type_name", &describe_name);
 }
 
 fn field_names(p: Program*, h: Heap*, t: TypeDef) -> Value {
@@ -274,6 +315,7 @@ export fn describe_value(
   props[4] = if (is_nil(decode)) { member_value(p, "#type_decode") } else { decode };
   props[5] = if (is_nil(decode_at)) { member_value(p, "#type_decode_at") } else { decode_at };
   props[6] = member_value(p, "#type_wrap");
+  props[7] = member_value(p, "#type_name");
   props[PROP_TYPE] = v_num((float64)index);
   for i in 0..PROPS.length {
     shape = shape_extend(&p->shapes, shape, p->names.intern(PROPS[i]));

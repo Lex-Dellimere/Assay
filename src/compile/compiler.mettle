@@ -1120,6 +1120,9 @@ fn is_pattern(c: Compiler*, id: int32) -> bool {
     case Unary(u): {
       return u.op == UnOp.UnNeg && is_number_literal(c, u.inner);
     }
+    case Call(call): {
+      return alt_pattern(c->ast, id);
+    }
     default: {
       return false;
     }
@@ -1651,7 +1654,7 @@ fn compile_def(c: Compiler*, id: int32, bindings: Span) {
       fs->locals.data[li].ready = early;
       var own: bool = c->module < 0 || c->module >= c->prog->builtin_count;
       var shown: bool = name_text(c, b.name)[0] != '#';
-      var tried: bool = shown && b.constant && b.timing != BIND_MACRO;
+      var tried: bool = shown && b.constant && b.timing != BIND_MACRO && !b.alt;
       if (own && tried && is_function(c, b.init)) {
         c->prog->checked.push({ slot: slot, unit: c->unit, at: at });
         c->owner = c->prog->checked.len - 1;

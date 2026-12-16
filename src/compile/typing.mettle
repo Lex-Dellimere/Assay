@@ -126,11 +126,40 @@ fn name_fault(t: Typing*, name: int32) -> string {
   return "";
 }
 
+fn value_test(t: Typing*, node: TypeNode*) {
+  for k in 0..node->alts.count {
+    var alt: AltNode = t->ast->alts.data[node->alts.first + k];
+    if (alt.record < 0 || t->ast->types.data[alt.record].index < 0) {
+      continue;
+    }
+    var at: int32 = place(alt.line, alt.col);
+    var it: int32 = node_at(t, Node.Name(t->it), at);
+    var ref: int32 = type_ref(t->ast->types.data[alt.record].index, false);
+    var fits: int32 = node_at(t, Node.Fits({ value: it, ref: ref }), at);
+    var either: BinaryNode = { op: BinOp.OpOr, lhs: node->test, rhs: fits };
+    node->test = if (node->test < 0) { fits } else { node_at(t, Node.Binary(either), at) };
+  }
+}
+
+// the record of an alternative is as public as its choice
+fn share_pub(t: Typing*) {
+  for i in 0..t->ast->types.len {
+    var node: TypeNode = t->ast->types.data[i];
+    for k in 0..node.alts.count {
+      var alt: AltNode = t->ast->alts.data[node.alts.first + k];
+      if (alt.record >= 0) {
+        t->ast->types.data[alt.record].pub = node.pub;
+      }
+    }
+  }
+}
+
 fn declare_types(t: Typing*) {
+  share_pub(t);
   for i in 0..t->ast->types.len {
     var node: TypeNode* = &t->ast->types.data[i];
     var at: int32 = place(node->line, node->col);
-    var fault: string = name_fault(t, node->name);
+    var fault: string = if (node->hidden) { "" } else { name_fault(t, node->name) };
     node->index = -1;
     if (fault.length > 0) {
       complain(t, at, fault);
@@ -146,9 +175,14 @@ fn declare_types(t: Typing*) {
       t->prog->types.data[node->index].pub = node->pub;
     } else {
       var form: int32 = if (node->guard < 0) { TYPE_RECORD } else { TYPE_NAMED };
+      value_test(t, node);
       node->index = add_type(t, form, node->name, at, node->test);
       t->prog->types.data[node->index].pub = node->pub;
       t->prog->types.data[node->index].once = node->once;
+      if (node->hidden) {
+        t->prog->types.data[node->index].alt = true;
+        t->prog->types.data[node->index].layout = LAYOUT_NONE;
+      }
     }
   }
 }
@@ -270,7 +304,8 @@ fn define_record(t: Typing*, node: TypeNode) {
   d->count = node.fields.count;
   d->shape = shape_direct(&prog->shapes, keys.data, node.fields.count);
   prog->shapes.shapes.data[d->shape].record = node.index + 1;
-  prog->shapes.shapes.data[d->shape].name = node.name;
+  prog->shapes.shapes.data[d->shape].name = if (node.hidden) { node.owner } else { node.name };
+  prog->shapes.shapes.data[d->shape].value = node.hidden;
 }
 
 fn has_name(keys: int32*, count: int32, name: int32) -> bool {
@@ -338,6 +373,9 @@ fn fault_text(t: Typing*, fault: LayoutFault) -> string {
 // no other record.
 fn define_layouts(t: Typing*) {
   for i in t->own..t->prog->types.len {
+    if (t->prog->types.data[i].alt) {
+      continue;
+    }
     var fault: LayoutFault;
     fault.kind = FAULT_NONE;
     fault.field = -1;
@@ -355,8 +393,16 @@ fn alternative_of(t: Typing*, alt: AltNode) -> Alternative {
     name: alt.name,
     text: -1,
     number: 0.0,
-    at: place(alt.line, alt.col)
+    at: place(alt.line, alt.col),
+    record: -1,
+    value: alt.guard >= 0
   };
+  if (alt.record >= 0) {
+    made.record = t->ast->types.data[alt.record].index;
+  }
+  if (alt.value < 0) {
+    return made;
+  }
   match (t->ast->nodes.data[alt.value]) {
     case IntLit(n): {
       made.number = (float64)n;
@@ -435,6 +481,190 @@ fn check_alternatives(t: Typing*) {
           var msg: string = "the alternative {who} holds {shown}, which {held} cannot hold";
           complain(t, place(alt.line, alt.col), msg);
         }
+      }
+    }
+  }
+}
+
+// the alternative a pattern names as name(arg) or space.name(arg)
+struct AltCall {
+  space: int32;
+  name: int32;
+  arg: int32;
+  at: int32;
+  len: int32;
+}
+
+fn node_place(t: Typing*, id: int32) -> int32 {
+  return place(t->ast->lines.data[id], t->ast->cols.data[id]);
+}
+
+fn call_width(t: Typing*, call: CallNode, at: int32) -> int32 {
+  if (call.source < 0 || call.source >= t->ast->sources.len) {
+    return 1;
+  }
+  var text: string = source_line(t->ast->sources.data[call.source], place_line(at));
+  var from: int64 = (int64)place_col(at) - 1;
+  var stop: int64 = from;
+  while (stop < text.length && text[stop] != ')') {
+    stop = stop + 1;
+  }
+  return if (stop >= text.length) { 1 } else { (int32)(stop - from + 1) };
+}
+
+fn alt_call_of(t: Typing*, id: int32, out: AltCall*) -> bool {
+  if (!alt_pattern(t->ast, id)) {
+    return false;
+  }
+  match (t->ast->nodes.data[id]) {
+    case Call(call): {
+      out->arg = t->ast->links.data[call.args.first];
+      out->space = -1;
+      out->at = node_place(t, call.callee);
+      match (t->ast->nodes.data[call.callee]) {
+        case Name(name): {
+          out->name = name;
+        }
+        case Qual(m): {
+          out->name = m.name;
+          out->at = node_place(t, m.target);
+          match (t->ast->nodes.data[m.target]) {
+            case Name(space): {
+              out->space = space;
+            }
+            default: { }
+          }
+        }
+        default: { }
+      }
+      out->len = call_width(t, call, out->at);
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+fn alt_record(t: Typing*, call: AltCall) -> int32 {
+  var name: int32 = hidden(t, "{text_of(t, call.name)}#");
+  if (call.space < 0) {
+    return find_type(t->prog, t->first, name);
+  }
+  var module: int32 = space_find(t->prog, t->unit, call.space);
+  return if (module >= 0) { space_type(t->prog, module, name) } else { -1 };
+}
+
+fn name_of_node(t: Typing*, id: int32) -> int32 {
+  match (t->ast->nodes.data[id]) {
+    case Name(name): {
+      return name;
+    }
+    default: {
+      return -1;
+    }
+  }
+}
+
+// a name in the pattern becomes a let of the value that lets collects
+fn alt_test(t: Typing*, call: AltCall, subject: int32, lets: Vec<int32>*) -> int32 {
+  var record: int32 = alt_record(t, call);
+  var at: int32 = call.at;
+  if (record < 0 || !t->prog->types.data[record].alt) {
+    var who: string = text_of(t, call.name);
+    t->errors.push({ at: at, len: call.len, msg: "'{who}' is not an alternative with a value" });
+    return node_at(t, Node.TrueLit, at);
+  }
+  var value: int32 = node_at(t, Node.Name(subject), at);
+  var fits: int32 = node_at(t, Node.Fits({ value: value, ref: type_ref(record, false) }), at);
+  var bound: int32 = name_of_node(t, call.arg);
+  if (bound >= 0 && text_of(t, bound) != "any") {
+    var arg_at: int32 = node_place(t, call.arg);
+    var read: MemberNode = { target: node_at(t, Node.Name(subject), arg_at), name: call.name };
+    var b: BindingNode;
+    b.name = bound;
+    b.pattern = call.arg;
+    b.init = node_at(t, Node.Member(read), arg_at);
+    b.line = place_line(arg_at);
+    b.col = place_col(arg_at);
+    b.constant = true;
+    var span: Span = { first: t->ast->bindings.push(b), count: 1 };
+    lets->push(node_at(t, Node.Def(span), arg_at));
+  }
+  return fits;
+}
+
+// the arm tests the subject against the hidden record and its body starts with the lets
+fn alt_arm(t: Typing*, cn: CondNode, ai: int32) {
+  var arm: ArmNode = t->ast->arms.data[ai];
+  var check: int32 = -1;
+  var lets: Vec<int32>;
+  for k in 0..cn.subjects.count {
+    var pat: int32 = t->ast->links.data[arm.pats.first + k];
+    if (pat < 0) {
+      continue;
+    }
+    var subject: int32 = name_of_node(t, t->ast->links.data[cn.subjects.first + k]);
+    var at: int32 = node_place(t, pat);
+    var test: int32 = -1;
+    var call: AltCall;
+    if (alt_call_of(t, pat, &call)) {
+      test = alt_test(t, call, subject, &lets);
+    } else {
+      var same: BinaryNode = { op: BinOp.OpEq, lhs: node_at(t, Node.Name(subject), at), rhs: pat };
+      test = node_at(t, Node.Binary(same), at);
+    }
+    var both: BinaryNode = { op: BinOp.OpAnd, lhs: check, rhs: test };
+    check = if (check < 0) { test } else { node_at(t, Node.Binary(both), at) };
+  }
+  t->ast->arms.data[ai].check = check;
+  if (lets.len > 0) {
+    lets.push(arm.body);
+    var items: Span = t->ast->link(&lets);
+    t->ast->arms.data[ai].body = node_at(t, Node.Block(items), node_place(t, arm.body));
+  }
+  lets.release();
+}
+
+fn has_alt_pattern(t: Typing*, cn: CondNode, arm: ArmNode) -> bool {
+  for k in 0..cn.subjects.count {
+    var pat: int32 = t->ast->links.data[arm.pats.first + k];
+    if (pat >= 0 && alt_pattern(t->ast, pat)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn rewrite_whens(t: Typing*) {
+  var count: int32 = t->ast->nodes.len;
+  for id in 0..count {
+    match (t->ast->nodes.data[id]) {
+      case Cond(cn): {
+        for i in 0..cn.arms.count {
+          var arm: ArmNode = t->ast->arms.data[cn.arms.first + i];
+          if (cn.subjects.count > 0 && has_alt_pattern(t, cn, arm)) {
+            alt_arm(t, cn, cn.arms.first + i);
+          }
+        }
+      }
+      default: { }
+    }
+  }
+}
+
+fn check_values(t: Typing*) {
+  for i in 0..t->ast->types.len {
+    var node: TypeNode = t->ast->types.data[i];
+    for k in 0..node.alts.count {
+      var alt: AltNode = t->ast->alts.data[node.alts.first + k];
+      if (alt.guard < 0) {
+        continue;
+      }
+      var ref: int32 = t->ast->guards.data[alt.guard].ref;
+      if (is_type(ref) && t->prog->types.data[type_at(ref)].once) {
+        var msg: string = "the value of {text_of(t, alt.name)} cannot be a once type";
+        t->errors.push({ at: place(alt.line, alt.col), len: alt.len, msg: msg });
       }
     }
   }
@@ -1023,14 +1253,48 @@ fn make_methods(t: Typing*, roots: Vec<int32>*) {
   }
 }
 
-// The constant of each alternative of a choice.
+// the parameter of the type of the value tests the argument before the record holds it
+fn constructor(t: Typing*, alt: AltNode) -> int32 {
+  var g: GuardNode = t->ast->guards.data[alt.guard];
+  var at: int32 = place(g.line, g.col);
+  var record: int32 = t->ast->types.data[alt.record].index;
+  if (record < 0) {
+    return node_at(t, Node.NilLit, at);
+  }
+  var param: int32 = hidden(t, "value");
+  var fun: FunNode = one_param(t, at, param, alt.guard);
+  var named: GuardNode = g;
+  named.kind = GUARD_USER;
+  named.space = -1;
+  named.name = t->ast->types.data[alt.record].name;
+  named.ref = type_ref(record, false);
+  named.size = -1;
+  named.elem = -1;
+  named.value = -1;
+  named.or_nil = false;
+  var field: FieldNode = {
+    name: alt.name,
+    value: node_at(t, Node.Name(param), at),
+    line: g.line,
+    col: g.col
+  };
+  var lit: RecordNode;
+  lit.guard = t->ast->guards.push(named);
+  lit.fields = { first: t->ast->fields.push(field), count: 1 };
+  fun.body = node_at(t, Node.RecordLit(lit), at);
+  return node_at(t, Node.FunLit(fun), place(alt.line, alt.col));
+}
+
 fn make_alternatives(t: Typing*, roots: Vec<int32>*) {
   for i in 0..t->ast->types.len {
     var node: TypeNode = t->ast->types.data[i];
     for k in node.alts.first..node.alts.first + node.alts.count {
       var alt: AltNode = t->ast->alts.data[k];
-      var made: int32 = define_value(t, place(alt.line, alt.col), alt.name, alt.value);
-      t->ast->bindings.data[t->ast->bindings.len - 1].pub = node.pub;
+      var init: int32 = if (alt.guard >= 0) { constructor(t, alt) } else { alt.value };
+      var made: int32 = define_value(t, place(alt.line, alt.col), alt.name, init);
+      var b: BindingNode* = &t->ast->bindings.data[t->ast->bindings.len - 1];
+      b->pub = node.pub;
+      b->alt = alt.guard >= 0;
       roots->push(made);
     }
   }
@@ -1121,6 +1385,8 @@ export fn resolve_types(
   }
   define_types(t);
   check_alternatives(t);
+  check_values(t);
+  rewrite_whens(t);
   define_sizes(t);
   settle(t);
   check_items(t);

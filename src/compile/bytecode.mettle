@@ -108,6 +108,8 @@ export struct TypeDef {
   steady: bool;
   pub: bool;
   once: bool;
+  // set for the record that holds the value of an alternative
+  alt: bool;
 }
 
 // An alternative of a choice: its name, the string it holds as `text` or -1, its number and
@@ -117,6 +119,9 @@ export struct Alternative {
   text: int32;
   number: float64;
   at: int32;
+  // the type of the record that holds its value, or -1
+  record: int32;
+  value: bool;
 }
 
 export const LAYOUT_NONE: int32 = -1;

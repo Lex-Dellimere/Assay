@@ -491,6 +491,9 @@ struct Infer {
   var len: int32 = (int32)s->prog->names.text(param.name).length;
   var g: GuardNode = s->ast->guard(param.guard);
   var text: string = source_line(s->ast->sources.data[0], param.line);
+  if (g.line == param.line && g.col == param.col) {
+    len = (int32)asked.length;
+  }
   var written: bool = g.line == param.line && g.col > param.col;
   written = written && (int64)(g.col - 1) + asked.length <= text.length;
   if (written && str_slice(text, (int64)(g.col - 1), asked.length) == asked) {

@@ -327,6 +327,7 @@ fn project() {
   program("coverage");
   program("contracts");
   program("choice_words");
+  program("choices_value");
   program("sizes");
   program("errors");
   program("files");
@@ -467,6 +468,41 @@ fn project() {
   failure("choice_as", "expected 'as' and the type that holds the alternatives");
   failure("choice_range", "the alternative a holds 2147483648, which i32 cannot hold");
   failure("choice_where", "the alternative a holds 20, which small cannot hold");
+  failure(
+    "choice_value_numbers",
+    "choice_value_numbers.as:3:15: error: the choice parsed has alternatives with a value, "
+      + "so it has no numbers"
+  );
+  failure(
+    "choice_value_as",
+    "choice_value_as.as:3:15: error: the choice parsed has alternatives with a value, "
+      + "so it has no numbers"
+  );
+  failure(
+    "choice_value_once",
+    "choice_value_once.as:4:15: error: the value of ok cannot be a once type"
+  );
+  failure(
+    "choice_value_nested",
+    "choice_value_nested.as:7:9: error: a value in a pattern is a name or any"
+  );
+  failure(
+    "choice_value_missing",
+    "choice_value_missing.as:6:5: error: width does not answer bad(any)"
+  );
+  failure("choice_value_unused", "choice_value_unused.as:7:12: error: 'n' is never used");
+  failure(
+    "choice_value_kind",
+    "choice_value_kind.as:5:10: error: 'value' of ok must be int, not \"text\""
+  );
+  failure(
+    "choice_value_plain",
+    "choice_value_plain.as:7:9: error: 'empty' is not an alternative with a value"
+  );
+  failure(
+    "choice_value_check",
+    "----- the check pass called first(bad(\"\"))"
+  );
   failure("size_record", "the test of frame does not hold for");
   failure("size_unknown", "'lenght' is not a field before the one that this size is for");
   failure("size_later", "'length' is not a field before the one that this size is for");

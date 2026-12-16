@@ -13,7 +13,8 @@ These names are visible in every file. No definition may reuse them.
   reads a decimal with an optional sign, fraction and exponent, `0x` hex and `0b` binary, and
   it ignores white space around the number.
 - `type(x)` returns `"number"`, `"string"`, `"boolean"`, `"nil"`, `"array"`, `"map"`,
-  `"record"`, `"task"`, `"channel"`, `"pointer"` or `"function"`.
+  `"record"`, `"task"`, `"channel"`, `"pointer"` or `"function"`. A value of an alternative that
+  carries a value gives the name of its choice.
 - `error(message, data)` raises a failure with a message and any value as its data. `data` may
   be left out. `error(e)` raises a caught failure `e` again with its first place and trace.
 - `channel(capacity)` makes a channel that tasks send values through. See

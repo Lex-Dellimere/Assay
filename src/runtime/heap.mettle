@@ -477,7 +477,14 @@ export fn is_shared(kind: int32) -> bool {
 }
 
 export fn type_of(h: Heap*, v: Value) -> string {
-  return if (is_obj(v)) { OBJECT_KINDS[h->objs.data[id_of(v)].kind] } else { type_name(v) };
+  if (!is_obj(v)) {
+    return type_name(v);
+  }
+  var o = &h->objs.data[id_of(v)];
+  if (o->kind == KIND_PLAIN && o->proto < 0 && h->shapes->shapes.data[o->shape].value) {
+    return h->names->text(h->shapes->shapes.data[o->shape].name);
+  }
+  return OBJECT_KINDS[o->kind];
 }
 
 // The record of a task or channel value, or null for any other value.

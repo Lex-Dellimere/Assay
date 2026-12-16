@@ -107,6 +107,15 @@ fn show_items(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
 fn show_record(h: Heap*, v: Value, out: Vec<uint8>*, depth: int32) {
   var o = &h->objs.data[id_of(v)];
   var shape = &h->shapes->shapes.data[o->shape];
+  if (shape->value) {
+    text_add(out, h->names->text(shape->keys[0]));
+    text_add(out, if (depth >= SHOW_DEPTH || out->len > SHOW_BYTES) { "(...)" } else { "(" });
+    if (depth < SHOW_DEPTH && out->len <= SHOW_BYTES) {
+      show_into(h, o->props[0], out, depth + 1);
+      text_add(out, ")");
+    }
+    return;
+  }
   text_add(out, h->names->text(shape->name));
   if (depth >= SHOW_DEPTH || out->len > SHOW_BYTES) {
     text_add(out, " {{...}");

@@ -63,7 +63,7 @@ type      = "num" | "int" | "str" | "bool" | "array" | "map" | "record" | "fn" |
 typedef   = ["pub"] "type" name "=" body
 body      = choice | bits | (type | record) ["where" test] ["once"]
 choice    = alt {"|" alt} ["as" type]
-alt       = name [":" number]
+alt       = name [":" number] | name "(" type ")"
 bits      = "bits(" n ")" ("unsigned" | "signed" | "ieee")
 record    = "{" field {"," field} "}" ["big" | "little"]
 field     = name ":" (type | "bytes(" size ")" | "[" type ";" size "]")
@@ -92,8 +92,10 @@ param     = name ":" type ["=" value]
 - `where` after a function's result type is a precondition, and `gives r: test` is a
   postcondition on the result `r`.
 - A choice is a closed set of constants. A plain alternative holds its own name as a string,
-  and `as u8` gives each alternative a number and a byte layout. A `when` over choices and
-  booleans with no `else` must answer every combination.
+  and `as u8` gives each alternative a number and a byte layout. An alternative such as
+  `ok(packet)` carries a value that `ok(p)` binds in a `when`, and `T.name(v)` gives the name of
+  the alternative that `v` is. A `when` over choices and booleans with no `else` must answer
+  every combination.
 - `once` makes a type linear. Each value that a call or a record literal makes and a `let`
   names must go to exactly one parameter of that type, or be returned as that type, on every
   path through its block. The parameter that takes the value is where it ends.

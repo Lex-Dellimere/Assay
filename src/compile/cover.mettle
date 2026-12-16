@@ -25,7 +25,8 @@ fn value_text(p: Program*, ref: int32, k: int32) -> string {
     return if (k == 0) { "false" } else { "true" };
   }
   var d: TypeDef = p->types.data[type_at(ref)];
-  return p->names.text(p->alternatives.data[d.alts + k].name);
+  var alt: Alternative = p->alternatives.data[d.alts + k];
+  return if (alt.value) { "{p->names.text(alt.name)}(any)" } else { p->names.text(alt.name) };
 }
 
 // The alternative of the choice `ref` that `match` says, or NOTHING.
@@ -33,9 +34,10 @@ fn find_alternative(p: Program*, ref: int32, name: int32, text: int32, number: f
   var d: TypeDef = p->types.data[type_at(ref)];
   for k in 0..d.alt_count {
     var alt: Alternative = p->alternatives.data[d.alts + k];
-    var named: bool = name >= 0 && alt.name == name;
+    var named: bool = name >= 0 && alt.name == name && !alt.value;
     var worded: bool = text >= 0 && alt.text == text;
-    var counted: bool = name < 0 && text < 0 && alt.text < 0 && alt.number == number;
+    var counted: bool = name < 0 && text < 0 && alt.text < 0 && !alt.value
+      && alt.number == number;
     if (named || worded || counted) {
       return k;
     }
@@ -96,6 +98,27 @@ fn find_alternative_or(p: Program*, ref: int32, name: int32) -> int32 {
   return if (k == NOTHING) { UNKNOWN } else { k };
 }
 
+fn value_pattern(a: Ast*, p: Program*, ref: int32, call: CallNode) -> int32 {
+  var name: int32 = -1;
+  match (a->nodes.data[call.callee]) {
+    case Name(n): {
+      name = n;
+    }
+    case Qual(m): {
+      name = m.name;
+    }
+    default: { }
+  }
+  var d: TypeDef = p->types.data[type_at(ref)];
+  for k in 0..d.alt_count {
+    var alt: Alternative = p->alternatives.data[d.alts + k];
+    if (alt.value && alt.name == name) {
+      return k;
+    }
+  }
+  return UNKNOWN;
+}
+
 fn choice_pattern(a: Ast*, p: Program*, ref: int32, id: int32) -> int32 {
   var number = 0.0;
   if (signed_number(a, id, &number)) {
@@ -107,6 +130,9 @@ fn choice_pattern(a: Ast*, p: Program*, ref: int32, id: int32) -> int32 {
     }
     case StrLit(text): {
       return find_alternative(p, ref, -1, text, 0.0);
+    }
+    case Call(call): {
+      return if (alt_pattern(a, id)) { value_pattern(a, p, ref, call) } else { UNKNOWN };
     }
     default: {
       return UNKNOWN;

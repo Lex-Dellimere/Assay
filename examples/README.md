@@ -17,7 +17,7 @@ Run one with `assay examples/NAME.as`. What each prints is in
 
 ## Data on the wire
 
-- [packet.as](packet.as) describes a game packet once and gets its encode and decode.
+- [packet.as](packet.as) describes a game packet once and parses its bytes into a choice.
 - [register.as](register.as) reads and writes a status register made of bit fields.
 - [session.as](session.as) reads frames off the wire and moves a connection through its states.
 - [frame.as](frame.as) reads three frames from one string, each with a body sized by its header

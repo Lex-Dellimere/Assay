@@ -8,6 +8,8 @@ export struct Shape {
   count: int32;
   record: int32;
   name: int32;
+  // set for the shape of the value of an alternative, whose one key is its name
+  value: bool;
 }
 
 struct Edge {
@@ -55,7 +57,14 @@ export fn shape_extend(s: Shapes*, from: int32, key: int32) -> int32 {
     keys[i] = parent.keys[i];
   }
   keys[parent.count] = key;
-  var id = s->shapes.push({ keys: keys.data, count: parent.count + 1, record: 0, name: 0 });
+  var made: Shape = {
+    keys: keys.data,
+    count: parent.count + 1,
+    record: 0,
+    name: 0,
+    value: false
+  };
+  var id = s->shapes.push(made);
   s->edges.push({ from: from, key: key, to: id });
   return id;
 }
@@ -67,5 +76,6 @@ export fn shape_direct(s: Shapes*, keys: int32*, count: int32) -> int32 {
   made.count = count;
   made.record = 0;
   made.name = 0;
+  made.value = false;
   return s->shapes.push(made);
 }

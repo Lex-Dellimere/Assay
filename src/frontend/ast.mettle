@@ -117,6 +117,7 @@ export struct FunNode {
 // `index` is its entry in the types of the program, or -1 before it has one. A choice has
 // the alternatives `alts` of `Ast.alts`, and the test that its value is one of them.
 // bits is the width of a type made of bits or 0 and reading says how its bits read
+// a hidden type is the record that holds the value of an alternative and owner is its choice
 export struct TypeNode {
   name: int32;
   guard: int32;
@@ -130,7 +131,9 @@ export struct TypeNode {
   pub: bool;
   bits: int32;
   reading: int32;
+  owner: int32;
   once: bool;
+  hidden: bool;
 }
 
 export const READ_UNSIGNED: int32 = 0;
@@ -144,11 +147,16 @@ export struct UseNode {
 }
 
 // An alternative of a choice: its name and the node of its value.
+// one with a value has the guard of its value and its record in Ast.types and no node
+// len is the width of its text
 export struct AltNode {
   name: int32;
   value: int32;
   line: int32;
   col: int32;
+  len: int32;
+  guard: int32;
+  record: int32;
 }
 
 // True or false: whether the value of a node is of the type `ref`, tests of `where` aside.
@@ -206,7 +214,8 @@ export struct TryNode {
 
 // `pattern` is the Name node of the name to define, or a Pattern node, and then `name` is -1.
 // `open` is set for a value whose kind the kind pass cannot tell from its node. `named` is
-// set for the constant that `fn name` defines.
+// set for the constant that `fn name` defines. alt is set for the function that makes the
+// value of an alternative
 export struct BindingNode {
   name: int32;
   pattern: int32;
@@ -219,6 +228,7 @@ export struct BindingNode {
   pub: bool;
   timing: int32;
   fixed: bool;
+  alt: bool;
 }
 
 // when the value of a let is made  at its line or once at load or at its first read
@@ -331,4 +341,29 @@ export fn ast_new(names: Interner*, strings: Interner*) -> Ast {
   a.names = names;
   a.strings = strings;
   return a;
+}
+
+// a pattern of a when names an alternative with a value as name(x) or file.name(x)
+export fn alt_pattern(ast: Ast*, id: int32) -> bool {
+  match (ast->nodes.data[id]) {
+    case Call(call): {
+      if (call.args.count != 1) {
+        return false;
+      }
+      match (ast->nodes.data[call.callee]) {
+        case Name(name): {
+          return true;
+        }
+        case Qual(m): {
+          return true;
+        }
+        default: {
+          return false;
+        }
+      }
+    }
+    default: {
+      return false;
+    }
+  }
 }

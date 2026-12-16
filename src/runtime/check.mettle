@@ -392,11 +392,15 @@ fn is_small(ck: Checker*, t: TypeDef, index: int32, v: Value) -> bool {
   return t.test < 0 || passes(ck, t.test, v);
 }
 
-// Adds to `out` the value of each alternative of a choice.
-fn alternative_values(ck: Checker*, t: TypeDef, out: int32) {
+// an alternative with a value gives one value for each small value of its type
+fn alternative_values(ck: Checker*, t: TypeDef, out: int32, depth: int32) {
   var p: Program* = ck->vm->prog;
   for k in 0..t.alt_count {
     var alt: Alternative = p->alternatives.data[t.alts + k];
+    if (alt.value) {
+      candidates(ck, type_ref(alt.record, false), out, depth + 1);
+      continue;
+    }
     var v: Value = if (alt.text >= 0) {
       text_value(&ck->vm->heap, p->strings.text(alt.text))
     } else {
@@ -411,7 +415,7 @@ fn narrowed(ck: Checker*, index: int32, out: int32, depth: int32) -> bool {
   var h = &ck->vm->heap;
   var t: TypeDef = ck->vm->prog->types.data[index];
   if (t.alt_count > 0) {
-    alternative_values(ck, t, out);
+    alternative_values(ck, t, out, depth);
     return true;
   }
   var base: int32 = new_array(h, 0);

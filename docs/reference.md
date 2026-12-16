@@ -518,7 +518,8 @@ flowchart TB
   of `T`. Those of `[K: V]` are the empty map and the maps of one and of two keys, each with
   a small value of `V`.
 - The small values of a record type are the combinations of the small values of its fields,
-  up to 240 spread evenly. Those of a choice are its alternatives. A named type takes the
+  up to 240 spread evenly. Those of a choice are its alternatives, and an alternative with a
+  value gives one value for each small value of its type. A named type takes the
   small values of its type and keeps those its test gives `true` for. The small values of an
   integer type with a layout also hold the least and the greatest number of its range.
 - Each number that a function writes in its body joins the small values of its `int` and
@@ -807,6 +808,132 @@ alternative, so the decode fails and `catch` gives its data, `range`.
 - The items of an array with a size, as in `[T; n]`, cannot have a type with a test of its
   own, so a choice is not such an item type.
 
+The name of a choice is a value with the function `name`, which gives the name of the
+alternative that a value is.
+
+```assay
+type kind = ping: 1 | pong: 2 | data: 3 as u8
+
+print(kind.name(3), kind.name(1))
+print(try kind.name(7) catch e { e.data })
+```
+
+```output
+data ping
+range
+```
+
+`kind.name(3)` is the string `"data"`, the name of the alternative that holds 3. The second
+`print` asks for the name of 7, which no alternative holds, so `name` fails and `catch` gives
+its data, `range`.
+
+- `T.name(v)` gives the name of the alternative of the choice `T` that `v` is, as a string. For
+  a choice without numbers `v` is the string of an alternative, and for one with numbers it is
+  the number.
+- A value that is no alternative of `T` fails with the data `"range"`. Calling `name` on a type
+  that is no choice is a fault.
+
+An alternative can carry a value. `name(type)` declares it, and `name(v)` makes a value of the
+choice from `v`.
+
+```assay
+type packet = { id: u8, size: u8 } big
+type parsed = ok(packet) | bad(str) | empty
+
+fn show(p: parsed) -> str {
+    when p {
+        ok(x) -> "packet {x.id} of {x.size} bytes"
+        bad(why) -> "bad {why}"
+        empty -> "nothing"
+    }
+}
+
+let made = ok(packet { id: 1, size: 2 })
+print(made, bad("short"), empty)
+print(made == ok(packet { id: 1, size: 2 }), made == bad("short"))
+print(show(made), show(bad("short")), show(empty))
+print(type(made), parsed.name(made), parsed.name(empty))
+```
+
+```output
+ok(packet { id: 1, size: 2 }) bad("short") empty
+true false
+packet 1 of 2 bytes bad short nothing
+parsed ok empty
+```
+
+`ok` and `bad` each carry one value, and `empty` is a constant of the file as it is in any
+choice without numbers. `ok(packet { id: 1, size: 2 })` is a value of `parsed`. The first
+`print` shows the three kinds of value, and the second shows that two values are equal when
+they have the same alternative and equal values. `show` has an arm for each alternative, and
+`ok(x)` binds the value to `x` for the body of its arm. The last `print` shows that `type` gives
+the name of the choice and `name` the name of the alternative.
+
+- `ok` is a function of one parameter. It tests its argument against the type in the
+  parentheses as any call does, and the loader refuses an argument whose kind it can see to be
+  wrong.
+- A value prints as the name of its alternative with the value in parentheses, and the value
+  prints as it does inside an array. Two values are equal when they have the same alternative
+  and equal values.
+- A choice with a value in some alternative has no numbers and no `as`. The value cannot have
+  a `once` type.
+- The pattern `ok(p)` of a `when` matches the alternative `ok` and defines `p` as a `let`
+  of its value for the arm. `ok(any)` matches without defining a name. Only a name or `any`
+  can stand in the parentheses. A name that the arm does not read is an error, as for any `let`.
+- A `when` over choices without an `else` must answer every alternative, and an alternative
+  with a value is written `ok(any)` in the error that names what is missing.
+- An alternative of a `pub` choice from another file is written `file.ok(p)` in a pattern and
+  `file.ok(v)` where it makes a value, as the constants of other files are.
+
+A choice that mixes numbers and values stops before the program runs:
+
+```text
+numbers.as:1:15: error: the choice parsed has alternatives with a value, so it has no numbers
+   │
+ 1 │ type parsed = ok(packet) | bad: 2 as u8
+   │               ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+A `when` that leaves out `bad` stops before it runs, with the missing alternative in the
+form of a pattern:
+
+```text
+answer.as:4:5: error: width does not answer bad(any)
+   │
+ 4 │     when p {
+   │     ^^^^^^
+```
+
+A pattern with more than a name inside the parentheses is an error:
+
+```text
+nested.as:5:9: error: a value in a pattern is a name or any
+   │
+ 5 │         ok(1) -> 1
+   │         ^^^^^
+```
+
+An argument of the wrong kind is refused when the loader can see it:
+
+```text
+refused.as:3:10: error: 'value' of ok must be int, not "text"
+   │
+ 1 │ type parsed = ok(int) | bad(str) | empty
+   │                  --- ok takes int here
+   ┆
+ 3 │ print(ok("text"))
+   │          ^^^^^^
+```
+
+A value of a `once` type cannot be carried:
+
+```text
+once.as:2:15: error: the value of ok cannot be a once type
+   │
+ 2 │ type parsed = ok(packet) | empty
+   │               ^^^^^^^^^^
+```
+
 ## Types that have a layout
 
 `type name = bits(n) reading` defines a type of `n` bits. The reading is `unsigned`, for the
@@ -962,7 +1089,7 @@ again.
 
 ## Descriptions
 
-The name of a type in an expression gives its description, a record with six fields that
+The name of a type in an expression gives its description, a record with eight fields that
 cannot change.
 
 - `T.size` is the number of bytes of the layout, or `nil` for a type without a layout of its
@@ -972,6 +1099,7 @@ cannot change.
 - `T.fields` is an array of the names of the fields of a record. It is empty for other types.
 - `T.wrap(x)` is described under [types that have a layout](#types-that-have-a-layout). It is a
   fault for a type not made of bits.
+- `T.name(v)` is described under [choices](#choices).
 - `T.encode(v)` gives the bytes of `v` as a string. A value that is not of `T` is a fault.
 - `T.decode(text)` gives the value that the bytes in `text` stand for. Text that is not as
   long as the layout says fails with the data `"size"`. A field that breaks its type, including
