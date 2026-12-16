@@ -97,12 +97,6 @@ fn cli_tests() {
   cli("values_gives", "assay tests/errors/gives_values.as", "1", "│   │  │  4");
   cli("values_gives_check", "assay tests/errors/gives_broken.as", "1", "│ │ 10");
   cli("values_check", "assay tests/errors/check_values.as", "1", "│         │   │  │         14");
-  cli(
-    "values_check_all",
-    "assay tests/errors/check_all_values.as",
-    "1",
-    "it failed for a = -1, b = 0"
-  );
   cli("values_check_all_row", "assay tests/errors/check_all_values.as", "1", "│ │ │ │    false");
   cli("fuel", "assay --fuel 1000 -e 'for {{ }'", "1", "out of fuel");
   cli(
@@ -400,7 +394,7 @@ fn project() {
   failure("block_scope", "unknown name 'inner'");
   failure("check_claim", "check_claim.as:4:7: error: this check does not hold");
   failure("check_function", "index 0 is out of range (it is empty)");
-  failure("check_property", "this check does not hold for (0, 1)");
+  failure("check_property", "this check does not hold for a = 0, b = 1");
   failure("condition", "a condition must be true or false, not 3");
   failure("constant", "cannot assign to 'limit': define it with var to change it");
   failure("fault_not_caught", "index 2 is out of range (0 to 1)");
@@ -448,7 +442,7 @@ fn project() {
   failure("check_values", "check_values.as:5:7: error: this check does not hold");
   failure(
     "check_all_values",
-    "check_all_values.as:3:29: error: this check does not hold for (-1, 0)"
+    "check_all_values.as:3:29: error: this check does not hold for a = -1, b = 0"
   );
   failure("where_condition", "a condition must be true or false, not number");
   failure("fn_untyped", "the function 'add' needs a type for its parameter 'a', which may be any");

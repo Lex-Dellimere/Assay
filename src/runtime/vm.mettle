@@ -2301,8 +2301,9 @@ export fn vm_report_called(vm: Vm*, unit: int32, at: int32, len: int32, call: st
   }
   if (len > 0 && vm->error_unit == unit && place_line(at) != line) {
     report_label(&r, place_line(at), place_col(at), len, "the check pass called {call}");
+  } else {
+    report_note(&r, "the check pass called {call} before the program started");
   }
-  report_note(&r, "the check pass called {call} before the program started");
   report_print(&r);
   vm->error_marks.len = 0;
   vm->error_label = 0;

@@ -513,7 +513,7 @@ fn failed_for(ck: Checker*, f: Value, args: Value*, argc: int32) -> string {
     var sep: string = if (i > 0) { ", " } else { "" };
     out = "{out}{sep}{name} = {value_text(ck, args[i])}";
   }
-  return "it failed for {out}";
+  return out;
 }
 
 fn gcd(a: int64, b: int64) -> int64 {
@@ -607,8 +607,8 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
     }
     if (ok && must_hold && !is_true(vm->result)) {
       show_parts(ck, f, &args[0], argc);
-      var msg: string = "this check does not hold for {call_text(ck, f, &args[0], argc)}";
-      complain_parts(ck, unit, at, msg, failed_for(ck, f, &args[0], argc));
+      var msg: string = "this check does not hold for {failed_for(ck, f, &args[0], argc)}";
+      complain_parts(ck, unit, at, msg, "");
       return TRY_RAN;
     }
   }
