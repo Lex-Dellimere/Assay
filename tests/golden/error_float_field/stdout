@@ -1,0 +1,1 @@
+tests/errors/float_field.as:2:20: field ratio is float64, which no script can hold

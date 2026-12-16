@@ -1,0 +1,42 @@
+// the runner's host functions as plain Mettle, so a test script can be built as Mettle too
+import "std/io";
+import "shapes";
+
+fn say(s: string) {
+  println(s);
+}
+
+fn say_int(n: int64) {
+  println("{n}");
+}
+
+fn say_char(c: char) {
+  println("{c}");
+}
+
+fn say_bool(b: bool) {
+  println("{b}");
+}
+
+fn name(n: int64) -> string {
+  return if (n == 1) { "one" } else { "many" };
+}
+
+fn double_sum(xs: uint8[]) -> int64 {
+  var t: int64 = 0;
+  for i in 0..xs.length {
+    t = t + (int64)xs[i] * 2;
+  }
+  return t;
+}
+
+fn main() -> int32 {
+  var p: Pair;
+  var second: Pair;
+  var bytes: uint8[4];
+  pair_new(&p, &second, &bytes[0]);
+  for k in 0..2 {
+    println("result {test(&p)}");
+  }
+  return 0;
+}

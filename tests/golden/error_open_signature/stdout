@@ -1,0 +1,1 @@
+tests/errors/open_signature.as:1:4: test replaces the host's test, so it takes (Pair*) -> int64

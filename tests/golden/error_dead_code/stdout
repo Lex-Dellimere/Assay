@@ -1,0 +1,1 @@
+tests/errors/dead_code.as:3:3: nothing after a return, break or continue runs

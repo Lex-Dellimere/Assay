@@ -1,0 +1,93 @@
+// runs one test script: it calls the script's test function twice and prints each result
+import "std/conv";
+import "std/env";
+import "std/file";
+import "std/io";
+import "std/mem";
+import "assay/bind";
+import "assay/machine";
+import "assay/program";
+import "shapes";
+
+@give fn say(s: string) {
+  println(s);
+}
+
+@give fn say_int(n: int64) {
+  println("{n}");
+}
+
+@give fn say_char(c: char) {
+  println("{c}");
+}
+
+@give fn say_bool(b: bool) {
+  println("{b}");
+}
+
+@give fn name(n: int64) -> string {
+  return if (n == 1) { "one" } else { "many" };
+}
+
+@give fn double_sum(xs: uint8[]) -> int64 {
+  var t: int64 = 0;
+  for i in 0..xs.length {
+    t = t + (int64)xs[i] * 2;
+  }
+  return t;
+}
+
+@open fn test(p: Pair*) -> int64 {
+  return -1;
+}
+
+fn read_all(path: string) -> string {
+  var fd: int64 = file_open(path, FILE_READ);
+  if (fd < 0) {
+    return "";
+  }
+  var cap: int64 = file_size(fd) + 1;
+  var block: uint8* = (uint8*)malloc(cap);
+  var len: int64 = file_read_at(fd, block, cap - 1, 0);
+  file_close(fd);
+  if (len < 0) {
+    len = 0;
+  }
+  return str_from_bytes((cstring)block, len);
+}
+
+fn main() -> int32 {
+  var args: string[4];
+  var n: int32 = env_args(&args[0], 4);
+  if (n < 2) {
+    println("usage: runner FILE");
+    return 2;
+  }
+  var m: Assay = assay_new(4096, 64);
+  assay_give(&m, say__give());
+  assay_give(&m, say_int__give());
+  assay_give(&m, say_char__give());
+  assay_give(&m, say_bool__give());
+  assay_give(&m, name__give());
+  assay_give(&m, double_sum__give());
+  assay_shape(&m, Pair__shape());
+  assay_shape(&m, Inner__shape());
+  assay_open(&m, test__open());
+  assay_fuel(&m, 1000000);
+  if (!assay_load(&m, args[1], read_all(args[1]))) {
+    println(assay_error(&m));
+    return 1;
+  }
+  var p: Pair;
+  var second: Pair;
+  var bytes: uint8[4];
+  pair_new(&p, &second, &bytes[0]);
+  for k in 0..2 {
+    println("result {test(&p)}");
+    if (assay_failures(&m) > 0) {
+      println(assay_error(&m));
+      return 0;
+    }
+  }
+  return 0;
+}

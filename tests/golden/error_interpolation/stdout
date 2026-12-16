@@ -1,0 +1,1 @@
+tests/errors/interpolation.as:2:7: a { in a string is written {{, and the host formats text

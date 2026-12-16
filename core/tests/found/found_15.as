@@ -1,6 +1,0 @@
-# the lowest number a value can hold
-print -4611686018427387904 - ~-4611686018427387904
-low(x) =
-    where x >= -4611686018427387904 and x <= 0
-    x - 4611686018427387903
-print low(-4611686018427387904), low(0)

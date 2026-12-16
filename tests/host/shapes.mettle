@@ -1,0 +1,63 @@
+// the structs and functions every test script sees
+import "std/io";
+import "assay/bind";
+import "assay/program";
+
+@shape export struct Inner {
+  x: int32;
+  y: uint16;
+}
+
+@shape export struct Pair {
+  a: int64;
+  b: int32;
+  c: uint8;
+  d: int16;
+  e: uint32;
+  f: int8;
+  g: uint64;
+  h: uint16;
+  flag: bool;
+  ch: char;
+  name: string;
+  data: uint8[];
+  next: Pair*;
+  inner: Inner;
+  ratio: float64;
+}
+
+export fn pair_new(p: Pair*, second: Pair*, bytes: uint8*) {
+  p.a = 1;
+  p.b = -2;
+  p.c = 200;
+  p.d = -300;
+  p.e = 4000000000;
+  p.f = -5;
+  p.g = 18000000000000000000;
+  p.h = 65000;
+  p.flag = true;
+  p.ch = 'q';
+  p.name = "pair";
+  bytes[0] = 1;
+  bytes[1] = 2;
+  bytes[2] = 3;
+  bytes[3] = 4;
+  var raw: Raw;
+  raw.data = bytes;
+  raw.length = 4;
+  p.data = ((Wrap*)(rawptr)&raw).v;
+  p.next = second;
+  p.inner.x = 7;
+  p.inner.y = 9;
+  second.a = 10;
+  second.name = "second";
+}
+
+struct Raw {
+  data: uint8*;
+  length: int64;
+}
+
+struct Wrap {
+  v: uint8[];
+}

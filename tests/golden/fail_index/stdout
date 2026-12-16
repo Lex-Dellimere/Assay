@@ -1,0 +1,2 @@
+result -1
+tests/fail/index.as:3: index 4 is past the length 4 in test

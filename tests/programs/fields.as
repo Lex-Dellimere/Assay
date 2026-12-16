@@ -1,0 +1,33 @@
+fn test(p: Pair*) -> int64 {
+  say_int(p.a);
+  say_int((int64)p.b);
+  say_int((int64)p.c);
+  say_int((int64)p.d);
+  say_int((int64)p.e);
+  say_int((int64)p.f);
+  say_int((int64)(p.g >> 1));
+  say_int((int64)p.h);
+  say_bool(p.flag);
+  say_char(p.ch);
+  say_int((int64)p.inner.x);
+  say_int((int64)p.inner.y);
+  say_int(p.next.a);
+  say(p.next.name);
+  p.a = p.a + 1;
+  p.b = p.b - 1;
+  p.c = p.c + 100;
+  p.d = p.d * 2;
+  p.e = p.e + 300000000;
+  p.f = p.f - 125;
+  p.h = p.h + 1000;
+  p.flag = !p.flag;
+  p.ch = 'z';
+  p.inner.x = p.inner.x * 3;
+  p.next.a = p.next.a + 5;
+  var q: Pair* = p.next;
+  q.b = 77;
+  say_int((int64)p.next.b);
+  say_bool(p.next == q);
+  say_bool(p != q);
+  return p.a;
+}

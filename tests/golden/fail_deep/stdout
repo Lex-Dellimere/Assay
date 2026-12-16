@@ -1,0 +1,2 @@
+result -1
+tests/fail/deep.as:2: calls nest past the machine's stack in down

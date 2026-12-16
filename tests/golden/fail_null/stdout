@@ -1,0 +1,2 @@
+result -1
+tests/fail/null.as:3: a field read through a null pointer in test

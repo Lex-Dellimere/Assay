@@ -1,6 +1,0 @@
-// Linux system call numbers and the machine name for x86-64.
-export const SYS_STATFS = 137;
-export const SYS_GETEUID = 107;
-export const SYS_SIGACTION = 13;
-export const SYS_SA_RESTORER = 0x04000000;
-export const SYS_ARCH: string = "x86_64";

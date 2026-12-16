@@ -1,0 +1,34 @@
+fn test(p: Pair*) -> int64 {
+  var a: int64 = 7;
+  var b: int64 = -2;
+  say_int(a / b);
+  say_int(a % b);
+  say_int(-a / 2);
+  say_int(-a % 2);
+  say_int(a << 3);
+  say_int(-64 >> 2);
+  say_int(0xff & 0x0f | 0x100 ^ 1);
+  say_int(1 << 2 + 1);
+  var small: int8 = 120;
+  small = small + 10;
+  say_int((int64)small);
+  var u: uint8 = 250;
+  u = u + 10;
+  say_int((int64)u);
+  var w: uint32 = 0;
+  w = w - 1;
+  say_int((int64)w);
+  var big: uint64 = 0xffffffffffffffff;
+  say_int((int64)(big >> 60));
+  say_int((int64)(big / 3));
+  var s: int32 = -1;
+  say_int((int64)((uint32)s >> 28));
+  say_int((int64)(s >> 28));
+  var c: char = 'a';
+  var d: int32 = c - 'a' + 2;
+  say_int((int64)d);
+  say_char((char)(c + 1));
+  say_int((int64)~0b1010);
+  say_int((int64)(int8)300);
+  return a * 100 + 5;
+}

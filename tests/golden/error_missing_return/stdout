@@ -1,0 +1,1 @@
+tests/errors/missing_return.as:5:1: test can reach its end without giving a value

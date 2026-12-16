@@ -1,0 +1,1 @@
+tests/errors/narrowing.as:3:17: this is int64 where int8 belongs; cast it

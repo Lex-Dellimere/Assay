@@ -1,0 +1,1 @@
+tests/errors/break_outside.as:2:3: break and continue belong in a loop

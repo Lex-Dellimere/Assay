@@ -1,0 +1,1 @@
+tests/errors/mixed_sign.as:4:12: the two sides are int64 and uint64; cast one to the other

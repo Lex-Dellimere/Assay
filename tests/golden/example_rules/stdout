@@ -1,7 +1,0 @@
-port 22 is allow
-port 80 is allow
-port 443 is allow
-port 1000 is deny
-port 6050 is log
-port 9000 is deny
-open ports 365

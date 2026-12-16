@@ -1,3 +1,3 @@
-# a name that was never defined is a compile error
-
-print("{total} ")
+fn test(p: Pair*) -> int64 {
+  return missing;
+}
