@@ -1777,6 +1777,144 @@ fn link(f: Func*) {
   open.release();
 }
 
+// an open block while steps are shared and how many shared steps were known when it opened
+struct Frame {
+  op: int32;
+  mark: int32;
+  needs: int32;
+}
+
+// true for a step whose value comes from its operands alone
+fn is_pure(op: int32) -> bool {
+  return (op >= OP_ADD && op <= OP_CLAMP) || op == OP_LEN || op == OP_TAKE;
+}
+
+fn same_work(x: Step*, y: Step*) -> bool {
+  var same: bool = x->op == y->op && x->a == y->a && x->b == y->b && x->c == y->c;
+  same = same && x->ka == y->ka && x->kb == y->kb && x->kc == y->kc;
+  return same && x->aux == y->aux;
+}
+
+// true when no step after `from` writes the slot
+fn kept_after(f: Func*, from: int32, slot: int32) -> bool {
+  if (slot < 0) {
+    return true;
+  }
+  for k in from + 1..f->steps.len {
+    if (f->steps.data[k].dst == slot) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// the earlier step that does the work of `s` on operands nothing writes again or -1
+fn shared_step(f: Func*, avail: Vec<int32>*, s: Step*) -> int32 {
+  for k in 0..avail->len {
+    var j: int32 = avail->data[k];
+    var old: Step* = &f->steps.data[j];
+    if (same_work(old, s) && kept_after(f, j, old->a) && kept_after(f, j, old->b)) {
+      return j;
+    }
+  }
+  return -1;
+}
+
+// gives each operand of a step the slot that now holds its value
+fn rename(f: Func*, s: Step*, alias: int32*) {
+  if (s->a >= 0) {
+    s->a = alias[s->a];
+  }
+  if (s->op == OP_CALL || s->op == OP_PRINT) {
+    for k in 0..s->c {
+      f->args.data[s->b + k] = alias[f->args.data[s->b + k]];
+    }
+    return;
+  }
+  if (s->b >= 0) {
+    s->b = alias[s->b];
+  }
+  if (s->op == OP_SLICE && s->c >= 0) {
+    s->c = alias[s->c];
+  }
+}
+
+fn drop_steps(f: Func*, gone: bool*) {
+  var kept: int32 = 0;
+  for i in 0..f->steps.len {
+    if (!gone[i]) {
+      f->steps.data[kept] = f->steps.data[i];
+      kept = kept + 1;
+    }
+  }
+  f->steps.len = kept;
+}
+
+// a row reads the step an earlier row of its table ran before its first test in place of
+// doing the same work again so what one row learned of the value holds in the next
+fn share_rows(f: Func*) {
+  var n: int32 = f->steps.len;
+  var slots: int64 = (int64)f->slots.len + 1;
+  var writes: int32* = (int32*)grab_zero(slots, sizeof(int32));
+  var alias: int32* = (int32*)grab_zero(slots, sizeof(int32));
+  var gone: bool* = (bool*)grab_zero((int64)n + 1, sizeof(bool));
+  for i in 0..f->slots.len {
+    alias[i] = i;
+  }
+  for i in 0..n {
+    if (f->steps.data[i].dst >= 0) {
+      writes[f->steps.data[i].dst] = writes[f->steps.data[i].dst] + 1;
+    }
+  }
+  var open: Vec<Frame>;
+  var avail: Vec<int32>;
+  for i in 0..n {
+    var s: Step* = &f->steps.data[i];
+    rename(f, s, alias);
+    if (opens(s->op)) {
+      var fr: Frame;
+      fr.op = s->op;
+      fr.mark = avail.len;
+      fr.needs = 0;
+      open.push(fr);
+      continue;
+    }
+    if (s->op == OP_END || s->op == OP_NEXT) {
+      var closed: Frame = open.data[open.len - 1];
+      open.len = open.len - 1;
+      if (closed.op == OP_ROWS) {
+        avail.len = closed.mark;
+      }
+      continue;
+    }
+    if (open.len == 0) {
+      continue;
+    }
+    var top: Frame* = &open.data[open.len - 1];
+    if (s->op == OP_NEED) {
+      top->needs = top->needs + 1;
+      continue;
+    }
+    var once: bool = s->dst >= 0 && f->slots.data[s->dst].name < 0 && writes[s->dst] == 1;
+    if (!is_pure(s->op) || !once) {
+      continue;
+    }
+    var j: int32 = shared_step(f, &avail, s);
+    if (j >= 0) {
+      alias[s->dst] = f->steps.data[j].dst;
+      gone[i] = true;
+    } else if (top->op == OP_ROW && top->needs == 0) {
+      avail.push(i);
+    }
+  }
+  drop_steps(f, gone);
+  open.release();
+  avail.release();
+  free(writes);
+  free(alias);
+  free(gone);
+}
+
 fn new_func(l: Lower*, name: int32, line: int32) -> int32 {
   var f: Func* = new Func;
   f->name = name;
@@ -1809,6 +1947,7 @@ fn lower_def(l: Lower*, d: Def) {
     k = nd(l, k)->next;
   }
   lower_list(l, n->b, k, NONE, TAIL_RET);
+  share_rows(l->f);
   link(l->f);
 }
 
@@ -1883,6 +2022,7 @@ export fn lower(ast: Ast*) -> Program* {
     }
     k = n->next;
   }
+  share_rows(prog->funcs.data[prog->main]);
   link(prog->funcs.data[prog->main]);
   return prog;
 }

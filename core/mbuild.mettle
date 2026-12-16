@@ -115,7 +115,7 @@ fn project() {
   }
   proved("crc", "mettle proved 13 facts");
   proved("sum", "mettle proved 13 facts");
-  proved("tables", "mettle proved 4 facts");
+  proved("tables", "mettle proved 10 facts");
   proved("ipv4", "mettle proved 25 facts");
   proved("layouts", "mettle proved 39 facts");
   proved("lanes", "mettle proved 77 facts");

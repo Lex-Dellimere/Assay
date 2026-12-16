@@ -2,6 +2,8 @@
 1 2 3
 4 3 2 1 0
 10 21 32 43
+1 2 3 4
+1 0 0
 parity(n)
     n       6, 3 bits
     gives   0, 1 bit
@@ -263,9 +265,135 @@ shape(a, b)
      │     <- 10, 21, 32, 43 (4 times)
      │   ret t8                                                    return t8;
 
+quarter(x)
+    x       0..1000, 10 bits
+    gives   1..4, 3 bits
+    takes   at most 22 steps
+  43 │     where x >= 0 and x <= 1000
+     │   t1 = ge x 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes, yes (4 times)
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le x 0x3e8               yes or no
+     │     <- yes, yes, yes, yes (4 times)
+     │   where t2                      given
+     │       if (!(x <= (uint32)0x3e8)) { assay_fail(43); }
+  44 │     table
+     │   rows
+  45 │         x mod 4 = 0 -> 1
+     │     row
+     │       t4 = mod x 4              0..3, 2 bits                var t4: uint32 = x % (uint32)4;
+     │         <- 0, 1, 2, 3 (4 times)
+     │       t5 = eq t4 0              yes or no
+     │         <- yes, no, no, no (4 times)
+     │       need t5                                               if (t4 == (uint32)0) {
+     │       t3 = 1                    1, 1 bit                    t3 = (uint32)1;
+     │         <- 1
+     │       done
+     │     end
+  46 │         x mod 4 = 1 -> 2
+     │     row
+     │       t7 = eq t4 1              yes or no
+     │         <- yes, no, no (3 times)
+     │       need t7                                               if (t4 == (uint32)1) {
+     │       t3 = 2                    2, 2 bits                   t3 = (uint32)2;
+     │         <- 2
+     │       done
+     │     end
+  47 │         x mod 4 = 2 -> 3
+     │     row
+     │       t9 = eq t4 2              yes or no
+     │         <- yes, no (2 times)
+     │       need t9                                               if (t4 == (uint32)2) {
+     │       t3 = 3                    3, 2 bits                   t3 = (uint32)3;
+     │         <- 3
+     │       done
+     │     end
+  48 │         x mod 4 = 3 -> 4
+     │     row
+     │       t11 = eq t4 3             yes
+     │         nothing reads this value, so it is not built
+     │         <- yes
+     │       need t11                  always
+     │         the test always holds, so it is not built
+     │       t3 = 4                    4, 3 bits                   t3 = (uint32)4;
+     │         <- 4
+     │       done
+     │     end
+     │     miss                        never runs
+     │   end
+     │   ret t3                                                    return t3;
+
+over(a, b, c)
+    a       0..100, 7 bits
+    b       0..100, 7 bits
+    c       0..200, 8 bits
+    gives   0..1, 1 bit
+    takes   at most 23 steps
+  52 │     where a >= 0 and a <= 100 and b >= 0 and b <= 100
+     │   t1 = ge a 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes (3 times)
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le a 100                 yes or no
+     │     <- yes, yes, yes (3 times)
+     │   where t2                      given
+     │       if (!(a <= (uint32)100)) { assay_fail(52); }
+     │   t3 = ge b 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes (3 times)
+     │   where t3                      given
+     │     the register type of the value already says this, so no code is built
+     │   t4 = le b 100                 yes or no
+     │     <- yes, yes, yes (3 times)
+     │   where t4                      given
+     │       if (!(b <= (uint32)100)) { assay_fail(52); }
+  53 │     where c >= 0 and c <= 200
+     │   t5 = ge c 0                   yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes (3 times)
+     │   where t5                      given
+     │     the register type of the value already says this, so no code is built
+     │   t6 = le c 200                 yes or no
+     │     <- yes, yes, yes (3 times)
+     │   where t6                      given
+     │       if (!(c <= (uint32)200)) { assay_fail(53); }
+  54 │     table
+     │   rows
+  55 │         a + b > c     -> 1
+     │     row
+     │       t8 = add a b              0..200, 8 bits              var t8: uint32 = a + b;
+     │         <- 3, 2, 200 (3 times)
+     │       t9 = gt t8 c              yes or no
+     │         <- yes, no, no (3 times)
+     │       need t9                                               if (t8 > c) {
+     │       t7 = 1                    1, 1 bit                    t7 = (uint32)1;
+     │         <- 1
+     │       done
+     │     end
+  56 │         not a + b > c -> 0
+     │     row
+     │       t11 = gt t8 c             no
+     │         nothing reads this value, so it is not built
+     │         <- no, no (2 times)
+     │       t12 = lnot t11            yes
+     │         nothing reads this value, so it is not built
+     │         <- yes, yes (2 times)
+     │       need t12                  always
+     │         the test always holds, so it is not built
+     │       t7 = 0                    0, 1 bit                    t7 = (uint32)0;
+     │         <- 0, 0 (2 times)
+     │       done
+     │     end
+     │     miss                        never runs
+     │   end
+     │   ret t7                                                    return t7;
+
 the lines outside every definition
-    takes   at most 245 steps
-  41 │ print parity(6), parity(7)
+    takes   at most 379 steps
+  58 │ print parity(6), parity(7)
      │   t1 = 6                        6, 3 bits                   var t1: uint32 = (uint32)6;
      │     <- 6
      │   t2 = call parity t1           0, 1 bit                    var t2: uint32 = parity_1(t1);
@@ -276,7 +404,7 @@ the lines outside every definition
      │     <- 1
      │   print t2 t4
      │       assay_put((int64)t2); assay_gap(); assay_put((int64)t4); assay_end();
-  42 │ print class(80), class(8080), class(60000)
+  59 │ print class(80), class(8080), class(60000)
      │   t5 = 80                       80, 7 bits                  var t5: uint32 = (uint32)80;
      │     <- 80
      │   t6 = call class t5            1, 1 bit                    var t6: uint32 = class_in(t5);
@@ -291,7 +419,7 @@ the lines outside every definition
      │     <- 3
      │   print t6 t8 t10
      │       assay_put((int64)t6); assay_gap(); assay_put((int64)t8); assay_gap(); assay_put((int64)t10); assay_end();
-  43 │ print grade(95, 0), grade(95, 3), grade(60, 3), grade(60, 9), grade(10, 0)
+  60 │ print grade(95, 0), grade(95, 3), grade(60, 3), grade(60, 9), grade(10, 0)
      │   t11 = 95                      95, 7 bits                  var t11: uint32 = (uint32)95;
      │     <- 95
      │   t12 = 0                       0, 1 bit                    var t12: uint32 = (uint32)0;
@@ -329,7 +457,7 @@ the lines outside every definition
      │     <- 0
      │   print t13 t16 t19 t22 t25
      │       assay_put((int64)t13); assay_gap(); assay_put((int64)t16); assay_gap(); assay_put((int64)t19); assay_gap(); assay_put((int64)t22); assay_gap(); assay_put((int64)t25); assay_end();
-  44 │ print shape(0, 0), shape(1, 2), shape(2, 0), shape(3, 3)
+  61 │ print shape(0, 0), shape(1, 2), shape(2, 0), shape(3, 3)
      │   t26 = 0                       0, 1 bit                    var t26: uint32 = (uint32)0;
      │     <- 0
      │   t27 = 0                       0, 1 bit                    var t27: uint32 = (uint32)0;
@@ -360,5 +488,58 @@ the lines outside every definition
      │     <- 43
      │   print t28 t31 t34 t37
      │       assay_put((int64)t28); assay_gap(); assay_put((int64)t31); assay_gap(); assay_put((int64)t34); assay_gap(); assay_put((int64)t37); assay_end();
+  62 │ print quarter(8), quarter(9), quarter(10), quarter(11)
+     │   t38 = 8                       8, 4 bits                   var t38: uint32 = (uint32)8;
+     │     <- 8
+     │   t39 = call quarter t38        1, 1 bit
+     │       var t39: uint32 = quarter_in(t38);
+     │     <- 1
+     │   t40 = 9                       9, 4 bits                   var t40: uint32 = (uint32)9;
+     │     <- 9
+     │   t41 = call quarter t40        2, 2 bits
+     │       var t41: uint32 = quarter_in(t40);
+     │     <- 2
+     │   t42 = 10                      10, 4 bits                  var t42: uint32 = (uint32)10;
+     │     <- 10
+     │   t43 = call quarter t42        3, 2 bits
+     │       var t43: uint32 = quarter_in(t42);
+     │     <- 3
+     │   t44 = 11                      11, 4 bits                  var t44: uint32 = (uint32)11;
+     │     <- 11
+     │   t45 = call quarter t44        4, 3 bits
+     │       var t45: uint32 = quarter_in(t44);
+     │     <- 4
+     │   print t39 t41 t43 t45
+     │       assay_put((int64)t39); assay_gap(); assay_put((int64)t41); assay_gap(); assay_put((int64)t43); assay_gap(); assay_put((int64)t45); assay_end();
+  63 │ print over(1, 2, 2), over(1, 1, 2), over(100, 100, 200)
+     │   t46 = 1                       1, 1 bit                    var t46: uint32 = (uint32)1;
+     │     <- 1
+     │   t47 = 2                       2, 2 bits                   var t47: uint32 = (uint32)2;
+     │     <- 2
+     │   t48 = 2                       2, 2 bits                   var t48: uint32 = (uint32)2;
+     │     <- 2
+     │   t49 = call over t46 t47 t48   1, 1 bit
+     │       var t49: uint32 = over_in(t46, t47, t48);
+     │     <- 1
+     │   t50 = 1                       1, 1 bit                    var t50: uint32 = (uint32)1;
+     │     <- 1
+     │   t51 = 1                       1, 1 bit                    var t51: uint32 = (uint32)1;
+     │     <- 1
+     │   t52 = 2                       2, 2 bits                   var t52: uint32 = (uint32)2;
+     │     <- 2
+     │   t53 = call over t50 t51 t52   0, 1 bit
+     │       var t53: uint32 = over_in(t50, t51, t52);
+     │     <- 0
+     │   t54 = 100                     100, 7 bits                 var t54: uint32 = (uint32)100;
+     │     <- 100
+     │   t55 = 100                     100, 7 bits                 var t55: uint32 = (uint32)100;
+     │     <- 100
+     │   t56 = 200                     200, 8 bits                 var t56: uint32 = (uint32)200;
+     │     <- 200
+     │   t57 = call over t54 t55 t56   0, 1 bit
+     │       var t57: uint32 = over_in(t54, t55, t56);
+     │     <- 0
+     │   print t49 t53 t57
+     │       assay_put((int64)t49); assay_gap(); assay_put((int64)t53); assay_gap(); assay_put((int64)t57); assay_end();
 
-6 definitions, 0 checks proven, 0 tested when run, 3 steps settled before the run
+8 definitions, 0 checks proven, 0 tested when run, 5 steps settled before the run

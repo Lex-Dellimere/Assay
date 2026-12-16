@@ -686,7 +686,19 @@ fn count_reads(e: Emit*) {
   }
 }
 
+// true when a test of the row at `row` comes before the step at `def`
+fn tested_before(e: Emit*, row: int32, def: int32) -> bool {
+  for i in row + 1..def {
+    var st: Step* = &e->f->steps.data[i];
+    if (st->op == OP_NEED && st->c == row) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // true when every built read of a slot lies after its one definition and inside the same block
+// a step a row runs before its first test is written where every later row of the table sees it
 fn reads_stay_inside(e: Emit*, slot: int32, def: int32) -> bool {
   var close: int32 = e->f->steps.len;
   var open: Vec<int32>;
@@ -701,7 +713,11 @@ fn reads_stay_inside(e: Emit*, slot: int32, def: int32) -> bool {
     }
   }
   if (open.len > 0) {
-    close = e->f->steps.data[open.data[open.len - 1]].aux;
+    var top: int32 = open.data[open.len - 1];
+    close = e->f->steps.data[top].aux;
+    if (e->f->steps.data[top].op == OP_ROW && !e->prove && !tested_before(e, top, def)) {
+      close = e->f->steps.data[open.data[open.len - 2]].aux;
+    }
   }
   open.release();
   for i in 0..e->f->steps.len {

@@ -65,7 +65,7 @@ baud(reg)
 flag(segment)
     segment  0..12000 step 8 bits long
     gives   0..255, 8 bits
-    takes   at most 28 steps
+    takes   at most 27 steps
   42 │     where len(segment) <= 1500 bytes
      │   t1 = len segment              at least 0 step 8
      │       var t1: uint64 = (uint64)(segment.n);
@@ -107,15 +107,14 @@ flag(segment)
      │         <- yes
      │       need t11                  always
      │         the test always holds, so it is not built
-     │       t12 = len segment         160..12000 step 8, 14 bits
-     │           var t12: uint32 = (uint32)(segment.n);
-     │         <- 160
-     │       t13 = ge t12 t.offset     yes or no
+     │       t13 = ge t4 t.offset      yes or no
      │         <- yes
-     │       need t13                                              if (t12 >= t_offset) {
-     │       t14 = le t12 t4           yes or no
+     │       need t13                                              if (t4 >= t_offset) {
+     │       t14 = le t4 t4            yes
+     │         nothing reads this value, so it is not built
      │         <- yes
-     │       need t14                                              if (t12 <= t4) {
+     │       need t14                  always
+     │         the test always holds, so it is not built
      │       t15 = take segment 104 8 big  0..255, 8 bits
      │           var t15: uint32 = (uint32)segment.p[13];
      │         <- 2
@@ -135,7 +134,7 @@ flag(segment)
 port_sum(segment)
     segment  0..12000 step 8 bits long
     gives   0..131070, 17 bits
-    takes   at most 34 steps
+    takes   at most 33 steps
   48 │     where len(segment) <= 1500 bytes
      │   t1 = len segment              at least 0 step 8
      │       var t1: uint64 = (uint64)(segment.n);
@@ -177,15 +176,14 @@ port_sum(segment)
      │         <- yes
      │       need t11                  always
      │         the test always holds, so it is not built
-     │       t12 = len segment         160..12000 step 8, 14 bits
-     │           var t12: uint32 = (uint32)(segment.n);
-     │         <- 160
-     │       t13 = ge t12 t.offset     yes or no
+     │       t13 = ge t4 t.offset      yes or no
      │         <- yes
-     │       need t13                                              if (t12 >= t_offset) {
-     │       t14 = le t12 t4           yes or no
+     │       need t13                                              if (t4 >= t_offset) {
+     │       t14 = le t4 t4            yes
+     │         nothing reads this value, so it is not built
      │         <- yes
-     │       need t14                                              if (t12 <= t4) {
+     │       need t14                  always
+     │         the test always holds, so it is not built
   51 │             sum = 0
      │       sum = 0                   0, 1 bit                    sum = (uint32)0;
      │         <- 0
@@ -193,7 +191,7 @@ port_sum(segment)
      │       t15 = slice segment 0 32  32 bits long
      │           var t15: AssayBits = assay_bits(segment.p, (int64)32);
      │         <- 32
-     │       each port in t15 by 16 big  2 passes                    while (i26 < n26) {
+     │       each port in t15 by 16 big  2 passes                    while (i25 < n25) {
      │         <- 49152, 80 (2 times)
   53 │                 sum = sum + port
      │         sum = add sum port      0..131070, 17 bits          sum = sum + port;
@@ -287,7 +285,7 @@ size(run)
      │   ret t3                                                    return t3;
 
 the lines outside every definition
-    takes   at most 278 steps
+    takes   at most 276 steps
   63 │ print baud(hex "02 0c 00 07"), baud(hex "02 00 00 07"), baud(hex "12 0c 00 07")
      │   t1 = lit 32 bits              32 bits long
      │       var t1: AssayBits = assay_bits(&ASSAY_LIT_0[0], 32);
@@ -347,4 +345,4 @@ the lines outside every definition
      │   print t12 t14 t16 t18
      │       assay_put((int64)t12); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t16); assay_gap(); assay_put((int64)t18); assay_end();
 
-5 definitions, 0 checks proven, 0 tested when run, 4 steps settled before the run
+5 definitions, 0 checks proven, 0 tested when run, 6 steps settled before the run

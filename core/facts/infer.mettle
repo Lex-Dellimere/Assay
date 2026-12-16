@@ -811,6 +811,10 @@ fn run_compare(r: Run*, s: State*, i: int32) {
     }
   } else {
     verdict = compare(st->op, a, number(r, s, i, st->b, st->kb));
+    if (verdict == BOTH && st->a >= 0 && st->a == st->b) {
+      var holds: bool = st->op == OP_EQ || st->op == OP_LE || st->op == OP_GE;
+      verdict = if (holds) { YES } else { NO };
+    }
     if (verdict == BOTH) {
       verdict = order_verdict(s, st);
     }
