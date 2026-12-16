@@ -245,6 +245,13 @@ fn channel_send(c: NativeCall*) -> bool {
       p->held = 0;
       return bad(c, "cannot send {why}");
     }
+    if (!msg_count(p->held)) {
+      msg_free(p->held);
+      p->held = 0;
+      c->spent = true;
+      c->plain = true;
+      return bad(c, "out of memory");
+    }
   }
   while (true) {
     sync_mutex_lock(&s->lock);

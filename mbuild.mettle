@@ -94,6 +94,12 @@ fn cli_tests() {
   );
   cli("memory_fill", "assay --memory 1 -e 'print(len([].fill(20000000)))'", "1", "out of memory");
   cli(
+    "memory_queue",
+    "assay --memory 1 -e 'let c = channel(99); for i in 0..20 {{ c.send(\"x\".repeat(200000)) }'",
+    "1",
+    "out of memory"
+  );
+  cli(
     "memory_check",
     "assay -c --memory 1 -e 'fn f(n: int) -> int {{ len(\"x\".repeat(2000000)) + n }'",
     "0",

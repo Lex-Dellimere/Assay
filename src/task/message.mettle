@@ -22,6 +22,39 @@ const TAG_SEEN: uint8 = 6;
 export struct Msg {
   bytes: Vec<uint8>;
   shared: Vec<rawptr>;
+  counted: int32;
+}
+
+var g_waiting: int32 = 0;
+var g_waiting_most: int32 = 0x7FFFFFFF;
+
+// the kilobytes that messages waiting in channels may hold together
+export fn waiting_limit(bytes: int64) {
+  var kb: int64 = bytes / 1024;
+  g_waiting_most = if (kb > 0x7FFFFFFF) { 0x7FFFFFFF } else { (int32)kb };
+}
+
+fn waiting_add(kb: int32) -> bool {
+  while (true) {
+    var old: int32 = g_waiting;
+    if (kb > 0 && old > g_waiting_most - kb) {
+      return false;
+    }
+    if (atomic_compare_exchange_i32(&g_waiting, old + kb, old) == old) {
+      return true;
+    }
+  }
+  return true;
+}
+
+// false when a message to queue would pass the memory limit of the run
+export fn msg_count(m: Msg*) -> bool {
+  var kb: int32 = m->bytes.len / 1024 + 1;
+  if (!waiting_add(kb)) {
+    return false;
+  }
+  m->counted = kb;
+  return true;
 }
 
 // A queue of pointers. The items wait from `head` on.
@@ -124,6 +157,9 @@ export fn shared_keep(raw: rawptr) {
 export fn msg_free(m: Msg*) {
   if (m == 0) {
     return;
+  }
+  if (m->counted > 0) {
+    waiting_add(-m->counted);
   }
   for i in 0..m->shared.len {
     shared_drop(m->shared.data[i]);
