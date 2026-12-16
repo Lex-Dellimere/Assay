@@ -1592,6 +1592,20 @@ fn parse_patterns(p: Parser*, subs: Vec<int32>*, arm: ArmNode*) -> bool {
   return ok;
 }
 
+// Wraps a definition that is the whole arm in a block, so its names stay in the arm.
+fn scope_arm(p: Parser*, body: int32, open: Token) -> int32 {
+  match (p->ast->nodes.data[body]) {
+    case Def(bindings): {
+      var items: Vec<int32>;
+      items.push(body);
+      return add(p, Node.Block(keep_links(p, &items)), open.line, open.col);
+    }
+    default: {
+      return body;
+    }
+  }
+}
+
 // One arm of a when: `test -> statement` or `else -> statement`. A when with subjects has
 // patterns in place of the test.
 fn parse_arm(p: Parser*, out: Vec<ArmNode>*, subs: Vec<int32>*) -> bool {
@@ -1614,11 +1628,13 @@ fn parse_arm(p: Parser*, out: Vec<ArmNode>*, subs: Vec<int32>*) -> bool {
   }
   var outer: bool = p->in_arm;
   p->in_arm = true;
+  var open: Token = p->cur;
   arm.body = statement(p);
   p->in_arm = outer;
   if (arm.body < 0) {
     return false;
   }
+  arm.body = scope_arm(p, arm.body, open);
   out->push(arm);
   return true;
 }

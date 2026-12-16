@@ -195,7 +195,7 @@ print("{count} of {limit}")
 puts both names in its text and makes the output line.
 
 - A name lives from its definition to the end of the block that holds it. A file, a function
-  body, a `{ }` block and the body of a loop are blocks.
+  body, a `{ }` block, the arm of a `when` and the body of a loop are blocks.
 - A name cannot be defined where a name with the same spelling is visible, and no name can
   reuse a [built in](lib/builtins.md) name.
 - Parameters, the names of a `for` loop and the name of a `catch` are constants.

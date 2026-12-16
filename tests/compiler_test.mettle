@@ -54,7 +54,9 @@ fn main() -> int32 {
   compiles("compound assign to a field", "type c = {{ n: num }; let o = c {{ n: 1 }; o.n += 1");
   compiles("compound assign to an item", "let a = [1]; a[0] *= 2");
   compiles("two blocks define one name", "{{ let x = 1; x }; {{ let x = 2; x }");
-  compiles("definition as a when arm of the top level", "when {{ true -> let x = 1 }; x");
+  rejects("name of a when arm used after it", "when {{ true -> let x = 1 }; x");
+  rejects("unused definition as a when arm", "when {{ true -> let x = 1 }");
+  compiles("definition in a block arm", "when {{ true -> {{ let x = 1; x } }");
   compiles("array pattern", "let [a, b] = [1, 2]; var [c, ...d] = [a, b]; c = len(d)");
   compiles("object pattern", "let {{ x, y: z } = [\"x\": 1, \"y\": 2]; x + z");
   compiles("nested pattern", "fn f(v: any) -> any {{ let [a, {{ b: [c] }] = v; return a + c }");

@@ -478,6 +478,7 @@ fn project() {
   failure("suggest_property", "shape has no field 'side', did you mean 'sides'?");
   failure("suggest_set", "shape has no field 'nmae', did you mean 'name'?");
   failure("suggest_sort", "array has no property 'sotr', did you mean 'sort'?");
+  failure("arm_scope", "arm_scope.as:5:7: error: unknown name 'z'");
   failure("syntax", "syntax.as:3:10: error: expected a line break or ';' after this definition");
   failure("trace", "in boom (tests/errors/trace.as:5)");
   failure("unclosed_string", "this string has no closing quote or a bad escape");

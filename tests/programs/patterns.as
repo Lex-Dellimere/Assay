@@ -69,8 +69,14 @@ for entry in [[1, ["w": 2]], [3, ["w": 4]]] {
     total += base * w
 }
 assert(total == 14, "Expected a pattern in each pass of a loop")
-when { total > 0 -> let [in_arm, ...others] = [total] }
-assert(in_arm == 14 and len(others) == 0, "Expected a pattern as the whole arm of a when")
+var in_arm = 0
+when {
+    total > 0 -> for armrow in [[total, 1]] {
+        let [lead, ...rest_of] = armrow
+        in_arm = lead + len(rest_of)
+    }
+}
+assert(in_arm == 15, "Expected a pattern inside a bare arm of a when")
 
 let tails = []
 for i in 0..3000 {

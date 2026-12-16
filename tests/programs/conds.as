@@ -26,14 +26,16 @@ when {
 
 assert(test2 == 1, "Expected 1")
 
-when { a > 0 -> let from_arm = a + 1 }
-when { a < 0 -> let never = 0 }
-assert(from_arm == 2, "Expected a definition that is the whole arm of a when")
-fn in_fun(n: num) -> any {
-    when { n > 0 -> let seen = n }
-    return seen
+var from_arm = 0
+when { a > 0 -> for i in 1..3 { let twice = i * 2; from_arm += twice } }
+when { a < 0 -> for i in 1..3 { let never = i; from_arm += never } }
+assert(from_arm == 6, "Expected a bare arm to hold a loop that defines and uses a name")
+fn in_fun(n: num) -> num {
+    var got = -1
+    when { n > 0 -> for i in 0..1 { let seen = n + i; got = seen } }
+    return got
 }
-assert(in_fun(3) == 3 and in_fun(0) == nil, "Expected the same in a function")
+assert(in_fun(3) == 3 and in_fun(0) == -1, "Expected the same in a function")
 
 fn sign(n: num) -> int {
     when {
