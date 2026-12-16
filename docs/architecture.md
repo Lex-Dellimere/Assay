@@ -8,7 +8,8 @@ dependency on a C library.
 ```mermaid
 flowchart LR
   main["main.mettle<br/>command line, prompt"] ==> lib & compile & runtime
-  lib["lib/<br/>core modules, which need no system,<br/>and world modules, which reach it"]
+  embed["embed.mettle<br/>the interface for Mettle hosts"] ==> lib & compile & runtime
+  lib["lib/<br/>core: modules only the language gives<br/>all: std modules of the command"]
   lib ==> runtime
   compile["compile/<br/>typing, layout, sizes, infer, cover, touch,<br/>fixed, bytecode, compiler, disasm"] ==> frontend & runtime
   frontend["frontend/<br/>token, lexer, ast, parser, format"] ==> common

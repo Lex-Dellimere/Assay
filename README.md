@@ -105,6 +105,7 @@ than Node in six. [docs/benchmarks.md](docs/benchmarks.md) has every program and
 - [Guide](docs/guide.md)
 - [Language reference](docs/reference.md)
 - [Library](docs/lib/README.md)
+- [Embedding in Mettle](docs/embedding.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Architecture](docs/architecture.md)
 - [Examples](examples)

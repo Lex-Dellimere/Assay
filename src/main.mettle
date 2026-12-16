@@ -15,6 +15,7 @@ import "compile/fixed";
 import "common/diag";
 import "frontend/format";
 import "lib/all";
+import "lib/core";
 import "lib/term";
 import "runtime/check";
 import "runtime/heap";
@@ -297,7 +298,7 @@ fn run_build(args: string*, n: int32) -> int32 {
     }
   }
   var prog: Program;
-  natives_all(&prog);
+  assay_program(&prog, &natives_std);
   prog.keep_unit = prog.units.len + 1;
   var proto: int32 = compile(&prog, file, src);
   if (proto < 0 || !check_program(vm_new(&prog), proto, 0, false)) {
@@ -404,7 +405,7 @@ fn run_main() -> int32 {
     return status;
   }
   var prog: Program;
-  natives_all(&prog);
+  assay_program(&prog, &natives_std);
   prog.kernels.off = o.interpret;
   if (o.prompt) {
     return run_prompt(&prog, &o);

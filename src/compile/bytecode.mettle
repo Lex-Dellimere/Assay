@@ -438,6 +438,7 @@ export struct Program {
   kernels: KernelSet;
   global_count: int32;
   builtin_count: int32;
+  setup: fn(Program*) -> void;
 }
 
 const OP_NAMES: string[109] = [

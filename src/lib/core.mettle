@@ -1,0 +1,47 @@
+// the modules only the language can give and the setup of a program around them
+import "../compile/bytecode";
+import "../compile/layout";
+import "../compile/typing";
+import "../runtime/value";
+import "../runtime/natives";
+import "../task/channel";
+import "describe";
+import "memory";
+import "gc";
+import "list";
+import "text";
+
+const ARRAY_TEXT: string = import_str "array.as";
+const GC_TEXT: string = import_str "gc.as";
+
+fn natives_base(p: Program*) {
+  program_init(p);
+  layout_builtins(p, ref_kinds(p, GUARD_INT, 0), ref_kinds(p, GUARD_NUM, 0));
+  natives_core(p);
+  natives_describe(p);
+  natives_tasks(p);
+  var text: int32 = natives_text(p);
+  var array: int32 = natives_array(p);
+  var map: int32 = natives_map(p);
+  p->modules.data[text].is_trait = true;
+  p->modules.data[map].is_trait = true;
+  p->modules.data[array].is_trait = true;
+  p->modules.data[array].source = ARRAY_TEXT;
+  p->modules.data[array].triggers = "sort map filter fold each any all";
+  natives_memory(p);
+  var gc: int32 = natives_gc(p);
+  p->modules.data[gc].source = GC_TEXT;
+}
+
+// task machines call `setup` again to build their own programs so it must keep no state
+export fn assay_program(p: Program*, setup: fn(Program*) -> void) {
+  natives_base(p);
+  setup(p);
+  p->setup = setup;
+  p->builtin_count = p->modules.len;
+}
+
+export fn module_text(p: Program*, name: string, source: string) {
+  var id: int32 = module_add(p, name);
+  p->modules.data[id].source = source;
+}

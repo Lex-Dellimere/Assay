@@ -4,13 +4,14 @@ import "std/io";
 import "assay/compile/bytecode";
 import "assay/compile/compiler";
 import "assay/lib/all";
+import "assay/lib/core";
 import "assay/runtime/check";
 import "assay/runtime/vm";
 import "tutil";
 
 fn status_of(src: string) -> int64 {
   var prog: Program;
-  natives_all(&prog);
+  assay_program(&prog, &natives_std);
   var proto: int32 = compile(&prog, "vm_test", src);
   if (proto < 0) {
     return 2;
@@ -20,7 +21,7 @@ fn status_of(src: string) -> int64 {
 
 fn sound(src: string) -> bool {
   var prog: Program;
-  natives_all(&prog);
+  assay_program(&prog, &natives_std);
   var proto: int32 = compile(&prog, "vm_test", src);
   return proto >= 0 && check_program(vm_new(&prog), proto, 0, false);
 }

@@ -4,11 +4,12 @@ import "assay/common/interner";
 import "assay/compile/bytecode";
 import "assay/compile/compiler";
 import "assay/lib/all";
+import "assay/lib/core";
 import "assay/runtime/value";
 import "tutil";
 
 fn build(src: string, prog: Program*) -> bool {
-  natives_all(prog);
+  assay_program(prog, &natives_std);
   return compile(prog, "test", src) >= 0;
 }
 
