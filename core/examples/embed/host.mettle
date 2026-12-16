@@ -1,0 +1,14 @@
+// a Mettle program that calls a definition written in Assay
+import "std/io";
+import "ipv4";
+
+fn main() -> int32 {
+  var packet: uint8[20] = [
+    0x45, 0x00, 0x00, 0x14, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11,
+    0xb8, 0xc0, 0xc0, 0xa8, 0x00, 0x01, 0xc0, 0xa8, 0x00, 0xc7
+  ];
+  println("hops left: {hops(assay_bits(&packet[0], 160))}");
+  packet[8] = 7;
+  println("after a change with no new checksum: {hops(assay_bits(&packet[0], 160))}");
+  return 0;
+}

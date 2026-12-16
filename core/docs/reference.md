@@ -216,6 +216,35 @@ check_fails.as:4:1: error: this check never holds
 
 After a check, the lines below it know that it holds.
 
+## From a Mettle program
+
+`assay emit --lib FILE` writes the definitions as a Mettle module with no `main`. Each
+definition with `where` lines is an exported function. A run of bits is an `AssayBits`, made
+with `assay_bits(pointer, length in bits)`.
+
+```mettle
+import "std/io";
+import "ipv4";
+
+fn main() -> int32 {
+  var packet: uint8[20] = [
+    0x45, 0x00, 0x00, 0x14, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11,
+    0xb8, 0xc0, 0xc0, 0xa8, 0x00, 0x01, 0xc0, 0xa8, 0x00, 0xc7
+  ];
+  println("hops left: {hops(assay_bits(&packet[0], 160))}");
+  return 0;
+}
+```
+
+`examples/embed/run.sh` writes the module from `ipv4.as`, builds this program and runs it:
+
+```text
+hops left: 64
+```
+
+An exported function stops the program when a `where` line does not hold or when a length
+is below 0 or a part of a byte.
+
 ## Commands
 
 - `assay FILE` checks the file, then runs it.
