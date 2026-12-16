@@ -73,13 +73,29 @@ fn term_is_tty_(c: NativeCall*) -> bool {
   return true;
 }
 
+const ENOTTY: int64 = 25;
+const EBADF: int64 = 9;
+
+// a descriptor that is no terminal gives not_tty and any other refusal gives io
+@noinline fn term_fail(c: NativeCall*, code: int64, what: string) -> bool {
+  if (code == -ENOTTY || code == -EBADF) {
+    return refuse(c, "not_tty", what);
+  }
+  return refuse(c, "io", "the terminal gave error {-code}");
+}
+
 fn term_size_(c: NativeCall*) -> bool {
   var cols = 0;
   var rows = 0;
-  var found: bool = term_size(1, &cols, &rows) == 0 || term_size(2, &cols, &rows) == 0
-    || term_size(0, &cols, &rows) == 0;
-  if (!found) {
-    return refuse(c, "not_tty", "there is no terminal");
+  var got: int64 = term_size(1, &cols, &rows);
+  if (got < 0) {
+    got = term_size(2, &cols, &rows);
+  }
+  if (got < 0) {
+    got = term_size(0, &cols, &rows);
+  }
+  if (got < 0) {
+    return term_fail(c, got, "there is no terminal");
   }
   c->out = new_map(c->heap);
   map_set(c->heap, c->out, str_new_text(c->heap, "rows"), v_num((float64)rows));
@@ -199,11 +215,9 @@ fn term_raw(c: NativeCall*) -> bool {
     g_raw = false;
     return true;
   }
-  if (!term_is_tty(0)) {
-    return refuse(c, "not_tty", "standard input is not a terminal");
-  }
-  if (term_raw_begin(0) < 0) {
-    return refuse(c, "io", "the terminal refused raw mode");
+  var got: int64 = term_raw_begin(0);
+  if (got < 0) {
+    return term_fail(c, got, "standard input is not a terminal");
   }
   catch_signals();
   g_raw = true;
