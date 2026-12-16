@@ -106,7 +106,7 @@ fn read_rest(conn: int, who: str) -> str {
     return parts.join()
 }
 
-fn read_chunks(conn: int, who: str) -> str {
+fn read_chunks(conn: int, who: str, limit: int) -> str {
     let parts = []
     var total = 0
     for {
@@ -118,7 +118,7 @@ fn read_chunks(conn: int, who: str) -> str {
         } }
         when { size == 0 -> { break } }
         total += size
-        when { total > body_limit -> { error(who + ": the body is too large", "io") } }
+        when { total > limit -> { refuse(who, "the body is too large") } }
         parts.push(read_exact(conn, size, who))
         when { net.read_line(conn) != "" -> {
             refuse(who, "a chunk has no line break at its end")
@@ -135,7 +135,8 @@ fn read_body(conn: int, headers: map, who: str, limit: int) -> str {
     let coding = (headers["transfer-encoding"] ?? "").lower()
     let length = headers["content-length"]
     when {
-        coding == "chunked" -> { return read_chunks(conn, who) }
+        coding != "" and length != nil -> { refuse(who, "both a transfer encoding and a length") }
+        coding == "chunked" -> { return read_chunks(conn, who, limit) }
         coding != "" -> { refuse(who, "an unknown transfer encoding") }
         length == nil -> { return "" }
     }

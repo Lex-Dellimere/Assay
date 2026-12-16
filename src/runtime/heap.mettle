@@ -1,6 +1,7 @@
 // Id-indexed pools for objects, closures and upvalues, with a mark and sweep collector.
 import "std/conv";
 import "std/mem";
+import "std/time";
 import "../common/interner";
 import "shape";
 import "value";
@@ -78,6 +79,7 @@ export struct Heap {
   pages: Vec<int64>;
   page_data: Vec<uint8*>;
   attached: Vec<int64>;
+  seed: uint64;
   pairs: Vec<uint64>;
   pairs_used: int32;
   compares: int32;
@@ -120,6 +122,7 @@ export const NO_LIMIT: int64 = 4611686018427387904;
 
 export fn heap_new() -> Heap {
   var h: Heap;
+  h.seed = (uint64)time_mono_ns() ^ (uint64)(int64)(rawptr)&h;
   h.live_objs = 0;
   h.live_other = 0;
   h.obj_limit = OBJ_LIMIT;
@@ -366,7 +369,7 @@ export fn str_hash(h: Heap*, v: Value) -> uint32 {
   if (id >= DYNAMIC_BASE && h->strs.data[id - DYNAMIC_BASE].hash != (uint32)0) {
     return h->strs.data[id - DYNAMIC_BASE].hash;
   }
-  var hash: uint32 = (uint32)2166136261;
+  var hash: uint32 = (uint32)2166136261 ^ (uint32)h->seed;
   var bytes: uint8* = text.chars;
   for i in 0..text.length {
     hash = (hash ^ (uint32)bytes[i]) * (uint32)16777619;

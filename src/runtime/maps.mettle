@@ -5,13 +5,14 @@ import "value";
 
 const MIN_CAP: int32 = 8;
 
+// keys spread by a mix with the seed of the heap, so no one can choose keys that crowd a map
 fn hash_value(h: Heap*, v: Value) -> uint32 {
-  if (is_str(v)) {
-    return str_hash(h, v);
-  }
   var bits: uint64 = if (is_num(v) && as_num(v) == 0.0) { 0 } else { bits_of(v) };
-  var mixed: uint64 = (bits ^ (bits >> 32)) * (uint64)2654435761;
-  return (uint32)(mixed >> 7) | (uint32)1;
+  var x: uint64 = if (is_str(v)) { (uint64)str_hash(h, v) } else { bits };
+  x = (x ^ h->seed) * 0xBF58476D1CE4E5B9;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EB;
+  x = x ^ (x >> 31);
+  return (uint32)(x >> 32) | (uint32)1;
 }
 
 export fn is_map_key(v: Value) -> bool = !is_nil(v) && !(is_num(v) && as_num(v) != as_num(v));
