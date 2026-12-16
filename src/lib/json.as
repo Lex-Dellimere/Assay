@@ -19,9 +19,9 @@ pub fn parse(source: str) -> any {
         when { code >= 0xDC00 and code < 0xE000 -> { fail("a low surrogate stands alone") } }
         when {
             code >= 0xD800 and code < 0xDC00 -> {
-                when { source.slice(pos, pos + 2) != "\\u" -> { fail("a high surrogate stands alone") } }
+                let paired = source.slice(pos, pos + 2) == "\\u"
                 pos += 2
-                let low = hex4()
+                let low = when { paired -> hex4(), else -> 0 }
                 when { low < 0xDC00 or low >= 0xE000 -> { fail("a high surrogate stands alone") } }
                 code = 0x10000 + (code - 0xD800) * 1024 + (low - 0xDC00)
             }
