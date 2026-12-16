@@ -7,8 +7,7 @@ import "../common/vec";
 import "../runtime/shape";
 import "../runtime/value";
 
-const MAX_NEST: int32 = 8;
-const MAX_CHAIN: int32 = 64;
+const MAX_NEST: int32 = 9;
 
 const SIGNED: int32 = 1;
 const FLOAT: int32 = 2;
@@ -24,6 +23,7 @@ export const FAULT_NONE: int32 = 0;
 export const FAULT_UNFILLED: int32 = 1;
 export const FAULT_NEEDS_ORDER: int32 = 2;
 export const FAULT_ITEMS: int32 = 3;
+export const FAULT_DEEP: int32 = 4;
 
 export struct LayoutFault {
   kind: int32;
@@ -164,7 +164,7 @@ fn step_of(op: int32, slot: int32, shape: int32) -> Step {
 // guard that is no type or lets nil through.
 export fn base_of(p: Program*, ref: int32) -> int32 {
   var at: int32 = ref;
-  for hop in 0..MAX_CHAIN {
+  for hop in 0..p->types.len {
     if (!is_type(at) || takes_nil(at)) {
       return -1;
     }
@@ -326,14 +326,21 @@ fn emit_field(b: Builder*, slot: int32, field: int32, order: int32) -> bool {
 fn emit_record(b: Builder*, slot: int32, index: int32, order: int32) -> bool {
   var d: TypeDef = b->prog->types.data[index];
   var own: int32 = if (d.order != ORDER_NONE) { d.order } else { order };
-  var ok: bool = d.count > 0 && b->depth < MAX_NEST && (b->bits == 0 || unfilled(b));
+  var ok: bool = d.count > 0 && d.layout != LAYOUT_BUSY && (b->bits == 0 || unfilled(b));
+  var kept: int32 = d.layout;
+  if (b->depth >= MAX_NEST && b->fault->kind == FAULT_NONE) {
+    b->fault->kind = FAULT_DEEP;
+    ok = false;
+  }
   b->depth = b->depth + 1;
+  b->prog->types.data[index].layout = LAYOUT_BUSY;
   b->out.push(step_of(STEP_ENTER, slot, d.shape));
   for k in 0..d.count {
     ok = ok && emit_field(b, k, d.first + k, own);
   }
   ok = ok && (b->bits == 0 || unfilled(b));
   b->out.push(step_of(STEP_EXIT, slot, -1));
+  b->prog->types.data[index].layout = kept;
   b->depth = b->depth - 1;
   return ok;
 }
@@ -363,6 +370,9 @@ fn record_layout(p: Program*, index: int32, fault: LayoutFault*) -> int32 {
   b.depth = 0;
   b.dynamic = false;
   var made: int32 = if (emit_record(&b, -1, index, ORDER_NONE)) { keep_layout(&b) } else { -1 };
+  if (fault->kind == FAULT_DEEP) {
+    fault->field = p->types.data[index].first;
+  }
   b.out.release();
   return made;
 }
@@ -374,11 +384,11 @@ export fn layout_of(p: Program*, index: int32, fault: LayoutFault*) -> int32 {
   if (d.layout != LAYOUT_PENDING) {
     return if (d.layout == LAYOUT_BUSY) { LAYOUT_NONE } else { d.layout };
   }
-  p->types.data[index].layout = LAYOUT_BUSY;
   var made: int32 = LAYOUT_NONE;
   if (d.form == TYPE_RECORD) {
     made = record_layout(p, index, fault);
   } else {
+    p->types.data[index].layout = LAYOUT_BUSY;
     var base: int32 = base_of(p, d.a);
     made = if (base >= 0) { layout_of(p, base, fault) } else { LAYOUT_NONE };
   }

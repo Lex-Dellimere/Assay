@@ -225,7 +225,7 @@ fn resolve_qualified(t: Typing*, g: GuardNode*) {
 // True when the names from a type on lead back to it.
 fn loops(t: Typing*, start: int32) -> bool {
   var at: int32 = start;
-  for hop in 0..MAX_CHAIN {
+  for hop in 0..t->prog->types.len {
     var d: TypeDef = t->prog->types.data[at];
     if (d.form != TYPE_NAMED || !is_type(d.a)) {
       return false;
@@ -319,6 +319,9 @@ fn fault_text(t: Typing*, fault: LayoutFault) -> string {
   }
   if (fault.kind == FAULT_ITEMS) {
     return "the field '{name}' of {owner} must hold items that are whole bytes of a fixed size";
+  }
+  if (fault.kind == FAULT_DEEP) {
+    return "{owner} holds records nested more than 9 deep";
   }
   var wide: string = type_text(t->prog, f.guard);
   return "{owner} holds {wide} {name}, so say big or little after its braces";
