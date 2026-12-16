@@ -2,6 +2,7 @@
 import "../compile/bytecode";
 import "bytes";
 import "core";
+import "csv";
 import "env";
 import "hash";
 import "machine";
@@ -16,7 +17,6 @@ import "time";
 import "utf8";
 
 const CLI_TEXT: string = import_str "cli.as";
-const CSV_TEXT: string = import_str "csv.as";
 const HTTP_TEXT: string = import_str "http.as";
 const JSON_TEXT: string = import_str "json.as";
 const URL_TEXT: string = import_str "url.as";
@@ -27,6 +27,7 @@ export fn natives_std(p: Program*) {
   natives_sys(p);
   natives_time(p);
   natives_env(p);
+  natives_csv(p);
   natives_machine(p);
   natives_path(p);
   natives_bytes(p);
@@ -35,7 +36,6 @@ export fn natives_std(p: Program*) {
   natives_term(p);
   natives_net(p);
   module_text(p, "cli", CLI_TEXT);
-  module_text(p, "csv", CSV_TEXT);
   var json: int32 = natives_json(p);
   p->modules.data[json].source = JSON_TEXT;
   module_text(p, "http", HTTP_TEXT);
