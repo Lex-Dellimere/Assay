@@ -112,6 +112,7 @@ fn cli_tests() {
     "1",
     "out of fuel"
   );
+  cli("search_linear", "sh -c 'timeout 5 {piped} tests/programs/search_long.as'", "0", "searched");
   cli(
     "fuel_fill",
     "assay --fuel 5 -e 'print(len([].fill(30000000, 0)))'",

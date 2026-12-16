@@ -9,22 +9,60 @@ import "../runtime/value";
 
 const MAX_TEXT: int64 = 1073741824;
 
-// First index at or after `from` where `needle` starts, or -1.
-export fn find_text(text: string, needle: string, from: int64) -> int64 {
-  var last: int64 = text.length - needle.length;
-  var bytes: uint8* = text.chars;
-  if (needle.length == 0) {
-    return if (from <= last) { from } else { -1 };
+struct Finder {
+  needle: string;
+  border: Vec<int32>;
+}
+
+// the table of the longest border of each prefix of the needle
+fn finder_start(needle: string, f: Finder*) {
+  f->needle = needle;
+  if (needle.length < 2) {
+    return;
   }
-  var head: uint8 = needle.chars[0];
-  var i = from;
-  while (i <= last) {
-    if (bytes[i] == head && memcmp(bytes + i, needle.chars, needle.length) == 0) {
-      return i;
+  f->border.push(0);
+  var k: int32 = 0;
+  for i in 1..needle.length {
+    while (k > 0 && needle[i] != needle[k]) {
+      k = f->border.data[k - 1];
+    }
+    if (needle[i] == needle[k]) {
+      k = k + 1;
+    }
+    f->border.push(k);
+  }
+}
+
+// the first index at or after `from` where the needle starts, or -1, in time linear in the text
+fn finder_find(f: Finder*, text: string, from: int64) -> int64 {
+  var m: int64 = f->needle.length;
+  if (m == 0) {
+    return if (from <= (int64)text.length) { from } else { -1 };
+  }
+  var k: int32 = 0;
+  var i: int64 = from;
+  while (i < (int64)text.length) {
+    while (k > 0 && text[i] != f->needle[k]) {
+      k = f->border.data[k - 1];
+    }
+    if (text[i] == f->needle[k]) {
+      k = k + 1;
+    }
+    if (k == m) {
+      return i - m + 1;
     }
     i = i + 1;
   }
   return -1;
+}
+
+// First index at or after `from` where `needle` starts, or -1.
+fn find_text(text: string, needle: string, from: int64) -> int64 {
+  var f: Finder;
+  finder_start(needle, &f);
+  var at: int64 = finder_find(&f, text, from);
+  f.border.release();
+  return at;
 }
 
 fn part(c: NativeCall*, text: string, from: int64, to: int64) -> Value {
@@ -130,13 +168,16 @@ fn text_split(c: NativeCall*) -> bool {
     }
     return true;
   }
+  var f: Finder;
+  finder_start(sep, &f);
   var start: int64 = 0;
-  var at: int64 = find_text(text, sep, 0);
+  var at: int64 = finder_find(&f, text, 0);
   while (at >= 0) {
     array_push(c->heap, out, part(c, text, start, at));
     start = at + (int64)sep.length;
-    at = find_text(text, sep, start);
+    at = finder_find(&f, text, start);
   }
+  f.border.release();
   array_push(c->heap, out, part(c, text, start, n));
   return true;
 }
@@ -209,15 +250,18 @@ fn text_replace(c: NativeCall*) -> bool {
   if (old.length == 0) {
     return bad(c, "the text to replace is empty");
   }
+  var f: Finder;
+  finder_start(old, &f);
   var out: Vec<uint8>;
   var start: int64 = 0;
-  var at: int64 = find_text(text, old, 0);
+  var at: int64 = finder_find(&f, text, 0);
   while (at >= 0) {
     text_add(&out, str_slice(text, start, at - start));
     text_add(&out, fresh);
     start = at + (int64)old.length;
-    at = find_text(text, old, start);
+    at = finder_find(&f, text, start);
   }
+  f.border.release();
   text_add(&out, str_slice(text, start, (int64)text.length - start));
   c->out = text_done(c->heap, &out);
   return true;

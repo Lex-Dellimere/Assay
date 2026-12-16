@@ -81,6 +81,9 @@ example.as:2:19: error: string.replace: the text to replace is empty
 
 `"-".repeat(0 - 2)` faults with `string.repeat: cannot repeat -2 times`.
 
+`find`, `has`, `split` and `replace` take time in proportion to the length of the string plus
+the length of the part they look for, whatever the bytes are.
+
 ## Searching
 
 ```assay
