@@ -29,6 +29,30 @@ assert(
 )
 
 assert(
+    want(
+        hash.sha512("abc"),
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+            + "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+    ),
+    "Expected the sha512 of abc"
+)
+assert(
+    want(
+        hash.blake2b("abc"),
+        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1"
+            + "7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"
+    ),
+    "Expected the blake2b of abc"
+)
+assert(
+    want(
+        hash.blake2b("abc", 32),
+        "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"
+    ),
+    "Expected the blake2b of abc at 32 bytes"
+)
+
+assert(
     want(hash.sha1(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709"),
     "Expected the sha1 of nothing"
 )
