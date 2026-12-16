@@ -2,28 +2,299 @@
 
 `use time`
 
-A time is a number of seconds since the start of 1970 in UTC, with a fraction.
+A time is a whole number of seconds, milliseconds, microseconds or nanoseconds since the start
+of 1970 in UTC, and a date is a map with the whole numbers `"year"`, `"month"`, `"day"`,
+`"hour"`, `"minute"`, `"second"`, `"nanos"`, `"weekday"` (0 is Sunday), `"yearday"` and
+`"offset_min"`, where a field the map leaves out counts as 0.
 
-- `time.now()` returns the time now.
-- `time.clock()` returns seconds on a clock that only moves forward. The difference of two
-  readings is the time that passed between them.
-- `time.sleep(seconds)` waits.
-- `time.date(t)` returns a map with the whole numbers `"year"`, `"month"` from 1, `"day"`
-  from 1, `"hour"`, `"minute"`, `"second"` and `"weekday"`, where Sunday is 0. All are in UTC.
-- `time.text(t)` returns the time as text such as `2026-12-13T08:13:38Z`.
+## Functions
 
-`time.date` and `time.text` use the time now when `t` is left out.
+- `time.unix()` returns the seconds since 1970 now.
+- `time.unix_ms()` returns the milliseconds since 1970 now.
+- `time.unix_us()` returns the microseconds since 1970 now.
+- `time.mono_ns()` returns nanoseconds on a clock that only moves forward. Its zero is
+  unspecified, so only the difference of two readings means anything.
+- `time.mono_us()` returns the same clock in microseconds.
+- `time.mono_ms()` returns the same clock in milliseconds.
+- `time.since_ns(start)` returns the nanoseconds since the `time.mono_ns()` reading `start`.
+- `time.sleep_ns(n)` waits `n` nanoseconds. It returns at once when `n` is 0 or less.
+- `time.sleep_us(n)` waits `n` microseconds.
+- `time.sleep_ms(n)` waits `n` milliseconds.
+- `time.now_utc()` returns the date now, in UTC.
+- `time.utc(ns)` returns the date in UTC of the instant `ns`, in nanoseconds since 1970.
+- `time.at_offset(ns, minutes)` returns the date of the instant `ns` in a zone `minutes` from
+  UTC. `minutes` runs from -1440 to 1440 and is stored in `"offset_min"`.
+- `time.to_unix(date)` returns the seconds since 1970 of a date. It applies `"offset_min"` and
+  leaves out `"nanos"`, `"weekday"` and `"yearday"`.
+- `time.to_unix_ns(date)` returns the nanoseconds since 1970 of a date, with `"nanos"`. The year
+  runs from 1678 to 2261.
+- `time.date(year, month, day, hour, minute, second)` returns the UTC date of the parts. `hour`,
+  `minute` and `second` are 0 when left out. A part out of range rolls over, so month 13 is
+  January of the next year.
+- `time.is_leap_year(year)` is `true` when the year has a 29th of February.
+- `time.days_in_month(year, month)` returns the days in a month, or 0 when `month` is outside
+  1 to 12.
+- `time.days_from_civil(year, month, day)` returns the days from 1970-01-01 to that day.
+- `time.weekday_of_days(days)` returns the weekday, 0 for Sunday, of a count of days since
+  1970-01-01.
+- `time.format_date(date)` returns the date as `2023-11-14`.
+- `time.format_clock(date)` returns the time of day as `22:13:20`.
+- `time.format_iso8601(date, digits)` returns the date as `2023-11-14T22:13:20Z`, or with a zone
+  such as `+01:00` when `"offset_min"` is not 0. `digits` from 0 to 9 adds that many digits of
+  the fraction of the second, and is 0 when left out. A larger or smaller number counts as 9
+  or 0.
+- `time.format_http(ns)` returns the instant `ns` as an HTTP date in GMT, such as
+  `Tue, 14 Nov 2023 22:13:20 GMT`.
+- `time.format_duration(ns)` returns a length of time in its largest fitting unit, such as
+  `250ns`, `1.5ms` or `1h2m3.5s`.
+- `time.parse_iso8601(text)` returns the date in `text`, which is `2026-11-05`, with a time
+  after a `T` or a space, a fraction of a second and a zone of `Z`, `+01:00`, `+0100` or `+01`.
+  The fields are local to the parsed zone, and no zone means UTC.
+- `time.parse_http(text)` returns the nanoseconds since 1970 of an HTTP date such as
+  `Thu, 05 Nov 2026 09:30:00 GMT`.
 
-## Example
+`time.unix` to `time.now_utc`, the first eleven, reach the world: they read a clock or wait.
+
+## Mettle functions
+
+Each function follows the Mettle function of the same name with the prefix `time_`. The
+Mettle source holds the exact rules of the calendar, the formats and the parsers.
+
+- [std/time.mettle](https://github.com/The-Mettle-Project/Mettle/blob/main/stdlib/std/time.mettle)
+  holds the clocks and the sleeps.
+- [std/datetime.mettle][datetime]
+  holds the dates, the formats and the parsers.
+
+## Errors
+
+A parse that Mettle refuses raises a failure. Its `data` is the error text of Mettle, and its
+message adds the function name in front.
 
 ```assay
 use time
 
-let started = time.clock()
-time.sleep(0.01)
-print("waited at least 10 ms: {time.clock() - started >= 0.01}")
+let why = try time.parse_iso8601("5 November") catch e { e.data }
+print(why)
+let text = try time.parse_http("Thu, 05 Nov 2026 09:30:00 UTC") catch e { e.message }
+print(text)
+```
+
+```output
+expected YYYY-MM-DD
+time.parse_http: expected GMT
+```
+
+The first `try` catches the failure of `time.parse_iso8601` and gives its `data`, which is
+`expected YYYY-MM-DD`. The second catches the failure of `time.parse_http` and gives its
+`message`, which is the function name and the error text.
+
+These are faults, and no `try` catches them:
+
+- an argument of the wrong type, such as text where a number goes, or a number with a fraction
+  where a whole number goes
+- a `time.since_ns` start below 0, and a sleep that is too long for 64 bits of nanoseconds
+- a `time.at_offset` zone outside -1440 to 1440 minutes
+- a year more than a billion from year 0 in `time.is_leap_year`, `time.days_in_month` and
+  `time.days_from_civil`
+- a year outside 1678 to 2261 in `time.to_unix_ns`
+- a field of a date map that is no whole number of 32 bits
+- a year outside 0 to 9999 in `time.format_date`, `time.format_iso8601` and `time.format_http`
+
+A program that makes `late` with `time.date(10000, 1, 1)` on line 3 and calls
+`time.format_date(late)` on line 4 ends with:
+
+```text
+late.as:4:23: error: time.format_date: the year must be from 0 to 9999
+    print(time.format_date(late))
+                          ^
+  in top level (late.as:4)
+```
+
+## Breaking an instant into a date
+
+```assay
+use time
 
 let launch = 1700000000
-print(time.text(launch))
-print("day", time.date(launch)["day"], "of month", time.date(launch)["month"])
+let moment = time.utc(launch * 1000000000)
+print(moment["year"], moment["month"], moment["day"])
+print("weekday", moment["weekday"], "yearday", moment["yearday"])
+print(time.format_iso8601(moment))
+print(time.format_date(moment))
+print(time.format_clock(moment))
+print(time.format_http(launch * 1000000000))
 ```
+
+```output
+2023 11 14
+weekday 2 yearday 318
+2023-11-14T22:13:20Z
+2023-11-14
+22:13:20
+Tue, 14 Nov 2023 22:13:20 GMT
+```
+
+`launch` is 1700000000 seconds. `time.utc` takes nanoseconds, so the program multiplies by
+1000000000 and gets a date map in `moment`.
+
+- Line 5 of the program prints the year, month and day of the map: `2023 11 14`.
+- Line 6 prints the weekday, 2 for Tuesday, and the day of the year, 318.
+- `time.format_iso8601(moment)` gives `2023-11-14T22:13:20Z`, the whole date and time with `Z`
+  for UTC.
+- `time.format_date(moment)` gives the day alone, and `time.format_clock(moment)` the time of
+  day alone.
+- `time.format_http` takes the instant in nanoseconds and gives the HTTP date, which names the
+  weekday and the month.
+
+## Building a date
+
+```assay
+use time
+
+let made = time.date(2026, 12, 25, 18, 30, 5)
+print(time.format_iso8601(made))
+print("weekday", made["weekday"], "yearday", made["yearday"])
+print(time.to_unix(made))
+let rolled = time.date(2026, 13, 1)
+print(time.format_iso8601(rolled))
+let midnight = time.date(2026, 12, 25)
+print(time.to_unix(made) - time.to_unix(midnight))
+let partial = ["year": 1970, "month": 1, "day": 2]
+print(time.to_unix_ns(partial))
+print(time.days_in_month(2026, 2), time.is_leap_year(2028))
+```
+
+```output
+2026-12-25T18:30:05Z
+weekday 5 yearday 359
+1798223405
+2027-01-01T00:00:00Z
+66605
+86400000000000
+28 true
+```
+
+- `time.date(2026, 12, 25, 18, 30, 5)` makes the date map for 18:30:05 on 25 December 2026.
+  `time.format_iso8601` prints it on output line 1.
+- The weekday is 5, a Friday, and the day of the year is 359.
+- `time.to_unix(made)` turns the map back into 1798223405 seconds.
+- `time.date(2026, 13, 1)` has month 13, which rolls over to January 2027, so the output is
+  `2027-01-01T00:00:00Z`.
+- `midnight` leaves out the hour, minute and second, so they are 0. The difference of the two
+  `time.to_unix` results is the 66605 seconds from midnight to 18:30:05.
+- `partial` is a map with only a year, a month and a day. The fields it leaves out count as 0,
+  so `time.to_unix_ns` gives the 86400000000000 nanoseconds of one day after 1970-01-01.
+- The last line prints the 28 days of February 2026 and `true`, because 2028 is a leap year.
+
+## Offsets
+
+```assay
+use time
+
+let instant = 1700000000 * 1000000000 + 500000000
+let tokyo = time.at_offset(instant, 540)
+print(tokyo["day"], tokyo["hour"], tokyo["offset_min"])
+print(time.format_iso8601(tokyo))
+print(time.format_iso8601(tokyo, 3))
+let pacific = time.at_offset(instant, -480)
+print(time.format_iso8601(pacific, 9))
+print(time.to_unix(pacific) == time.to_unix(tokyo))
+print(time.to_unix_ns(pacific) == instant)
+```
+
+```output
+15 7 540
+2023-11-15T07:13:20+09:00
+2023-11-15T07:13:20.500+09:00
+2023-11-14T14:13:20.500000000-08:00
+true
+true
+```
+
+A number holds a whole value exactly up to 9007199254740992, so a count of nanoseconds in 2023
+keeps its low digits only when they divide by 256. The 500000000 of `instant` does.
+
+- `time.at_offset(instant, 540)` gives the date in a zone 540 minutes, or 9 hours, ahead of UTC.
+  Output line 1 prints its day, 15, its hour, 7, and its `"offset_min"`, 540.
+- `time.format_iso8601(tokyo)` prints `2023-11-15T07:13:20+09:00`. The zone shows because
+  `"offset_min"` is not 0.
+- With 3 as `digits` the output adds `.500`, the half second of `instant`.
+- `pacific` is the same instant 480 minutes behind UTC, and 9 digits print as
+  `.500000000-08:00`.
+- `time.to_unix` of both dates gives the same seconds, and `time.to_unix_ns` of `pacific`
+  gives `instant` back, so each line is `true`.
+
+## Parsing
+
+```assay
+use time
+
+let parsed = time.parse_iso8601("2026-11-05T09:30:00.125+01:00")
+print(parsed["hour"], parsed["nanos"], parsed["offset_min"])
+print("weekday", parsed["weekday"], "yearday", parsed["yearday"])
+print(time.format_iso8601(parsed, 3))
+print(time.to_unix(parsed))
+let day = time.parse_iso8601("2026-11-05")
+print(time.format_iso8601(day))
+let ns = time.parse_http("Thu, 05 Nov 2026 09:30:00 GMT")
+print(ns)
+print(time.format_http(ns))
+```
+
+```output
+9 125000000 60
+weekday 4 yearday 309
+2026-11-05T09:30:00.125+01:00
+1793867400
+2026-11-05T00:00:00Z
+1793871000000000000
+Thu, 05 Nov 2026 09:30:00 GMT
+```
+
+- `time.parse_iso8601` reads the text with a fraction and a zone of `+01:00`. Output line 1
+  prints the hour 9, the `"nanos"` 125000000 and the `"offset_min"` 60.
+- Output line 2 prints the weekday 4, a Thursday, and the day of the year 309, which the
+  parser fills in.
+- `time.format_iso8601(parsed, 3)` writes the date back with the same zone.
+- `time.to_unix(parsed)` gives 1793867400, one hour before 09:30:00 UTC because the date is an
+  hour ahead of UTC.
+- A text with only a day, `2026-11-05`, reads as midnight UTC.
+- `time.parse_http` reads an HTTP date and returns nanoseconds, 1793871000000000000.
+  `time.format_http` turns them back into the same text.
+
+## Durations
+
+```assay
+use time
+
+let before = time.mono_ns()
+time.sleep_ms(20)
+let spent = time.since_ns(before)
+print("slept at least 20 ms:", spent >= 20 * 1000000)
+print("took under a minute:", spent < 60 * 1000000000)
+print(time.format_duration(250))
+print(time.format_duration(250000))
+print(time.format_duration(1500000))
+print(time.format_duration(3723500000000))
+print(time.format_duration(-90 * 1000000000))
+```
+
+```output
+slept at least 20 ms: true
+took under a minute: true
+250ns
+250us
+1.5ms
+1h2m3.5s
+-1m30s
+```
+
+- `time.mono_ns()` reads the forward clock into `before`.
+- `time.sleep_ms(20)` waits 20 milliseconds.
+- `time.since_ns(before)` gives the nanoseconds that passed, which is `spent`.
+- Output line 1 is `true` when `spent` is at least 20 milliseconds, written as
+  20000000 nanoseconds. Output line 2 is `true` when it is under a minute.
+- `time.format_duration` picks the largest unit that fits: `250ns`, `250us`, `1.5ms` and
+  `1h2m3.5s`. A negative length gets a minus sign, so -90 seconds is `-1m30s`.
+
+[datetime]: https://github.com/The-Mettle-Project/Mettle/blob/main/stdlib/std/datetime.mettle

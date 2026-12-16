@@ -12,7 +12,7 @@ assay build [-o OUT] [--target TRIPLE] FILE
 ```
 
 `assay FILE` checks the program, then runs it. The arguments after the file reach the
-program through [`os.args`](lib/os.md).
+program through [`env.args`](lib/env.md).
 
 - `-e CODE` runs the code given on the command line.
 - `-i` reads lines and runs each one. A line that leaves a bracket open goes on with the next.
@@ -833,6 +833,7 @@ order.as:1:17: error: header holds u16 length, so say big or little after its br
 items of type `T`. In a record field, `n` is an expression over the fields before it.
 
 ```assay
+use env
 use bytes
 
 type head = { kind: u8, length: u16 } big
@@ -1303,7 +1304,7 @@ values. `feeder` runs `feed` in a task, which sends 0 to 4 and closes the channe
 `for v in numbers` adds each value to `total` until the channel is closed and empty, and the
 second `print` writes the sum, 10.
 
-A top level `let r = os.env("HOME")` that a task reads stops the program at `wait`:
+A top level `let r = env.get("HOME")` that a task reads stops the program at `wait`:
 
 ```text
 world.as:7:18: error: 'r' has no value in a task

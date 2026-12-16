@@ -1,9 +1,10 @@
 # runs every assay example in the documents and expects each to end with status 0
 use fs
+use env
 use os
 
-let assay = os.args()[0]
-let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_docs"
+let assay = env.args()[0]
+let folder = (env.get("TMPDIR") ?? "/tmp") + "/assay_docs"
 
 # the code of each block that starts with an assay fence, and the text of an output block right
 # after it or nil

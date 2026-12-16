@@ -501,7 +501,7 @@ for round in 0..3 {
 assert(kept == 3, "Expected each pattern to mean the same on every pass")
 
 # time grows with the text and never with the ways a pattern could match
-let started = time.clock()
+let started = time.mono_ns()
 let long = "a".repeat(30000)
 assert(not regex.test("(a*)*b", long), "Expected no match without a b")
 assert(not regex.test("(a+)+$", long + "b"), "Expected no match before the b")
@@ -511,4 +511,4 @@ assert(regex.find("^(a?)\{30}a\{30}$", "a".repeat(30))["end"] == 30, "Expected t
 assert(len(regex.all("a?", long)) == 30001, "Expected a match for each byte and one at the end")
 assert(len(regex.replace("a*?", long, "-")) == 60001, "Expected a dash around each byte")
 assert(len(regex.split("", long)) == 30000, "Expected a piece for each byte")
-assert(time.clock() - started < 0.5, "Expected linear time")
+assert(time.since_ns(started) < 500000000, "Expected linear time")

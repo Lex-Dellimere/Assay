@@ -2298,7 +2298,7 @@ assay build [-o OUT] [--target TRIPLE] FILE
 ```
 
 - `assay file.as` checks the program, then runs it. The arguments after the file reach the
-  program through `os.args`.
+  program through `env.args`.
 
 ```bash
 assay args.as one two

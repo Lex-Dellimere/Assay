@@ -48,7 +48,7 @@ fn closed() -> any {
     for i in 0..200 {
         when { kind == nil -> {
             kind = try net.write(peer, "more") catch e { e.data }
-            time.sleep(0.01)
+            time.sleep_ms(10)
         } }
     }
     return kind

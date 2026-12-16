@@ -1,16 +1,13 @@
-// The io, fs, time and os modules.
+// the io fs and os modules
 import "std/arena";
 import "std/conv";
 import "std/core";
-import "std/datetime";
-import "std/env";
 import "std/file";
 import "std/fs";
 import "std/io";
 import "std/mem";
 import "std/process";
 import "std/strbuf";
-import "std/time";
 import "../compile/bytecode";
 import "../common/files";
 import "../common/output";
@@ -243,101 +240,12 @@ fn fs_rename(c: NativeCall*) -> bool {
   return moved >= 0 || fs_fail(c, -moved, from);
 }
 
-fn time_now(c: NativeCall*) -> bool {
-  c->out = v_num((float64)time_unix_ns() / 1000000000.0);
-  return true;
-}
-
-fn time_clock(c: NativeCall*) -> bool {
-  c->out = v_num((float64)time_mono_ns() / 1000000000.0);
-  return true;
-}
-
-fn time_sleep(c: NativeCall*) -> bool {
-  var seconds = 0.0;
-  if (!num_arg(c, 0, &seconds)) {
-    return false;
-  }
-  if (seconds > 0.0 && seconds < 4000000000.0) {
-    time_sleep_ns((int64)(seconds * 1000000000.0));
-  }
-  return true;
-}
-
-// the utc date of a time in seconds since 1970 or of now
-// it moves by whole cycles of 400 years which repeat so the nanoseconds fit in int64
-fn date_of(c: NativeCall*, out: DateTime*) -> bool {
-  var seconds: float64 = (float64)time_unix_ns() / 1000000000.0;
-  if (has_arg(c, 0) && !num_arg(c, 0, &seconds)) {
-    return false;
-  }
-  if (seconds != seconds || seconds < -62000000000.0 || seconds > 250000000000.0) {
-    return bad(c, "the time is out of range");
-  }
-  var days: int64 = (int64)floor(seconds / 86400.0);
-  var cycles: int64 = time_floor_div(days + 73048, 146097);
-  var ms: int64 = (int64)floor(seconds * 1000.0) - cycles * 146097 * 86400000;
-  *out = time_utc(ms * 1000000);
-  out->year = out->year + (int32)(cycles * 400);
-  return true;
-}
-
 fn set_field(c: NativeCall*, name: string, value: int32) {
   map_set(c->heap, c->out, str_new_text(c->heap, name), v_num((float64)value));
 }
 
 fn set_text(c: NativeCall*, name: string, value: string) {
   map_set(c->heap, c->out, str_new_text(c->heap, name), str_new_text(c->heap, value));
-}
-
-fn time_date_(c: NativeCall*) -> bool {
-  var dt: DateTime;
-  if (!date_of(c, &dt)) {
-    return false;
-  }
-  c->out = new_map(c->heap);
-  set_field(c, "year", dt.year);
-  set_field(c, "month", dt.month);
-  set_field(c, "day", dt.day);
-  set_field(c, "hour", dt.hour);
-  set_field(c, "minute", dt.minute);
-  set_field(c, "second", dt.second);
-  set_field(c, "weekday", dt.weekday);
-  return true;
-}
-
-fn time_text(c: NativeCall*) -> bool {
-  var dt: DateTime;
-  var buf: uint8[48];
-  if (!date_of(c, &dt)) {
-    return false;
-  }
-  var n: int64 = time_format_iso8601(dt, 0, &buf[0], 48);
-  c->out = new_str(c->heap, &buf[0], (int32)n);
-  return true;
-}
-
-fn os_args(c: NativeCall*) -> bool {
-  var out: int32 = new_array(c->heap, c->prog->args.len);
-  for i in 0..c->prog->args.len {
-    array_push(c->heap, out, str_new_text(c->heap, c->prog->args.data[i]));
-  }
-  c->out = v_obj(out);
-  return true;
-}
-
-fn os_env(c: NativeCall*) -> bool {
-  var name = "";
-  if (!str_arg(c, 0, &name)) {
-    return false;
-  }
-  match (env_get(name)) {
-    case Some(value): {
-      c->out = str_new_text(c->heap, value);
-    }
-    case None: { }
-  }
-  return true;
 }
 
 // os.run(args, input) runs a program to its end and gives a map with its exit status, its
@@ -407,15 +315,7 @@ export fn natives_sys(p: Program*) {
   member_io(p, "make_dir", &fs_make_dir);
   member_io(p, "remove", &fs_remove_);
   member_io(p, "rename", &fs_rename);
-  module_add(p, "time");
-  member_io(p, "now", &time_now);
-  member_io(p, "clock", &time_clock);
-  member_io(p, "sleep", &time_sleep);
-  member_io(p, "date", &time_date_);
-  member_io(p, "text", &time_text);
   module_add(p, "os");
-  member_io(p, "args", &os_args);
-  member_io(p, "env", &os_env);
   member_io(p, "exit", &os_exit);
   member_io(p, "run", &os_run);
 }

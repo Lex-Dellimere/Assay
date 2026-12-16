@@ -8,7 +8,7 @@ flowchart LR
   builtins["built in functions<br/>assert print len str num type error"]
   always["always visible"] ==> builtins
   always ==> methods["methods<br/>string, array, map"]
-  uses["use name"] ==> math & io & fs & time & os & json & regex
+  uses["use name"] ==> math & io & fs & time & env & os & json & regex
   uses ==> path & url & csv & cli & bytes & hash
   uses ==> utf8 & sys & term & net & http & gc & memory
 ```
@@ -21,6 +21,7 @@ flowchart LR
 - [io](io.md)
 - [fs](fs.md)
 - [time](time.md)
+- [env](env.md)
 - [os](os.md)
 - [json](json.md)
 - [regex](regex.md)
@@ -45,6 +46,6 @@ one of `"not_found"`, `"denied"`, `"exists"` and `"io"`. The page of each other 
 own.
 
 During the check pass `print`, `io.write` and `io.warn` print nothing, and a call to any
-function of `io`, `fs`, `time`, `os`, `sys`, `term`, `net`, `http` or `gc` that reads or
+function of `io`, `fs`, `time`, `env`, `os`, `sys`, `term`, `net`, `http` or `gc` that reads or
 changes the outside world, or to `math.random` or `math.seed`, sets the function under check
 aside.

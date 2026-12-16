@@ -1,7 +1,7 @@
 # the math, time and os modules
 use math
 use time
-use os
+use env
 
 fn near(a: num, b: num) -> bool { math.abs(a - b) < 0.000000001 }
 
@@ -42,22 +42,36 @@ for i in 0..1000 {
 }
 assert(ok, "Expected random numbers inside their ranges")
 
-assert(time.now() > 1700000000, "Expected seconds since 1970")
-let start = time.clock()
-time.sleep(0.01)
-assert(time.clock() - start >= 0.009, "Expected sleep to wait")
-assert(time.text(0) == "1970-01-01T00:00:00Z", "Expected the text of a time")
-assert(time.text(1700000000) == "2023-11-14T22:13:20Z", "Expected the text of a later time")
-let d = time.date(1700000000)
+assert(time.unix() > 1700000000, "Expected seconds since 1970")
+let start = time.mono_ns()
+time.sleep_ms(10)
+assert(time.since_ns(start) >= 9000000, "Expected sleep to wait")
+let epoch = time.utc(0)
+assert(time.format_iso8601(epoch) == "1970-01-01T00:00:00Z", "Expected the text of a time")
+let d = time.utc(1700000000 * 1000000000)
+assert(time.format_iso8601(d) == "2023-11-14T22:13:20Z", "Expected the text of a later time")
 assert(d["year"] == 2023 and d["month"] == 11 and d["day"] == 14, "Expected the date")
 assert(d["hour"] == 22 and d["minute"] == 13 and d["second"] == 20, "Expected the time of day")
-assert(d["weekday"] == 2, "Expected Tuesday as day 2 of the week")
-assert(len(time.text()) == 20 and time.date()["year"] >= 2024, "Expected the time now by default")
+assert(d["weekday"] == 2 and d["yearday"] == 318, "Expected Tuesday, day 318 of the year")
+assert(time.to_unix(d) == 1700000000, "Expected the seconds back from the date")
+assert(time.now_utc()["year"] >= 2026, "Expected the date now")
+let shifted = time.format_iso8601(time.at_offset(0, 90), 3)
+assert(shifted == "1970-01-01T01:30:00.000+01:30", "Expected an offset and three digits")
+assert(time.format_duration(3723500000000) == "1h2m3.5s", "Expected a duration as text")
+assert(time.format_http(0) == "Thu, 01 Jan 1970 00:00:00 GMT", "Expected an http date")
+assert(time.parse_http("Thu, 01 Jan 1970 00:00:00 GMT") == 0, "Expected an http date read")
+let read = time.parse_iso8601("2026-11-05T09:30:00+01:00")
+assert(read["hour"] == 9 and read["offset_min"] == 60, "Expected the parts of a date read")
+assert((try time.parse_iso8601("nope") catch e { e.data }) != nil, "Expected a failure")
+assert(time.is_leap_year(2024) and not time.is_leap_year(1900), "Expected leap years")
+assert(time.days_in_month(2023, 2) == 28 and time.days_in_month(2023, 14) == 0, "Expected days")
 
-assert(type(os.args()) == "array", "Expected the arguments as an array")
-assert(type(os.env("PATH")) == "string", "Expected a variable of the environment")
-assert(os.env("ASSAY_NO_SUCH_VARIABLE") == nil, "Expected nil for a variable that is not set")
+assert(type(env.args()) == "array", "Expected the arguments as an array")
+assert(type(env.get("PATH")) == "string", "Expected a variable of the environment")
+assert(env.get("ASSAY_NO_SUCH_VARIABLE") == nil, "Expected nil for a variable that is not set")
+assert(env.get_or("ASSAY_NO_SUCH_VARIABLE", "x") == "x", "Expected the fallback")
+assert(env.has("PATH") and env.list("PATH")["PATH"] == env.get("PATH"), "Expected the list")
 
-let far = time.date(1.0e10)
-assert(far["year"] == 2286 and far["month"] == 11 and far["day"] == 20, "Expected a date past 2262")
-assert(time.date(-62000000000)["year"] == 5, "Expected a date in year 5")
+let far = time.date(2286, 11, 20)
+assert(time.to_unix(far) == 9999936000, "Expected a date past 2262")
+assert(time.format_date(time.date(5, 1, 1)) == "0005-01-01", "Expected a date in year 5")

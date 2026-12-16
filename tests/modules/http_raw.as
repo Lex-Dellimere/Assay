@@ -1,8 +1,8 @@
 # answers requests with hand written responses so that the http client can be tried on them
 use net
-use os
+use env
 
-let server = net.listen(num(os.args()[0]))
+let server = net.listen(num(env.args()[0]))
 net.timeout(server, 15)
 
 let pieces = "5\r\nhello\r\n6;a=b\r\n world\r\n0\r\nT: x\r\n\r\n"

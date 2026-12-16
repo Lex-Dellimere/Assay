@@ -1,10 +1,10 @@
 # serves a few routes with the http module so that the http client can be tried on it
 use http
 use net
-use os
+use env
 use json
 
-let server = http.listen(num(os.args()[0]))
+let server = http.listen(num(env.args()[0]))
 net.timeout(server, 15)
 
 for {

@@ -1,4 +1,4 @@
 # prints the arguments after the program name
-use os
+use env
 
-print(os.args())
+print(env.args())

@@ -1,5 +1,6 @@
 # runs the term module on a terminal and ends in the way that its argument names
 use term
+use env
 use os
 
 fn say(text: str) -> nil { print("{text}\r") }
@@ -11,7 +12,7 @@ say("size {term.size()}")
 say("style {term.style("hi", "bold green on_white")}")
 term.move(2, 5)
 say("ready")
-let mode = os.args()[0]
+let mode = env.args()[0]
 when {
     mode == "fault" -> { term.style("x", "nope") }
     mode == "exit" -> { os.exit(3) }

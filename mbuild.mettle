@@ -37,7 +37,7 @@ fn cli_tests() {
   cli("eval", "assay -e 'print(6 * 7)'", "0", "42");
   cli(
     "args",
-    "assay -e 'use os; print(os.args())' one two",
+    "assay -e 'use env; print(env.args())' one two",
     "0",
     "[\"one\", \"two\"]"
   );

@@ -2,7 +2,7 @@
 
 `use cli`
 
-- `cli.parse(args, spec)` reads an array of strings, such as `os.args()`, and returns a map.
+- `cli.parse(args, spec)` reads an array of strings, such as `env.args()`, and returns a map.
 
 `spec` maps the name of each option to its default. The kind of the default says how the
 option reads:
@@ -30,6 +30,7 @@ and for a value given to a flag. The message names the option.
 ## Example
 
 ```assay
+use env
 use cli
 
 let spec = ["verbose": false, "count": 1, "out": "a.txt"]

@@ -234,6 +234,27 @@ export fn has_arg(c: NativeCall*, i: int32) -> bool = i < c->argc && !is_nil(c->
   return true;
 }
 
+// a whole number argument that int64 holds
+@noinline export fn whole_arg(c: NativeCall*, i: int32, out: int64*) -> bool {
+  var x: float64 = if (i < c->argc && is_num(c->args[i])) { as_num(c->args[i]) } else { 0.5 };
+  if (x >= 9223372036854775807.0 || x <= -9223372036854775807.0) {
+    return bad(c, "argument {i + 1} is out of range");
+  }
+  if (!is_whole(x)) {
+    return wrong(c, i, "a whole number");
+  }
+  *out = (int64)x;
+  return true;
+}
+
+@noinline export fn map_arg(c: NativeCall*, i: int32, out: Value*) -> bool {
+  if (i >= c->argc || !is_map(c->args[i])) {
+    return wrong(c, i, "a map");
+  }
+  *out = c->args[i];
+  return true;
+}
+
 @noinline export fn self_str(c: NativeCall*, out: string*) -> bool {
   if (!is_str(c->self)) {
     return bad(c, "must be called on a string, not {type_of(c->heap, c->self)}");

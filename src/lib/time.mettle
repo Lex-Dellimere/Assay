@@ -1,0 +1,316 @@
+// the time module over std time and std datetime
+import "std/datetime";
+import "std/time";
+import "../compile/bytecode";
+import "../runtime/heap";
+import "../runtime/maps";
+import "../runtime/natives";
+import "../runtime/value";
+
+const MOST_NS: int64 = 9223372036854775807;
+const MOST_YEAR: int64 = 1000000000;
+
+fn give_whole(c: NativeCall*, n: int64) -> bool {
+  c->out = v_num((float64)n);
+  return true;
+}
+
+fn time_unix_(c: NativeCall*) -> bool = give_whole(c, time_unix());
+
+fn time_unix_ms_(c: NativeCall*) -> bool = give_whole(c, time_unix_ms());
+
+fn time_unix_us_(c: NativeCall*) -> bool = give_whole(c, time_unix_us());
+
+fn time_mono_ns_(c: NativeCall*) -> bool = give_whole(c, time_mono_ns());
+
+fn time_mono_us_(c: NativeCall*) -> bool = give_whole(c, time_mono_us());
+
+fn time_mono_ms_(c: NativeCall*) -> bool = give_whole(c, time_mono_ms());
+
+fn time_since_ns_(c: NativeCall*) -> bool {
+  var start: int64 = 0;
+  if (!whole_arg(c, 0, &start)) {
+    return false;
+  }
+  if (start < 0) {
+    return bad(c, "argument 1 is out of range");
+  }
+  return give_whole(c, time_since_ns(start));
+}
+
+fn pause(c: NativeCall*, unit: int64) -> bool {
+  var n: int64 = 0;
+  if (!whole_arg(c, 0, &n)) {
+    return false;
+  }
+  if (n > MOST_NS / unit) {
+    return bad(c, "argument 1 is out of range");
+  }
+  if (n > 0) {
+    time_sleep_ns(n * unit);
+  }
+  c->out = v_nil();
+  return true;
+}
+
+fn time_sleep_ns_(c: NativeCall*) -> bool = pause(c, TIME_NANOSECOND);
+
+fn time_sleep_us_(c: NativeCall*) -> bool = pause(c, TIME_MICROSECOND);
+
+fn time_sleep_ms_(c: NativeCall*) -> bool = pause(c, TIME_MILLISECOND);
+
+fn put_part(c: NativeCall*, m: Value, name: string, value: int32) {
+  map_set(c->heap, m, str_new_text(c->heap, name), v_num((float64)value));
+}
+
+fn give_date(c: NativeCall*, dt: DateTime) -> bool {
+  var m: Value = new_map(c->heap);
+  put_part(c, m, "year", dt.year);
+  put_part(c, m, "month", dt.month);
+  put_part(c, m, "day", dt.day);
+  put_part(c, m, "hour", dt.hour);
+  put_part(c, m, "minute", dt.minute);
+  put_part(c, m, "second", dt.second);
+  put_part(c, m, "nanos", dt.nanos);
+  put_part(c, m, "weekday", dt.weekday);
+  put_part(c, m, "yearday", dt.yearday);
+  put_part(c, m, "offset_min", dt.offset_min);
+  c->out = m;
+  return true;
+}
+
+// a field the map leaves out or sets to nil is 0
+fn take_part(c: NativeCall*, m: Value, name: string, out: int32*) -> bool {
+  var v: Value = map_get(c->heap, m, str_new_text(c->heap, name));
+  *out = 0;
+  if (is_nil(v)) {
+    return true;
+  }
+  var x: float64 = if (is_num(v)) { as_num(v) } else { 0.5 };
+  if (!is_whole(x) || x > 2147483647.0 || x < -2147483648.0) {
+    return bad(c, "the field {name} of the date must be a whole number of 32 bits");
+  }
+  *out = (int32)x;
+  return true;
+}
+
+fn date_arg(c: NativeCall*, i: int32, dt: DateTime*) -> bool {
+  var m: Value = v_nil();
+  return map_arg(c, i, &m)
+    && take_part(c, m, "year", &dt->year)
+    && take_part(c, m, "month", &dt->month)
+    && take_part(c, m, "day", &dt->day)
+    && take_part(c, m, "hour", &dt->hour)
+    && take_part(c, m, "minute", &dt->minute)
+    && take_part(c, m, "second", &dt->second)
+    && take_part(c, m, "nanos", &dt->nanos)
+    && take_part(c, m, "weekday", &dt->weekday)
+    && take_part(c, m, "yearday", &dt->yearday)
+    && take_part(c, m, "offset_min", &dt->offset_min);
+}
+
+fn time_now_utc_(c: NativeCall*) -> bool = give_date(c, time_now_utc());
+
+fn time_utc_(c: NativeCall*) -> bool {
+  var ns: int64 = 0;
+  if (!whole_arg(c, 0, &ns)) {
+    return false;
+  }
+  return give_date(c, time_utc(ns));
+}
+
+fn time_at_offset_(c: NativeCall*) -> bool {
+  var ns: int64 = 0;
+  var offset = 0;
+  if (!whole_arg(c, 0, &ns) || !int_arg(c, 1, false, 0, &offset)) {
+    return false;
+  }
+  if (offset < -1440 || offset > 1440) {
+    return bad(c, "the offset must be from -1440 to 1440 minutes");
+  }
+  if (ns > MOST_NS - TIME_DAY || ns < TIME_DAY - MOST_NS) {
+    return bad(c, "argument 1 is out of range");
+  }
+  return give_date(c, time_at_offset(ns, offset));
+}
+
+fn time_to_unix_(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  if (!date_arg(c, 0, &dt)) {
+    return false;
+  }
+  return give_whole(c, time_to_unix(dt));
+}
+
+fn time_to_unix_ns_(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  if (!date_arg(c, 0, &dt)) {
+    return false;
+  }
+  if (dt.year < 1678 || dt.year > 2261) {
+    return bad(c, "the date is out of the range of nanoseconds in int64");
+  }
+  return give_whole(c, time_to_unix_ns(dt));
+}
+
+fn time_date_(c: NativeCall*) -> bool {
+  var p: int32[6];
+  for i in 0..6 {
+    if (!int_arg(c, i, i >= 3, 0, &p[i])) {
+      return false;
+    }
+  }
+  return give_date(c, time_date(p[0], p[1], p[2], p[3], p[4], p[5]));
+}
+
+fn year_arg(c: NativeCall*, out: int64*) -> bool {
+  if (!whole_arg(c, 0, out)) {
+    return false;
+  }
+  if (*out > MOST_YEAR || *out < -MOST_YEAR) {
+    return bad(c, "the year must be within a billion years of year 0");
+  }
+  return true;
+}
+
+fn time_is_leap_year_(c: NativeCall*) -> bool {
+  var year: int64 = 0;
+  if (!year_arg(c, &year)) {
+    return false;
+  }
+  c->out = v_bool(time_is_leap_year(year));
+  return true;
+}
+
+fn time_days_in_month_(c: NativeCall*) -> bool {
+  var year: int64 = 0;
+  var month = 0;
+  if (!year_arg(c, &year) || !int_arg(c, 1, false, 0, &month)) {
+    return false;
+  }
+  return give_whole(c, (int64)time_days_in_month(year, month));
+}
+
+fn time_days_from_civil_(c: NativeCall*) -> bool {
+  var year: int64 = 0;
+  var month = 0;
+  var day = 0;
+  if (!year_arg(c, &year) || !int_arg(c, 1, false, 0, &month)) {
+    return false;
+  }
+  if (!int_arg(c, 2, false, 0, &day)) {
+    return false;
+  }
+  return give_whole(c, time_days_from_civil(year, month, day));
+}
+
+fn time_weekday_of_days_(c: NativeCall*) -> bool {
+  var days: int64 = 0;
+  if (!whole_arg(c, 0, &days)) {
+    return false;
+  }
+  return give_whole(c, (int64)time_weekday_of_days(days));
+}
+
+fn give_text(c: NativeCall*, buf: uint8*, n: int64) -> bool {
+  if (n < 0) {
+    return bad(c, "the year must be from 0 to 9999");
+  }
+  c->out = new_str(c->heap, buf, (int32)n);
+  return true;
+}
+
+fn time_format_date_(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  var buf: uint8[48];
+  return date_arg(c, 0, &dt) && give_text(c, &buf[0], time_format_date(dt, &buf[0], 48));
+}
+
+fn time_format_clock_(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  var buf: uint8[48];
+  return date_arg(c, 0, &dt) && give_text(c, &buf[0], time_format_clock(dt, &buf[0], 48));
+}
+
+fn time_format_iso8601_(c: NativeCall*) -> bool {
+  var dt: DateTime;
+  var digits = 0;
+  var buf: uint8[48];
+  if (!date_arg(c, 0, &dt) || !int_arg(c, 1, true, 0, &digits)) {
+    return false;
+  }
+  return give_text(c, &buf[0], time_format_iso8601(dt, digits, &buf[0], 48));
+}
+
+fn time_format_http_(c: NativeCall*) -> bool {
+  var ns: int64 = 0;
+  var buf: uint8[48];
+  return whole_arg(c, 0, &ns) && give_text(c, &buf[0], time_format_http(ns, &buf[0], 48));
+}
+
+fn time_format_duration_(c: NativeCall*) -> bool {
+  var ns: int64 = 0;
+  var buf: uint8[48];
+  return whole_arg(c, 0, &ns) && give_text(c, &buf[0], time_format_duration(ns, &buf[0], 48));
+}
+
+fn time_parse_iso8601_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  match (time_parse_iso8601(text)) {
+    case Ok(dt): {
+      return give_date(c, dt);
+    }
+    case Err(why): {
+      return refuse(c, why, why);
+    }
+  }
+}
+
+fn time_parse_http_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text)) {
+    return false;
+  }
+  match (time_parse_http(text)) {
+    case Ok(ns): {
+      return give_whole(c, ns);
+    }
+    case Err(why): {
+      return refuse(c, why, why);
+    }
+  }
+}
+
+export fn natives_time(p: Program*) {
+  module_add(p, "time");
+  member_io(p, "unix", &time_unix_);
+  member_io(p, "unix_ms", &time_unix_ms_);
+  member_io(p, "unix_us", &time_unix_us_);
+  member_io(p, "mono_ns", &time_mono_ns_);
+  member_io(p, "mono_us", &time_mono_us_);
+  member_io(p, "mono_ms", &time_mono_ms_);
+  member_io(p, "since_ns", &time_since_ns_);
+  member_io(p, "sleep_ns", &time_sleep_ns_);
+  member_io(p, "sleep_us", &time_sleep_us_);
+  member_io(p, "sleep_ms", &time_sleep_ms_);
+  member_io(p, "now_utc", &time_now_utc_);
+  member_fn(p, "utc", &time_utc_);
+  member_fn(p, "at_offset", &time_at_offset_);
+  member_fn(p, "to_unix", &time_to_unix_);
+  member_fn(p, "to_unix_ns", &time_to_unix_ns_);
+  member_fn(p, "date", &time_date_);
+  member_fn(p, "is_leap_year", &time_is_leap_year_);
+  member_fn(p, "days_in_month", &time_days_in_month_);
+  member_fn(p, "days_from_civil", &time_days_from_civil_);
+  member_fn(p, "weekday_of_days", &time_weekday_of_days_);
+  member_fn(p, "format_date", &time_format_date_);
+  member_fn(p, "format_clock", &time_format_clock_);
+  member_fn(p, "format_iso8601", &time_format_iso8601_);
+  member_fn(p, "format_http", &time_format_http_);
+  member_fn(p, "format_duration", &time_format_duration_);
+  member_fn(p, "parse_iso8601", &time_parse_iso8601_);
+  member_fn(p, "parse_http", &time_parse_http_);
+}

@@ -130,7 +130,7 @@ fn start(script: str) -> str {
     for tries < 100 {
         let probe = try net.connect("127.0.0.1", at) catch e { nil }
         when { probe != nil -> { net.close(probe); break } }
-        time.sleep(0.05)
+        time.sleep_ms(50)
         tries += 1
     }
     return "http://127.0.0.1:" + str(at)

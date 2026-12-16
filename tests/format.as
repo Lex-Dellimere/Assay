@@ -1,9 +1,10 @@
 # formats the files of the project and expects each one back as it is
 use fs
+use env
 use os
 
-let assay = os.args()[0]
-let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_format"
+let assay = env.args()[0]
+let folder = (env.get("TMPDIR") ?? "/tmp") + "/assay_format"
 
 # what assay prints for the arguments, which must end with status 0
 fn output(arguments: array) -> str {

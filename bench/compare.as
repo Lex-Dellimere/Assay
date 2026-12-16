@@ -51,9 +51,9 @@ fn version_of(lang: map) -> str? {
 fn best_time(command: array, runs: int) -> num {
     var best = math.inf
     for i in 0..runs {
-        let started = time.clock()
+        let started = time.mono_ns()
         let result = os.run(command)
-        let took = (time.clock() - started) * 1000
+        let took = time.since_ns(started) / 1000000
         when { result["status"] != 0 -> { error("the command failed: " + command.join(" ")) } }
         when { took < best -> { best = took } }
     }

@@ -1,10 +1,10 @@
 # the fs module reads, writes, lists and removes files
 use fs
-use os
+use env
 use io
 use string
 
-let root = (os.env("MBUILD_TEST_TMP") ?? "/tmp") + "/assay_files"
+let root = (env.get("MBUILD_TEST_TMP") ?? "/tmp") + "/assay_files"
 let file = root + "/note.txt"
 
 fs.make_dir(root + "/inner/deep")

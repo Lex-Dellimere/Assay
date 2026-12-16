@@ -29,9 +29,9 @@ path, and its `data` says why:
 
 ```assay
 use fs
-use os
+use env
 
-let folder = (os.env("TMPDIR") ?? "/tmp") + "/assay_fs_example"
+let folder = (env.get("TMPDIR") ?? "/tmp") + "/assay_fs_example"
 let notes = folder + "/notes.txt"
 
 fs.make_dir(folder)

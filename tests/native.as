@@ -1,8 +1,9 @@
 # runs each file in tests/native as machine code and interpreted, and expects the same result
 use fs
+use env
 use os
 
-let assay = os.args()[0]
+let assay = env.args()[0]
 var ran = 0
 for name in fs.list("tests/native") {
     let file = "tests/native/" + name
