@@ -1,0 +1,67 @@
+# Reference
+
+A host imports `assay/bind`, `assay/machine` and `assay/program`.
+
+## Generators
+
+- `@give fn name(...)` lets scripts call the function. It writes `name__give() -> AssayGive`.
+- `@open fn name(...)` lets a script replace the function. It writes `name__open() -> AssayOpen`
+  and the global `name__patch`.
+- `@shape struct Name` lets scripts read and store the struct's fields through a `Name*`. It writes
+  `Name__shape() -> AssayShape`.
+
+A parameter, result or field a script can hold is one of `bool`, `char`, `int8` to `int64`,
+`uint8` to `uint64`, `string`, `uint8[]` or a pointer to a shaped struct. `@give` and `@open`
+refuse a function with any other type. A field of another type stays in the struct and a script
+that reads it fails to load.
+
+## Functions
+
+- `assay_new(words: int64, most: int32) -> Assay` makes a machine with a stack of `words` 8-byte
+  words and calls nested at most `most` deep.
+- `assay_give(m: Assay*, g: AssayGive)` offers a host function to scripts.
+- `assay_shape(m: Assay*, s: AssayShape)` offers a host struct to scripts.
+- `assay_open(m: Assay*, o: AssayOpen)` offers a host function for scripts to replace.
+- `assay_fuel(m: Assay*, steps: int64)` bounds each call from the host to `steps` loop passes and
+  script calls. 0 removes the bound.
+- `assay_load(m: Assay*, file: string, text: string) -> bool` checks and compiles a script, runs
+  its global initializers and puts it in place of the one the machine held. On false the old
+  script keeps running and `assay_error` says why.
+- `assay_error(m: Assay*) -> string` gives the last load error or run failure as
+  `file:line: message`.
+- `assay_failures(m: Assay*) -> int64` counts calls whose script failed, after which the host's
+  own function ran.
+- `assay_free(m: Assay*)` unbinds every open function, so each runs its own body again, and frees
+  the machine.
+- `assay_run(owner: rawptr, index: int32, a: int64*) -> bool` runs a script function on argument
+  words. The code `@open` writes calls it.
+- `bytes_at(p: uint8*, n: int64) -> uint8[]` makes a `uint8[]` of the `n` bytes at `p`.
+
+## Script grammar
+
+```text
+script     = { fn | global }
+global     = ("var" | "const") name [":" type] ["=" expr] ";"
+fn         = "fn" name "(" [name ":" type {"," name ":" type}] ")" ["->" type] block
+block      = "{" {statement} "}"
+statement  = ("var" | "const") name [":" type] ["=" expr] ";"
+           | "if" expr block ["else" (block | if)]
+           | "while" expr block
+           | "for" name "in" expr ".." expr block
+           | "return" [expr] ";" | "break" ";" | "continue" ";"
+           | block | place "=" expr ";" | call ";"
+type       = name ["*" | "[" "]"]
+expr       = binary operators of Mettle over unary
+unary      = ("-" | "!" | "~") unary | "(" type ")" unary | postfix
+postfix    = primary {"." name | "->" name | "[" expr "]"}
+primary    = number | 'c' | "text" | true | false | name | call | "(" expr ")"
+```
+
+Operators bind as in Mettle, tightest first: `* / %`, `+ -`, `<< >>`, `< <= > >=`, `== !=`, `&`,
+`^`, `|`, `&&`, `||`.
+
+## Run failures
+
+A call fails, and the host's own function runs in its place, on division by zero, an index past
+the length, a field read or stored through a null pointer, running out of fuel and calls nested
+past the stack. A global initializer that fails makes `assay_load` give false.
