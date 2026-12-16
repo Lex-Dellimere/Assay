@@ -96,12 +96,17 @@ print(first)
 
 ```text
 bump.as:8:8: error: the static first reads the var count through bump, and a static touches nothing
-    static first = bump()
-           ^
+   │
+ 1 │ var count = 0
+   │     ----- count is a var
+   ┆
+ 8 │ static first = bump()
+   │        ^^^^^
 ```
 
-The `static` on line 8 calls `bump`, and `bump` reads and writes the `var` count. A `static`
-that calls a function with no such effect loads.
+The `static` on line 8 calls `bump`, and `bump` reads and writes the `var` count. The error
+sits at the name of the `static` and a label marks the `var`. A `static` that calls a function
+with no such effect loads.
 
 ```assay
 fn start() -> int { 10 }
@@ -134,12 +139,17 @@ print(double(size))
 
 ```text
 again.as:4:9: error: 'size' is already defined on line 1
-        let size = n * 2
-            ^
+   │
+ 1 │ let size = 3
+   │     ---- first defined here
+   ┆
+ 4 │     let size = n * 2
+   │         ^^^^
 ```
 
 The `let size` on line 4 sits inside `double`, where the `size` of line 1 is visible. The
-message names the line of the first definition. Picking a fresh name fixes it.
+message names the line of the first definition and a label marks it. Picking a fresh name
+fixes it.
 
 ```assay
 let size = 3
@@ -175,11 +185,13 @@ print(show(2))
 
 ```text
 unused.as:2:9: error: 'held' is never used
-        let held = n * 2
-            ^
+   │
+ 2 │     let held = n * 2
+   │         ^^^^
 unused.as:3:9: error: 'seen' is never used
-        var seen = n
-            ^
+   │
+ 3 │     var seen = n
+   │         ^^^^
 ```
 
 `held` and `seen` are defined and never read. A `var` that is read but never assigned again has
@@ -196,8 +208,9 @@ print(show(2))
 
 ```text
 varlet.as:2:9: error: 'seen' never changes, use let
-        var seen = n
-            ^
+   │
+ 2 │     var seen = n
+   │         ^^^^
 ```
 
 Each error has the fix its message gives. A name that is read stays, and a `var` that never
@@ -346,8 +359,9 @@ print(xs[3])
 
 ```text
 outofrange.as:2:9: error: index 3 is out of range (0 to 2)
-    print(xs[3])
-            ^
+   │
+ 2 │ print(xs[3])
+   │         ^
   in top level (outofrange.as:2)
 ```
 
@@ -509,14 +523,17 @@ print(area(3, 4))
 
 ```text
 untyped.as:1:9: error: the function 'area' needs a type for its parameter 'w', which may be any
-    fn area(w, h) { w * h }
-            ^
+   │
+ 1 │ fn area(w, h) { w * h }
+   │         ^
 untyped.as:1:12: error: the function 'area' needs a type for its parameter 'h', which may be any
-    fn area(w, h) { w * h }
-               ^
+   │
+ 1 │ fn area(w, h) { w * h }
+   │            ^
 untyped.as:1:4: error: the function 'area' needs a result type, which may be nil or any
-    fn area(w, h) { w * h }
-       ^
+   │
+ 1 │ fn area(w, h) { w * h }
+   │    ^
 ```
 
 Each parameter and the result needs a type. `any` lets every value through.
@@ -543,8 +560,9 @@ print(area(3))
 
 ```text
 arity.as:2:11: error: area takes 2 arguments but got 1
-    print(area(3))
-              ^
+   │
+ 2 │ print(area(3))
+   │           ^
 ```
 
 The call on line 2 passes 1 argument and `area` takes 2.
@@ -664,8 +682,9 @@ print(when { n -> "yes", else -> "no" })
 
 ```text
 nottest.as:2:7: error: a condition must be true or false, not 1
-    print(when { n -> "yes", else -> "no" })
-          ^
+   │
+ 2 │ print(when { n -> "yes", else -> "no" })
+   │       ^
 ```
 
 The arm on line 2 tests `n`, which holds 1. A comparison gives a boolean.
@@ -722,7 +741,7 @@ print(longest(["a", "abc"]), total(["tea": 4, "rice": 12]))
 - `total` takes `[str: int]`, a map from strings to whole numbers. It adds the values, which is
   16. With `longest` that makes the output line `3 16`.
 
-A call with an argument of the wrong type is an error at the call.
+A call with an argument of the wrong type is an error at the argument.
 
 ```text
 fn half(n: num) -> num { n / 2 }
@@ -731,12 +750,17 @@ print(half("ten"))
 ```
 
 ```text
-badarg.as:3:11: error: 'n' of half must be num, not "ten"
-    print(half("ten"))
-              ^
+badarg.as:3:12: error: 'n' of half must be num, not "ten"
+   │
+ 1 │ fn half(n: num) -> num { n / 2 }
+   │         ------ half takes num here
+   ┆
+ 3 │ print(half("ten"))
+   │            ^^^^^
 ```
 
-`half` takes a `num` and line 3 passes a string. The loader finds this, since both are known.
+`half` takes a `num` and line 3 passes a string. The loader finds this, since both are known,
+and a label marks the type that the parameter asks for.
 
 ```assay
 fn half(n: num) -> num { n / 2 }
@@ -765,8 +789,9 @@ print(total(prices))
 
 ```text
 badmap.as:8:12: error: 'items' of total must be [str: int], not ["tea": 4, "rice": "twelve"]
-    print(total(prices))
-               ^
+   │
+ 8 │ print(total(prices))
+   │            ^
   in top level (badmap.as:8)
 ```
 
@@ -812,7 +837,7 @@ item3
 - Line 4 defines `pick`, which takes a `nat` and a `name` and joins them.
 - Line 6 passes 3 and `"item"`, which pass both tests and make the output line `item3`.
 
-A value that fails the test of its type is an error at the call.
+A value that fails the test of its type is an error at the argument.
 
 ```text
 type nat = int where it >= 0
@@ -824,8 +849,9 @@ print(pick(-1))
 
 ```text
 nat_bad.as:5:11: error: 'n' of pick must be nat, not -1
-    print(pick(-1))
-              ^
+   │
+ 5 │ print(pick(-1))
+   │           ^
   in top level (nat_bad.as:5)
 ```
 
@@ -852,8 +878,9 @@ print(step(locked, coin))
 
 ```text
 turnstile_short.as:5:5: error: step does not answer unlocked, coin
-        when s, e {
-        ^
+   │
+ 5 │     when s, e {
+   │     ^^^^^^^^^
 ```
 
 The arms answer `locked, coin` and every `push`, but `unlocked, coin` is left out. The loader
@@ -911,7 +938,7 @@ print(clamp(15, 0, 10), clamp(-4, 0, 10), clamp(7, 0, 10))
 - Line 8 prints three calls: 15 is above the range and gives 10, -4 is below it and gives 0,
   and 7 is inside and gives 7. That makes the output line `10 0 7`.
 
-A call that breaks the `where` is an error at the call.
+A call that breaks the `where` is an error at the test in the function.
 
 ```text
 fn clamp(x: num, lo: num, hi: num) -> num
@@ -925,15 +952,24 @@ print(clamp(1, 8, top))
 ```
 
 ```text
-clamp_where.as:8:12: error: clamp needs lo <= hi
-    print(clamp(1, 8, top))
-               ^
+clamp_where.as:2:11: error: clamp needs lo <= hi
+   │
+ 2 │     where lo <= hi
+   │           │  │  │
+   │           │  │  5
+   │           │  false
+   │           8
+   ┆
+ 8 │ print(clamp(1, 8, top))
+   │       ----- called here
+  in clamp (clamp_where.as:2)
   in top level (clamp_where.as:8)
 ```
 
-Line 8 passes `lo` as 8 and `hi` as 5, so `lo <= hi` is `false`.
+Line 8 passes `lo` as 8 and `hi` as 5, so `lo <= hi` is `false`. The values under the test give
+each part of it, and the label `called here` marks the call.
 
-A result that breaks the `gives` is an error in the function.
+A result that breaks the `gives` is an error at the start of its test.
 
 ```text
 fn clamp(x: num, lo: num, hi: num) -> num
@@ -946,17 +982,25 @@ print(clamp(15, 0, 10))
 ```
 
 ```text
-clamp_gives.as:1:4: error: clamp(-1, 0, 0) fails
-    fn clamp(x: num, lo: num, hi: num) -> num
-       ^
-clamp_gives.as:2:5: error: the result of clamp breaks lo <= r and r <= hi
-        gives r: lo <= r and r <= hi
-        ^
+clamp_gives.as:2:14: error: the result of clamp breaks lo <= r and r <= hi
+   │
+ 1 │ fn clamp(x: num, lo: num, hi: num) -> num
+   │    ----- the check pass called clamp(-1, 0, 0)
+ 2 │     gives r: lo <= r and r <= hi
+   │              │  │  │ │   │ │  │
+   │              │  │  │ │   │ │  0
+   │              │  │  │ │   │ false
+   │              │  │  │ │   1
+   │              │  │  │ false
+   │              │  │  1
+   │              │  true
+   │              0
   in clamp (clamp_gives.as:2)
 ```
 
 The arm for a small `x` gives `lo + 1`, which is above `hi` when `lo` equals `hi`. The check
-pass tries `clamp(-1, 0, 0)` and shows that call.
+pass tries `clamp(-1, 0, 0)`, and the label on the name `clamp` shows that call. The values
+under the test give each part of it.
 
 ## What happens before the program runs
 
@@ -986,17 +1030,17 @@ print(half([8, 2]))
 ```
 
 ```text
-half.as:1:4: error: half([]) fails
-    fn half(xs: array) -> num { xs[0] / 2 }
-       ^
 half.as:1:31: error: index 0 is out of range (it is empty)
-    fn half(xs: array) -> num { xs[0] / 2 }
-                                  ^
+   │
+ 1 │ fn half(xs: array) -> num { xs[0] / 2 }
+   │                               ^
+   │
+    the check pass called half([]) before the program started
   in half (half.as:1)
 ```
 
-- The first error says that `half([])` fails. It points at the name `half` on line 1.
-- The second error gives the cause. Line 1 reads `xs[0]` and the array is empty.
+- The error sits at `xs[0]` on line 1, where the array is empty.
+- The note under the excerpt says the check pass called `half([])` before the program started.
 - The last line gives the function that was running.
 
 The program never printed 4. A type says what the function needs.
@@ -1094,18 +1138,18 @@ print(fact(5))
 ```
 
 ```text
-fact_int.as:1:4: error: fact(-1) fails
-    fn fact(n: int) -> int { when { n == 0 -> 1, else -> n * fact(n - 1) } }
-       ^
 fact_int.as:1:62: error: stack overflow
-    fn fact(n: int) -> int { when { n == 0 -> 1, else -> n * fact(n - 1) } }
-                                                                 ^
+   │
+ 1 │ fn fact(n: int) -> int { when { n == 0 -> 1, else -> n * fact(n - 1) } }
+   │                                                              ^
+   │
+    the check pass called fact(-1) before the program started
   in fact (fact_int.as:1)
   and 989 more
 ```
 
-`fact(-1)` calls `fact(-2)` and so on, and the stack runs out. The message shows the first call
-and the last lines of the trace.
+`fact(-1)` calls `fact(-2)` and so on, and the stack runs out. The note names the call, and the
+trace ends with the count of calls it leaves out.
 
 ## Records and methods
 
@@ -1153,8 +1197,9 @@ print(p)
 
 ```text
 point_bad.as:2:23: error: the field 'y' of point must be num, not "two"
-    let p = point { x: 1, y: "two" }
-                          ^
+   │
+ 2 │ let p = point { x: 1, y: "two" }
+   │                       ^
   in top level (point_bad.as:2)
 ```
 
@@ -1168,8 +1213,9 @@ print(p)
 
 ```text
 point_missing.as:2:9: error: the field 'y' of point is missing
-    let p = point { x: 1 }
-            ^
+   │
+ 2 │ let p = point { x: 1 }
+   │         ^
 ```
 
 A function written beside the type becomes a method of it when its first parameter has the type
@@ -1256,8 +1302,9 @@ print(head.size)
 
 ```text
 gap.as:1:28: error: the byte that ends at the field 'flags' of head leaves 1 of its 8 bits unfilled
-    type head = { version: u4, flags: u3, length: u16 } big
-                               ^
+   │
+ 1 │ type head = { version: u4, flags: u3, length: u16 } big
+   │                            ^
 ```
 
 The two fields use 4 and 3 bits, which leaves 1 bit of the byte unfilled. Changing `u3` to `u4`
@@ -1272,8 +1319,9 @@ print(header.size)
 
 ```text
 header_order.as:1:30: error: header holds u16 length, so say big or little after its braces
-    type header = { version: u8, length: u16 }
-                                 ^
+   │
+ 1 │ type header = { version: u8, length: u16 }
+   │                              ^
 ```
 
 Adding `big` after the closing brace fixes it, as `header` above does.
@@ -1383,11 +1431,13 @@ print(slot.size)
 
 ```text
 slot_bad.as:1:6: error: the law of slot breaks: decode of the bytes ff faults
-    type slot = { n: u8 } where [1, 2, 3][it.n] > 0
-         ^
+   │
+ 1 │ type slot = { n: u8 } where [1, 2, 3][it.n] > 0
+   │      ^
 slot_bad.as:1:38: error: index 255 is out of range (0 to 2)
-    type slot = { n: u8 } where [1, 2, 3][it.n] > 0
-                                         ^
+   │
+ 1 │ type slot = { n: u8 } where [1, 2, 3][it.n] > 0
+   │                                      ^
   in the test of slot (slot_bad.as:1)
 ```
 
@@ -1467,8 +1517,9 @@ print(result)
 
 ```text
 fault.as:2:20: error: index 9 is out of range (0 to 2)
-    let result = try xs[9] catch e { 0 }
-                       ^
+   │
+ 2 │ let result = try xs[9] catch e { 0 }
+   │                    ^
   in top level (fault.as:2)
 ```
 
@@ -1530,16 +1581,18 @@ print(port_of("eighty"))
 
 ```text
 uncaught.as:2:32: error: not a number: eighty
-        let n = num(given) ?? error("not a number: {given}", "bad_port")
-                                   ^
+   │
+ 2 │     let n = num(given) ?? error("not a number: {given}", "bad_port")
+   │                                ^
   in port_of (uncaught.as:2)
   in top level (uncaught.as:6)
 ```
 
-The message names the file, the line and the column. The lines after the caret list the calls
+The message names the file, the line and the column. The lines after the excerpt list the calls
 that were active, innermost first.
 
-A misspelled name comes with the closest known one.
+A misspelled name comes with the closest known one, and a label shows where that one is
+defined.
 
 ```text
 fn total(items: array) -> num { 0 }
@@ -1548,8 +1601,11 @@ print(totl([1, 2, 3]))
 
 ```text
 typo.as:2:7: error: unknown name 'totl', did you mean 'total'?
-    print(totl([1, 2, 3]))
-          ^
+   │
+ 1 │ fn total(items: array) -> num { 0 }
+   │    ----- 'total' is defined here
+ 2 │ print(totl([1, 2, 3]))
+   │       ^^^^
 ```
 
 ## Arrays, maps and strings
@@ -1666,11 +1722,16 @@ work(true)
 
 ```text
 once_arm.as:8:5: error: this when hands the once value m on in some arms only
-        when {
-        ^
+    │
+  8 │     when {
+    │     ^^^^
+    ┆
+ 10 │         else -> { print("kept") }
+    │                 - m is not handed on here
 ```
 
-The `else` arm prints and never releases `m`. A value handed on twice is an error as well.
+The `else` arm prints and never releases `m`, and a label marks it. A value handed on twice is
+an error as well.
 
 ```text
 type mask = u32 once
@@ -1689,13 +1750,18 @@ work()
 
 ```text
 once_twice.as:7:9: error: the once value m is handed on 2 times
-        let m = take(3)
-            ^
+   │
+ 7 │     let m = take(3)
+   │         ^
+ 8 │     release(m)
+   │             - m is handed on here
+ 9 │     release(m)
+   │             - m is handed on here
 ```
 
-Lines 8 and 9 both release `m`. The message names the value and the count. The
-[lease example](../examples/lease.as) takes buffer slots as once values that every arm of a
-`when` gives back.
+Lines 8 and 9 both release `m`, and a label marks each. The message names the value and the
+count. The [lease example](../examples/lease.as) takes buffer slots as once values that every arm
+of a `when` gives back.
 
 ## The collector and regions
 
@@ -1751,8 +1817,9 @@ gc.region(fn () { kept.push([1, 2]) })
 
 ```text
 region_held.as:4:10: error: an array made in gc.region is still held after the region ends
-    gc.region(fn () { kept.push([1, 2]) })
-             ^
+   │
+ 4 │ gc.region(fn () { kept.push([1, 2]) })
+   │          ^
   in top level (region_held.as:4)
 ```
 
@@ -1827,8 +1894,9 @@ print(port.data)
 
 ```text
 uart_wo.as:10:12: error: uart.data is write only
-    print(port.data)
-               ^
+    │
+ 10 │ print(port.data)
+    │            ^
   in top level (uart_wo.as:10)
 ```
 
@@ -1849,8 +1917,9 @@ port.status = 1
 
 ```text
 uart_ro.as:10:6: error: uart.status is read only
-    port.status = 1
-         ^
+    │
+ 10 │ port.status = 1
+    │      ^
   in top level (uart_ro.as:10)
 ```
 
@@ -1974,15 +2043,15 @@ print(t.wait())
 
 ```text
 task_var.as:6:13: error: 'shared' is a var of the top level, which a task cannot read
-    print(t.wait())
-                ^
+   │
+ 6 │ print(t.wait())
+   │             ^
   in peek (task_var.as:3)
   in top level (task_var.as:6)
 ```
 
 The task that line 5 spawns runs `peek`, which reads `shared`. The fault comes out at `wait` on
-line 6. Pass the
-value as an argument to give the task a copy.
+line 6. Pass the value as an argument to give the task a copy.
 
 `receive` takes one value, and on a channel that is closed and empty it raises a failure with
 the data `"closed"`.
@@ -2082,8 +2151,9 @@ assay hidden.as
 
 ```text
 hidden.as:3:14: error: shapes has no pub 'hidden'
-    print(shapes.hidden())
-                 ^
+   │
+ 3 │ print(shapes.hidden())
+   │              ^
 ```
 
 A description file `geo/lines.asd` beside `geo/lines.as` lists the types and the first lines of
@@ -2137,8 +2207,9 @@ assay desc2.as
 
 ```text
 geo/ds.as:1:1: error: area differs from geo/ds.asd, which says fn area(w: num, h: num) -> num
-    fn area(w: num) -> num { w * w }
-    ^
+   │
+ 1 │ fn area(w: num) -> num { w * w }
+   │ ^
 ```
 
 The description says `area` takes two parameters and the file defines it with one. The
@@ -2175,8 +2246,9 @@ print(label(1))
 
 ```text
 alloc.as:2:17: error: the fixed function label makes an array, and fixed code allocates nothing
-        let names = ["a", "b"]
-                    ^
+   │
+ 2 │     let names = ["a", "b"]
+   │                 ^
 ```
 
 Line 2 writes an array, which allocates, so the loader refuses it. A number allocates nothing.
@@ -2346,8 +2418,9 @@ assay --fuel 1000 -e 'for { }'
 
 ```text
 code:1:1: error: out of fuel
-    for { }
-    ^
+   │
+ 1 │ for { }
+   │ ^
   in top level (code:1)
 ```
 
