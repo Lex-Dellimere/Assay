@@ -110,6 +110,43 @@ fn cf(e: Emit*, i: int32) -> string {
   return made_name(e->prog, e->f, "f{i}");
 }
 
+// the array that holds the bits the step at `i` makes which a proof build keeps outside the
+// definition since mettle's prover reads no local array above 256 bytes
+fn cm(e: Emit*, i: int32) -> string {
+  if (e->prove) {
+    return "ASSAY_ROOM_{e->id}_{i}";
+  }
+  return made_name(e->prog, e->f, "m{i}");
+}
+
+// true when the step at `i` makes the only made bits the definition can give back so they
+// are made where the caller wants them and are never copied
+fn made_for_caller(e: Emit*, i: int32) -> bool {
+  var n: int32 = e->fx->makers.data[e->inst->func][i];
+  if (n == 0 || !gives_made(e->inst)) {
+    return false;
+  }
+  return e->inst->result.own == ((uint64)1 << (uint64)(n - 1));
+}
+
+// where the bits the step at `i` makes are kept
+fn room_of(e: Emit*, i: int32) -> string {
+  if (made_for_caller(e, i)) {
+    return cout(e);
+  }
+  return "&{cm(e, i)}[0]";
+}
+
+// the parameter that names where the caller wants made bits kept
+fn cout(e: Emit*) -> string {
+  return made_name(e->prog, e->f, "out");
+}
+
+// true when a definition can give back bits that it made so the caller says where they go
+fn gives_made(inst: Inst*) -> bool {
+  return inst->result.kind == V_BITS && inst->result.own != 0;
+}
+
 fn cb(e: Emit*, i: int32) -> string {
   return made_name(e->prog, e->f, "b{i}");
 }
@@ -279,6 +316,10 @@ fn test_expr(e: Emit*, i: int32) -> string {
   var a_desc: Desc = operand_desc(e, st->a, st->ka);
   if (st->a >= 0 && e->inst->hull.data[st->a].kind == V_TRUTH) {
     return "{slot_code(e, st->a)} {symbol(st->op)} {slot_code(e, st->b)}";
+  }
+  if (st->a >= 0 && e->inst->hull.data[st->a].kind == V_BITS) {
+    var same: string = "assay_same({slot_code(e, st->a)}, {slot_code(e, st->b)})";
+    return if (st->op == OP_EQ) { same } else { "!{same}" };
   }
   if (st->op != OP_IN) {
     var w: string = work_type(e, st, a_desc);
@@ -498,6 +539,9 @@ fn call_code(e: Emit*, i: int32) -> string {
     }
     args = if (k == 0) { arg } else { "{args}, {arg}" };
   }
+  if (gives_made(callee)) {
+    args = if (st->c == 0) { room_of(e, i) } else { "{args}, {room_of(e, i)}" };
+  }
   var got: string = val_type(e, callee->result);
   var ty: string = slot_type(e, st->dst);
   if (e->reads[st->dst] == 0 && !e->prove) {
@@ -509,6 +553,60 @@ fn call_code(e: Emit*, i: int32) -> string {
     return "{slot_code(e, st->dst)} = {expr};";
   }
   return "{slot_code(e, st->dst)} = {cast(ty, got, expr)};";
+}
+
+// the index of the byte that holds bit `at` plus k
+fn byte_at(e: Emit*, slot: int32, k: int64, plus: int64) -> string {
+  if (slot == IMM) {
+    return "{k / 8 + plus}";
+  }
+  var base: string = "({operand(e, slot, k, "int64")} >> 3)";
+  return if (plus == 0) { base } else { "{base} + {plus}" };
+}
+
+// the statement that writes a number into the bits its dst holds byte by byte when it lies
+// on whole bytes
+fn put_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var p: string = "{slot_code(e, st->dst)}.p";
+  var width: int64 = st->kc;
+  var at: Desc = operand_desc(e, st->b, st->kb);
+  if (width % 8 != 0 || !whole_bytes(at)) {
+    var helper: string = if (st->aux == BIG) { "assay_put_big" } else { "assay_put_little" };
+    var value: string = operand(e, st->a, st->ka, "uint64");
+    return "{helper}({p}, {operand(e, st->b, st->kb, "int64")}, {width}, {value});";
+  }
+  var count: int64 = width / 8;
+  var wide: string = if (width > 32) { "uint64" } else { "uint32" };
+  var v: string = operand(e, st->a, st->ka, wide);
+  var out: string = "";
+  for k in 0..count {
+    var shift: int64 = if (st->aux == BIG) { (count - 1 - k) * 8 } else { k * 8 };
+    var byte: string = if (shift == 0) { "(uint8){v}" } else { "(uint8)({v} >> {shift})" };
+    if (st->a == IMM) {
+      byte = "(uint8){(st->ka >> shift) & 255}";
+    }
+    var one: string = "{p}[{byte_at(e, st->b, st->kb, k)}] = {byte};";
+    out = if (k == 0) { one } else { "{out} {one}" };
+  }
+  return out;
+}
+
+// the statement that copies a run into the bits its dst holds
+fn fill_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var to: string = "{slot_code(e, st->dst)}.p";
+  var src: string = slot_code(e, st->a);
+  var at: Desc = operand_desc(e, st->b, st->kb);
+  if (whole_bytes(at) && whole_bytes(e->inst->hull.data[st->a].d)) {
+    var place: string = byte_at(e, st->b, st->kb, 0);
+    if (place == "0") {
+      return "assay_copy({to}, {src}.p, {src}.n >> 3);";
+    }
+    return "assay_copy({to} + {place}, {src}.p, {src}.n >> 3);";
+  }
+  var helper: string = if (st->aux == BIG) { "assay_fill_big" } else { "assay_fill_little" };
+  return "{helper}({to}, {operand(e, st->b, st->kb, "int64")}, {src}.p, {src}.n);";
 }
 
 fn print_code(e: Emit*, i: int32) -> string {
@@ -601,12 +699,30 @@ fn step_code(e: Emit*, i: int32) -> string {
     }
     return "{dst} = assay_bits({base}, {width});";
   }
+  if (op == OP_ROOM) {
+    var size: string = operand(e, st->a, st->ka, "int64");
+    if (e->prove) {
+      return "{dst}.p = {room_of(e, i)}; {dst}.n = {size};";
+    }
+    return "{dst} = assay_bits({room_of(e, i)}, {size});";
+  }
+  if (op == OP_PUT) {
+    return put_code(e, i);
+  }
+  if (op == OP_FILL) {
+    return fill_code(e, i);
+  }
   if (op == OP_CALL) {
     return call_code(e, i);
   }
   if (op == OP_RET) {
     if (e->inst->func == e->prog->main) {
       return "return 0;";
+    }
+    var own: uint64 = e->inst->result.own;
+    var several: bool = gives_made(e->inst) && (own & (own - 1)) != 0;
+    if (st->a != IMM && e->inst->hull.data[st->a].own != 0 && several) {
+      return "return assay_keep({cout(e)}, {slot_code(e, st->a)});";
     }
     if (st->a != IMM && e->inst->hull.data[st->a].kind != V_NUM) {
       return "return {slot_code(e, st->a)};";
@@ -650,6 +766,7 @@ fn step_code(e: Emit*, i: int32) -> string {
 fn is_plain(op: int32) -> bool {
   var makes: bool = op == OP_CONST || op == OP_COPY || op == OP_TRUTH || op == OP_LNOT;
   makes = makes || op == OP_LEN || op == OP_LIT || op == OP_TAKE || op == OP_SLICE || op == OP_IN;
+  makes = makes || op == OP_ROOM || writes_into(op);
   return makes || is_compare(op) || (op >= OP_ADD && op <= OP_CLAMP);
 }
 
@@ -1462,7 +1579,29 @@ export fn inst_name(e: Emit*, id: int32) -> string {
   return "{name}_{id}";
 }
 
+// an array for each built step that makes bits as long as the longest run the facts allow
+fn declare_rooms(e: Emit*) {
+  for i in 0..e->limit {
+    var st: Step* = &e->f->steps.data[i];
+    var bits: int64 = -1;
+    if (st->op == OP_ROOM && e->live[i]) {
+      bits = e->inst->facts.data[i].d.hi;
+    } else if (st->op == OP_CALL && e->live[i] && e->inst->target.data[i] >= 0) {
+      var callee: Inst* = e->fx->insts.data[built_for(e->fx, e->inst->target.data[i])];
+      if (gives_made(callee)) {
+        bits = callee->result.d.hi;
+      }
+    }
+    if (bits >= 0 && !made_for_caller(e, i)) {
+      line(e, "var {cm(e, i)}: uint8[{(bits + 7) / 8 + 1}];");
+    }
+  }
+}
+
 fn declare_slots(e: Emit*) {
+  if (!e->prove) {
+    declare_rooms(e);
+  }
   for slot in 0..e->f->slots.len {
     var is_param: bool = false;
     for p in 0..e->f->params.len {
@@ -1554,6 +1693,13 @@ fn function(e: Emit*, id: int32) {
     var one: string = "{param_name(e, p)}: {param_type(e, e->inst, p)}";
     params = if (p == 0) { one } else { "{params}, {one}" };
   }
+  if (gives_made(e->inst)) {
+    var room: string = "{cout(e)}: uint8*";
+    params = if (e->f->params.len == 0) { room } else { "{params}, {room}" };
+  }
+  if (e->prove) {
+    declare_rooms(e);
+  }
   var head: string = if (is_entry && !e->inner) { "export fn" } else { "fn" };
   var small: bool = e->f->steps.len <= 96 && !is_main;
   if (small) {
@@ -1584,6 +1730,9 @@ fn function(e: Emit*, id: int32) {
     for p in 0..e->f->params.len {
       var one: string = slot_code(e, e->f->params.data[p]);
       args = if (p == 0) { one } else { "{args}, {one}" };
+    }
+    if (gives_made(e->inst)) {
+      args = if (e->f->params.len == 0) { cout(e) } else { "{args}, {cout(e)}" };
     }
     line(e, "return {name}_in({args});");
   }

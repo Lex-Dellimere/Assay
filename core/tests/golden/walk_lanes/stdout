@@ -270,7 +270,7 @@ make(a, b, c, d)
      │     <- yes, yes (2 times)
      │   where t8                      given
      │       if (!(d <= (uint32)255)) { assay_fail(31); }
-  32 │     counts(a: a, b: b, c: c, d: d)
+  32 │     counts(0, a: a, b: b, c: c, d: d)
      │   t9 = in a 0..255              yes
      │     nothing reads this value, so it is not built
      │     <- yes, yes (2 times)
@@ -307,7 +307,7 @@ make(a, b, c, d)
 top(x)
     x       0..4294967295, 32 bits
     gives   0..255, 8 bits
-    takes   at most 44 steps
+    takes   at most 42 steps
   36 │     where x >= 0 and x <= 0xffffffff
      │   t1 = ge x 0                   yes or no
      │     nothing reads this value, so it is not built
@@ -340,9 +340,7 @@ top(x)
      │       t8 = eq t6 t7             yes or no
      │         <- yes
      │       need t8                                               if (t6 == t7) {
-     │       t9 = shr x 16             0..65535, 16 bits           var t9: uint32 = x >> (uint32)16;
-     │         <- 2504
-     │       best = and t9 255         0..255, 8 bits              best = t9 & (uint32)255;
+     │       best = and t4 255         0..255, 8 bits              best = t4 & (uint32)255;
      │         <- 200
      │       done
      │     end
@@ -374,8 +372,7 @@ top(x)
      │       t16 = eq t14 t15          yes or no
      │         <- no
      │       need t16                                              if (t14 == t15) {
-     │       t17 = shr x 8             0..16777215, 24 bits        var t17: uint32 = x >> (uint32)8;
-     │       best = and t17 255        0..255, 8 bits              best = t17 & (uint32)255;
+     │       best = and t12 255        0..255, 8 bits              best = t12 & (uint32)255;
      │       done
      │     end
   43 │         no  -> nothing
@@ -427,7 +424,7 @@ top(x)
      │   ret best                                                  return best;
 
 the lines outside every definition
-    takes   at most 240 steps
+    takes   at most 239 steps
   49 │ print add4(0x01020304, 0x10203040), add4(0x7f7f7f7f, 0x7f7f7f7f)
      │   t1 = 0x1020304                16909060, 25 bits
      │       var t1: uint32 = (uint32)0x1020304;

@@ -55,16 +55,22 @@ struct Sum {
 }
 
 // where one field of a matched layout lies and the slot of its number once read
+// value is the slot of the number of a field or imm with the number in k and bits is the
+// slot of the run given for a field of a layout that is being made
 struct Place {
   value: int32;
+  k: int64;
+  bits: int32;
   at: Sum;
   width: Sum;
 }
 
+// made is set for the binding of a name bound to bits that were made here
 struct Binding {
   name: int32;
   subject: int32;
   layout: int32;
+  made: bool;
   places: Vec<Place>;
 }
 
@@ -98,6 +104,9 @@ export struct Lower {
   len: int32;
   scope: int32;
   declaring: Layout*;
+  bind_as: int32;
+  leaving: bool;
+  last: int32;
 }
 
 fn imm(k: int64) -> Opnd {
@@ -685,6 +694,9 @@ fn size_sum(l: Lower*, id: int32, ok: bool*) -> Sum {
 fn field_number(l: Lower*, bi: int32, fi: int32) -> Opnd {
   var b: Binding* = &l->binds.data[bi];
   var p: Place = b->places.data[fi];
+  if (p.value == IMM) {
+    return imm(p.k);
+  }
   if (p.value != NONE) {
     return in_slot(p.value);
   }
@@ -724,6 +736,9 @@ fn field_value(l: Lower*, bi: int32, fi: int32, id: int32) -> Opnd {
     return field_number(l, bi, fi);
   }
   var subject: int32 = b->subject;
+  if (f.kind == F_BITS && b->places.data[fi].bits != NONE) {
+    return in_slot(b->places.data[fi].bits);
+  }
   if (f.kind == F_BITS) {
     var p: Place = b->places.data[fi];
     var from: Opnd = sum_value(l, p.at);
@@ -785,31 +800,37 @@ fn field_access(l: Lower*, id: int32) -> Opnd {
   return field_value(l, bi, fi, id);
 }
 
+// true when a call names a value as in field: value
 fn has_named(l: Lower*, id: int32) -> bool {
-  var first: int32 = nd(l, id)->first;
-  return first >= 0 && nd(l, first)->kind == N_NAMED;
+  var arg: int32 = nd(l, id)->first;
+  while (arg >= 0) {
+    if (nd(l, arg)->kind == N_NAMED) {
+      return true;
+    }
+    arg = nd(l, arg)->next;
+  }
+  return false;
 }
 
-// the bits of a word below a field when every field is a number of fixed width and no rule
-fn word_shift(l: Lower*, li: int32, fi: int32, id: int32, total: int64*) -> int64 {
+// true when one number holds the layout and else an error is reported
+fn held_in_number(l: Lower*, li: int32, id: int32) -> bool {
+  if (l->layouts.data[li].total >= 0) {
+    return true;
+  }
+  err(l, id, "one number holds a layout whose fields are numbers of fixed width, 62 bits in all");
+  return false;
+}
+
+// the count of bits of a word below a field
+fn word_shift(l: Lower*, li: int32, fi: int32) -> int64 {
   var lay: Layout* = &l->layouts.data[li];
   var below: int64 = 0;
-  *total = 0;
   for i in 0..lay->fields.len {
     var f: Field = lay->fields.data[i];
-    var plain: bool = f.kind == F_NUM && f.fixed && f.scale == 1 && nd(l, f.node)->op == 0;
-    if (!plain) {
-      err(l, id, "a layout packed in one number has number fields with no unit and no rule");
-      return 0;
-    }
-    *total = *total + f.width;
     var lower: bool = if (lay->order == BIG) { i > fi } else { i < fi };
-    if (lower) {
+    if (f.kind == F_NUM && lower) {
       below = below + f.width;
     }
-  }
-  if (*total > 62) {
-    err(l, id, "a layout packed in one number is at most 62 bits wide");
   }
   return below;
 }
@@ -825,13 +846,19 @@ fn pick(l: Lower*, id: int32) -> Opnd {
     err(l, n->a, "write LAYOUT.field(number) to read a field out of a number");
     return imm(0);
   }
-  var total: int64 = 0;
-  var shift: int64 = word_shift(l, li, fi, id, &total);
+  if (!held_in_number(l, li, id)) {
+    return imm(0);
+  }
+  var f: Field = l->layouts.data[li].fields.data[fi];
+  var shift: int64 = word_shift(l, li, fi);
   var word: Opnd = lower_expr(l, n->b);
   here(l, id);
   var moved: Opnd = if (shift > 0) { op2(l, OP_SHR, word, imm(shift)) } else { word };
-  var width: int64 = l->layouts.data[li].fields.data[fi].width;
-  return op2(l, OP_AND, moved, imm(((int64)1 << width) - 1));
+  var raw: Opnd = op2(l, OP_AND, moved, imm(((int64)1 << f.width) - 1));
+  if (f.scale == 1) {
+    return raw;
+  }
+  return op2(l, OP_MUL, raw, imm(f.scale));
 }
 
 fn same_text(l: Lower*, a: int32, b: int32) -> bool {
@@ -858,17 +885,18 @@ fn picked_from(l: Lower*, id: int32, li: int32, fi: int32) -> int32 {
 }
 
 fn is_lane_op(op: int32) -> bool {
-  return op == T_PLUS || op == T_AMP || op == T_PIPE || op == T_CARET;
+  return op == T_PLUS || op == T_MINUS || op == T_AMP || op == T_PIPE || op == T_CARET;
 }
 
 // true when every field is the same operator on that field of the same two numbers
-fn is_lanes(l: Lower*, id: int32, li: int32, x: int32*, y: int32*, op: int32*) -> bool {
-  var arg: int32 = nd(l, id)->first;
-  var first: bool = true;
+fn is_lanes(l: Lower*, first: int32, li: int32, x: int32*, y: int32*, op: int32*) -> bool {
+  var arg: int32 = first;
+  var none: bool = true;
   while (arg >= 0) {
     var fi: int32 = find_field(&l->layouts.data[li], nd(l, arg)->name);
     var value: Node* = nd(l, nd(l, arg)->a);
-    if (fi < 0 || value->kind != N_BINARY || !is_lane_op(value->op)) {
+    var plain: bool = fi >= 0 && l->layouts.data[li].fields.data[fi].scale == 1;
+    if (!plain || value->kind != N_BINARY || !is_lane_op(value->op)) {
       return false;
     }
     var left: int32 = picked_from(l, value->a, li, fi);
@@ -876,75 +904,723 @@ fn is_lanes(l: Lower*, id: int32, li: int32, x: int32*, y: int32*, op: int32*) -
     if (left < 0 || right < 0) {
       return false;
     }
-    if (first) {
+    if (none) {
       *x = left;
       *y = right;
       *op = value->op;
     } else if (!same_text(l, left, *x) || !same_text(l, right, *y) || value->op != *op) {
       return false;
     }
-    first = false;
+    none = false;
     arg = nd(l, arg)->next;
   }
-  return !first;
+  return !none;
 }
 
-// the test that a value fits its field which the facts must prove
-fn must_fit(l: Lower*, value: Opnd, width: int64) {
-  var test: Opnd = op2(l, OP_IN, value, imm(0));
-  at(l, l->f->steps.len - 1)->kc = ((int64)1 << width) - 1;
+// a duty the facts must prove `width` is the count the message names and `name` the field
+fn must(l: Lower*, test: Opnd, kind: int64, width: int64, name: int32) {
+  var slot: int32 = in_a_slot(l, test);
   var i: int32 = emit(l, OP_MUST);
-  at(l, i)->a = in_a_slot(l, test);
+  at(l, i)->a = slot;
   at(l, i)->kb = width;
+  at(l, i)->kc = kind;
+  at(l, i)->aux = name;
 }
 
-// a layout called with named values makes a number that holds every field
-fn pack(l: Lower*, id: int32) -> Opnd {
-  var n: Node* = nd(l, id);
-  var li: int32 = find_layout(l, n->name);
-  var lay: Layout* = &l->layouts.data[li];
-  var count: int32 = 0;
-  var arg: int32 = n->first;
-  while (arg >= 0) {
-    var named_ok: bool = nd(l, arg)->kind == N_NAMED;
-    if (!named_ok || find_field(lay, nd(l, arg)->name) < 0) {
-      err(l, arg, "name each field of the layout once, as in field: value");
-      return imm(0);
-    }
-    count = count + 1;
-    arg = nd(l, arg)->next;
+fn in_range(l: Lower*, value: Opnd, lo: int64, hi: int64) -> Opnd {
+  var test: Opnd = op2(l, OP_IN, value, imm(lo));
+  at(l, l->f->steps.len - 1)->kc = hi;
+  return test;
+}
+
+fn shl_opnd(l: Lower*, v: Opnd, by: int64) -> Opnd {
+  if (by == 0) {
+    return v;
   }
-  if (count != lay->fields.len) {
-    err(l, id, "this gives {count} fields, and the layout has {lay->fields.len}");
+  if (v.slot == IMM) {
+    return imm(v.k << by);
+  }
+  return op2(l, OP_SHL, v, imm(by));
+}
+
+fn or_opnd(l: Lower*, a: Opnd, b: Opnd) -> Opnd {
+  if (a.slot == IMM && b.slot == IMM) {
+    return imm(a.k | b.k);
+  }
+  if (a.slot == IMM && a.k == 0) {
+    return b;
+  }
+  if (b.slot == IMM && b.k == 0) {
+    return a;
+  }
+  return op2(l, OP_OR, a, b);
+}
+
+// the raw number a field holds for the value the program gives it with the duties that the
+// value fits the field and is a whole count of its unit
+fn field_raw(l: Lower*, f: Field, v: Opnd, id: int32) -> Opnd {
+  var top: int64 = (((int64)1 << f.width) - 1) * f.scale;
+  var name: string = name_of(l->ast, f.name);
+  if (v.slot == IMM) {
+    if (v.k < 0 || v.k > top) {
+      err(l, id, "{v.k} does not fit the {f.width} bits of the field '{name}'");
+    } else if (v.k % f.scale != 0) {
+      err(l, id, "{v.k} is not a whole count of the unit of the field '{name}', {f.scale} bits");
+    }
+    return imm(v.k / f.scale);
+  }
+  here(l, id);
+  must(l, in_range(l, v, 0, top), MUST_FIT, f.width, f.name);
+  if (f.scale == 1) {
+    return v;
+  }
+  var rest: Opnd = op2(l, OP_MOD, v, imm(f.scale));
+  must(l, op2(l, OP_EQ, rest, imm(0)), MUST_UNIT, f.scale, f.name);
+  return op2(l, OP_DIV, v, imm(f.scale));
+}
+
+// gives a field of a binding the value the program gave it
+fn set_place(l: Lower*, bi: int32, fi: int32, v: Opnd) {
+  l->binds.data[bi].places.data[fi].value = v.slot;
+  l->binds.data[bi].places.data[fi].k = v.k;
+}
+
+// leaves the binding of bits just made in place under the name they are bound to so the
+// name is a row of the layout or drops the binding when the bits go to no name
+fn keep_made(l: Lower*, bi: int32, name: int32, dst: int32) {
+  if (name < 0) {
+    l->binds.len = bi;
+    return;
+  }
+  l->binds.data[bi].name = name;
+  l->binds.data[bi].subject = dst;
+  l->binds.data[bi].made = true;
+  for i in 0..l->binds.data[bi].places.len {
+    var p: Place = l->binds.data[bi].places.data[i];
+    l->binds.data[bi].places.data[i].bits = NONE;
+    if (p.value >= 0 && l->f->slots.data[p.value].name >= 0) {
+      var copy: int32 = temp(l);
+      var c: int32 = emit(l, OP_COPY);
+      at(l, c)->dst = copy;
+      at(l, c)->a = p.value;
+      l->binds.data[bi].places.data[i].value = copy;
+    }
+  }
+}
+
+// a binding that stands for a layout being made so its rules and sizes can read the fields
+fn make_binding(l: Lower*, li: int32, subject: int32) -> int32 {
+  var b: Binding;
+  b.name = -1;
+  b.subject = subject;
+  b.layout = li;
+  b.made = false;
+  var start: int64 = 0;
+  for i in 0..l->layouts.data[li].fields.len {
+    var f: Field = l->layouts.data[li].fields.data[i];
+    var p: Place;
+    p.value = NONE;
+    p.bits = NONE;
+    p.at = sum_of(start);
+    p.width = sum_of(0);
+    if (f.kind == F_NUM) {
+      p.width = sum_of(f.width);
+      start = start + f.width;
+    }
+    b.places.push(p);
+  }
+  return l->binds.push(b);
+}
+
+// the rule of one field as a duty with the fields read from the binding
+fn must_rule(l: Lower*, bi: int32, fi: int32, id: int32) {
+  var f: Field = l->layouts.data[l->binds.data[bi].layout].fields.data[fi];
+  var n: Node* = nd(l, f.node);
+  if (n->op == 0 || l->prog->failed) {
+    return;
+  }
+  var saved: int32 = l->scope;
+  l->scope = bi;
+  here(l, id);
+  var value: Opnd = field_number(l, bi, fi);
+  var first: Opnd = lower_expr(l, n->c);
+  var second: Opnd = if (n->op == K_IN) { lower_expr(l, n->d) } else { imm(0) };
+  l->scope = saved;
+  here(l, id);
+  if (n->op != K_IN) {
+    must(l, op2(l, binary_op(n->op), value, first), MUST_RULE, 0, f.name);
+  } else if (first.slot == IMM && second.slot == IMM) {
+    must(l, in_range(l, value, first.k, second.k), MUST_RULE, 0, f.name);
+  }
+}
+
+// true when an expression reads the name
+fn reads_name(l: Lower*, id: int32, name: int32) -> bool {
+  if (id < 0) {
+    return false;
+  }
+  var n: Node* = nd(l, id);
+  if (n->kind == N_NAME && n->name == name) {
+    return true;
+  }
+  var found: bool = reads_name(l, n->a, name) || reads_name(l, n->b, name);
+  found = found || reads_name(l, n->c, name) || reads_name(l, n->d, name);
+  var k: int32 = n->first;
+  while (k >= 0 && !found) {
+    found = reads_name(l, k, name);
+    k = nd(l, k)->next;
+  }
+  return found;
+}
+
+// the duties of every rule that reads a field whose value was given
+fn must_rules(l: Lower*, bi: int32, given: bool*, id: int32) {
+  var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    var n: Node* = nd(l, f.node);
+    var touched: bool = f.kind == F_NUM && given[i];
+    for g in 0..lay->fields.len {
+      var name: int32 = lay->fields.data[g].name;
+      var reads: bool = reads_name(l, n->c, name) || reads_name(l, n->d, name);
+      if (f.kind == F_RULE) {
+        reads = reads_name(l, n->a, name);
+      }
+      touched = touched || (given[g] && lay->fields.data[g].kind != F_RULE && reads);
+    }
+    if (!touched || l->prog->failed) {
+      continue;
+    }
+    if (f.kind == F_NUM) {
+      must_rule(l, bi, i, id);
+    } else if (f.kind == F_RULE) {
+      var saved: int32 = l->scope;
+      l->scope = bi;
+      var test: Opnd = lower_expr(l, n->a);
+      l->scope = saved;
+      here(l, id);
+      must(l, test, MUST_RULE, 0, -1);
+    }
+  }
+}
+
+// the number `base` with the given fields set and every other field kept
+fn update_word(l: Lower*, id: int32, li: int32, base: int32, first: int32) -> Opnd {
+  var lay: Layout* = &l->layouts.data[li];
+  l->bind_as = -1;
+  if (!held_in_number(l, li, id)) {
     return imm(0);
   }
+  var count: int32 = lay->fields.len;
+  var given: bool* = (bool*)grab_zero((int64)count + 1, sizeof(bool));
   var x: int32 = -1;
   var y: int32 = -1;
   var op: int32 = 0;
-  var lanes: bool = is_lanes(l, id, li, &x, &y, &op);
+  var bi: int32 = make_binding(l, li, NONE);
   var out: Opnd = imm(0);
-  arg = n->first;
+  var clear: int64 = 0;
+  var room: int64 = ((int64)1 << lay->total) - 1;
+  var arg: int32 = first;
+  while (arg >= 0) {
+    var fi: int32 = find_field(lay, nd(l, arg)->name);
+    var mask: int64 = ((int64)1 << lay->fields.data[fi].width) - 1;
+    clear = clear | (mask << word_shift(l, li, fi));
+    arg = nd(l, arg)->next;
+  }
+  var whole: bool = clear == room;
+  var lanes: bool = whole && is_lanes(l, first, li, &x, &y, &op);
+  arg = first;
   while (arg >= 0 && !l->prog->failed) {
     var fi: int32 = find_field(lay, nd(l, arg)->name);
-    var total: int64 = 0;
-    var shift: int64 = word_shift(l, li, fi, arg, &total);
+    var f: Field = lay->fields.data[fi];
     var value: Opnd = lower_expr(l, nd(l, arg)->a);
+    var raw: Opnd = field_raw(l, f, value, arg);
     here(l, arg);
-    must_fit(l, value, lay->fields.data[fi].width);
-    var zero: bool = value.slot == IMM && value.k == 0;
-    if (!lanes && !zero) {
-      var moved: Opnd = if (shift > 0) { op2(l, OP_SHL, value, imm(shift)) } else { value };
-      out = if (out.slot == IMM && out.k == 0) { moved } else { op2(l, OP_OR, out, moved) };
+    set_place(l, bi, fi, value);
+    given[fi] = true;
+    if (!lanes) {
+      out = or_opnd(l, out, shl_opnd(l, raw, word_shift(l, li, fi)));
     }
     arg = nd(l, arg)->next;
   }
-  if (!lanes) {
-    return out;
+  if (lanes && !l->prog->failed) {
+    var left: Opnd = lower_expr(l, x);
+    var right: Opnd = lower_expr(l, y);
+    here(l, id);
+    out = op2(l, binary_op(op), left, right);
+  } else if (!whole && !l->prog->failed) {
+    var word: Opnd = lower_expr(l, base);
+    here(l, id);
+    if (word.slot != IMM || word.k < 0 || word.k > room) {
+      must(l, in_range(l, word, 0, room), MUST_WORD, lay->total, -1);
+    }
+    l->binds.data[bi].subject = in_a_slot(l, word);
+    var kept: Opnd = imm(word.k & (room & ~clear));
+    if (word.slot != IMM) {
+      kept = op2(l, OP_AND, word, imm(room & ~clear));
+    }
+    out = or_opnd(l, kept, out);
   }
-  var left: Opnd = lower_expr(l, x);
-  var right: Opnd = lower_expr(l, y);
+  must_rules(l, bi, given, id);
+  l->binds.len = bi;
+  free(given);
+  return out;
+}
+
+const THIS_LEN: int32 = 1000000;
+
+// a size as a constant plus fields each times a whole number with the index of a field in
+// place of a slot and this_len for the length of the whole run
+fn field_sum(l: Lower*, lay: Layout*, id: int32, ok: bool*) -> Sum {
+  var n: Node* = nd(l, id);
+  var fixed: bool = true;
+  var k: int64 = const_eval(l, id, &fixed);
+  if (fixed) {
+    return sum_of(k);
+  }
+  var out: Sum = sum_of(0);
+  if (n->kind == N_NAME) {
+    var fi: int32 = find_field(lay, n->name);
+    if (fi >= 0 && lay->fields.data[fi].kind == F_NUM) {
+      sum_add_term(&out, fi, 1);
+      return out;
+    }
+  }
+  var arg: int32 = if (n->kind == N_CALL) { n->first } else { -1 };
+  if (arg >= 0 && name_of(l->ast, n->name) == "len" && nd(l, arg)->next < 0) {
+    if (nd(l, arg)->kind == N_NAME && name_of(l->ast, nd(l, arg)->name) == "this") {
+      sum_add_term(&out, THIS_LEN, 1);
+      return out;
+    }
+  }
+  if (n->kind == N_BINARY && (n->op == T_PLUS || n->op == T_MINUS)) {
+    var a: Sum = field_sum(l, lay, n->a, ok);
+    var b: Sum = field_sum(l, lay, n->b, ok);
+    return sum_plus(a, b, if (n->op == T_PLUS) { 1 } else { -1 }, ok);
+  }
+  if (n->kind == N_BINARY && n->op == T_STAR) {
+    var scaled: bool = true;
+    var by: int64 = const_eval(l, n->b, &scaled);
+    if (scaled) {
+      return sum_plus(sum_of(0), field_sum(l, lay, n->a, ok), by, ok);
+    }
+  }
+  *ok = false;
+  return out;
+}
+
+// the fields of a layout being made as sums over the values and lengths given
+struct Making {
+  val: Sum*;
+  known: bool*;
+  lens: Sum*;
+  raw: Opnd*;
+  node: int32*;
+  total: Sum;
+}
+
+// a sum over fields with the sum of each field put in its place
+fn with_values(m: Making*, lin: Sum, ok: bool*) -> Sum {
+  var out: Sum = sum_of(lin.k);
+  for i in 0..lin.n {
+    var who: int32 = lin.slot[i];
+    if (who == THIS_LEN) {
+      out = sum_plus(out, m->total, lin.times[i], ok);
+    } else if (m->known[who]) {
+      out = sum_plus(out, m->val[who], lin.times[i], ok);
+    } else {
+      *ok = false;
+    }
+  }
+  return out;
+}
+
+// finds the value of a number field that was not given from the size of a later field
+// whose bits were given and says whether any field was solved
+fn solve_fields(l: Lower*, lay: Layout*, m: Making*) -> bool {
+  var solved: bool = false;
+  for b in 0..lay->fields.len {
+    var f: Field = lay->fields.data[b];
+    var ok: bool = f.kind == F_BITS && !f.fixed;
+    var lin: Sum = sum_of(0);
+    if (ok) {
+      lin = field_sum(l, lay, nd(l, f.node)->a, &ok);
+    }
+    var who: int32 = -1;
+    var coef: int64 = 0;
+    var rest: Sum = sum_of(lin.k);
+    for i in 0..lin.n {
+      var s: int32 = lin.slot[i];
+      if (s == THIS_LEN || (who >= 0 && !m->known[s])) {
+        ok = false;
+      } else if (!m->known[s]) {
+        who = s;
+        coef = lin.times[i];
+      } else {
+        rest = sum_plus(rest, m->val[s], lin.times[i], &ok);
+      }
+    }
+    if (!ok || who < 0 || (coef != 1 && coef != -1)) {
+      continue;
+    }
+    var diff: Sum = sum_plus(m->lens[b], rest, -1, &ok);
+    var value: Sum = sum_plus(sum_of(0), diff, coef, &ok);
+    if (ok) {
+      m->val[who] = value;
+      m->known[who] = true;
+      solved = true;
+    }
+  }
+  return solved;
+}
+
+// reads the values given for a layout being made into sums
+fn given_values(l: Lower*, lay: Layout*, bi: int32, first: int32, m: Making*) {
+  var arg: int32 = first;
+  while (arg >= 0 && !l->prog->failed) {
+    var fi: int32 = find_field(lay, nd(l, arg)->name);
+    var f: Field = lay->fields.data[fi];
+    var value: Opnd = lower_expr(l, nd(l, arg)->a);
+    here(l, arg);
+    m->node[fi] = arg;
+    if (f.kind == F_NUM) {
+      m->val[fi] = sum_of(if (value.slot == IMM) { value.k } else { 0 });
+      if (value.slot != IMM) {
+        sum_add_term(&m->val[fi], value.slot, 1);
+      }
+      m->known[fi] = true;
+    } else {
+      var bits: int32 = in_a_slot(l, value);
+      var size: Opnd = op1(l, OP_LEN, in_slot(bits));
+      l->binds.data[bi].places.data[fi].bits = bits;
+      m->lens[fi] = sum_of(0);
+      sum_add_term(&m->lens[fi], size.slot, 1);
+    }
+    arg = nd(l, arg)->next;
+  }
+}
+
+// gives each number field that was not given the value its rule fixes
+fn fixed_values(l: Lower*, lay: Layout*, m: Making*) {
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    var n: Node* = nd(l, f.node);
+    if (f.kind != F_NUM || m->known[i] || n->op != T_EQ) {
+      continue;
+    }
+    var ok: bool = true;
+    var k: int64 = const_eval(l, n->c, &ok);
+    if (ok) {
+      m->val[i] = sum_of(k);
+      m->known[i] = true;
+      m->node[i] = -2;
+    }
+  }
+}
+
+// the duty that the bits given for a field have the size the layout gives it
+fn must_size(l: Lower*, lay: Layout*, bi: int32, fi: int32, m: Making*, id: int32) {
+  var f: Field = lay->fields.data[fi];
+  var ok: bool = true;
+  var want: Sum = sum_of(f.width);
+  var saved: int32 = l->scope;
+  l->scope = bi;
+  if (!f.fixed) {
+    want = with_values(m, field_sum(l, lay, nd(l, f.node)->a, &ok), &ok);
+  }
+  var diff: Sum = sum_plus(want, m->lens[fi], -1, &ok);
+  if (ok && diff.n == 0 && diff.k == 0) {
+    l->scope = saved;
+    return;
+  }
   here(l, id);
-  return op2(l, binary_op(op), left, right);
+  var have: Opnd = sum_value(l, m->lens[fi]);
+  var size: Opnd = imm(f.width);
+  if (!f.fixed) {
+    size = lower_expr(l, nd(l, f.node)->a);
+    here(l, id);
+  }
+  l->scope = saved;
+  must(l, op2(l, OP_EQ, have, size), MUST_SIZE, 0, f.name);
+}
+
+// the index of the next field at or after `i` that holds bits of the run
+fn next_placed(lay: Layout*, i: int32) -> int32 {
+  var k: int32 = i;
+  while (k < lay->fields.len && lay->fields.data[k].kind > F_BITS) {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn put(l: Lower*, dst: int32, value: Opnd, from: Opnd, width: int64, order: int32) {
+  var i: int32 = emit(l, OP_PUT);
+  at(l, i)->dst = dst;
+  set_a(l, i, value);
+  set_b(l, i, from);
+  at(l, i)->kc = width;
+  at(l, i)->aux = order;
+}
+
+fn fill(l: Lower*, dst: int32, bits: int32, from: Opnd, order: int32) {
+  var i: int32 = emit(l, OP_FILL);
+  at(l, i)->dst = dst;
+  at(l, i)->a = bits;
+  set_b(l, i, from);
+  at(l, i)->aux = order;
+}
+
+// writes the number fields from `i` on that share bytes as one word and returns the index
+// after them a word ends at the first whole byte and holds 56 bits at most
+fn put_word(l: Lower*, lay: Layout*, bi: int32, i: int32, m: Making*, dst: int32) -> int32 {
+  var width: int64 = 0;
+  var j: int32 = i;
+  while (j < lay->fields.len && lay->fields.data[j].kind == F_NUM) {
+    var w: int64 = lay->fields.data[j].width;
+    if (j > i && width + w > 56) {
+      break;
+    }
+    width = width + w;
+    j = next_placed(lay, j + 1);
+    if (width % 8 == 0) {
+      break;
+    }
+  }
+  var word: Opnd = imm(0);
+  var below: int64 = 0;
+  var k: int32 = i;
+  while (k < j) {
+    var f: Field = lay->fields.data[k];
+    if (f.kind == F_NUM) {
+      var shift: int64 = if (lay->order == BIG) { width - below - f.width } else { below };
+      word = or_opnd(l, word, shl_opnd(l, m->raw[k], shift));
+      below = below + f.width;
+    }
+    k = k + 1;
+  }
+  var from: Opnd = sum_value(l, l->binds.data[bi].places.data[i].at);
+  put(l, dst, word, from, width, lay->order);
+  return j;
+}
+
+// a run of bits made through a layout from the values given a field its rule fixes and a
+// length field a later size settles are filled in
+fn make_bits(l: Lower*, id: int32, li: int32, first: int32) -> Opnd {
+  var lay: Layout* = &l->layouts.data[li];
+  var count: int64 = (int64)lay->fields.len + 1;
+  var m: Making;
+  m.val = (Sum*)grab_zero(count, sizeof(Sum));
+  m.known = (bool*)grab_zero(count, sizeof(bool));
+  m.lens = (Sum*)grab_zero(count, sizeof(Sum));
+  m.raw = (Opnd*)grab_zero(count, sizeof(Opnd));
+  m.node = (int32*)grab_zero(count, sizeof(int32));
+  for i in 0..lay->fields.len {
+    m.node[i] = -1;
+    m.lens[i] = sum_of(0);
+  }
+  var keep: int32 = l->bind_as;
+  l->bind_as = -1;
+  var bi: int32 = make_binding(l, li, NONE);
+  var saved: int32 = l->scope;
+  given_values(l, lay, bi, first, &m);
+  l->scope = bi;
+  fixed_values(l, lay, &m);
+  var again: bool = true;
+  while (again) {
+    again = solve_fields(l, lay, &m);
+  }
+  l->scope = saved;
+  var start: Sum = sum_of(0);
+  var ok: bool = true;
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    if (f.kind > F_BITS || l->prog->failed) {
+      continue;
+    }
+    var name: string = name_of(l->ast, f.name);
+    var width: Sum = sum_of(f.width);
+    here(l, id);
+    if (f.kind == F_NUM && !m.known[i]) {
+      err(l, id, "the field '{name}' is not given, and no rule or size of the layout fixes it");
+    } else if (f.kind == F_NUM) {
+      var value: Opnd = sum_value(l, m.val[i]);
+      var from: int32 = if (m.node[i] >= 0) { m.node[i] } else { id };
+      m.raw[i] = field_raw(l, f, value, from);
+      here(l, id);
+      set_place(l, bi, i, value);
+    } else if (f.fixed && m.node[i] < 0) {
+      err(l, id, "the field '{name}' is not given, and it is {f.width} bits wide");
+    } else {
+      width = m.lens[i];
+    }
+    l->binds.data[bi].places.data[i].at = start;
+    l->binds.data[bi].places.data[i].width = width;
+    start = sum_plus(start, width, 1, &ok);
+  }
+  if (!ok) {
+    err(l, id, "the size of these bits depends on more than four values");
+  }
+  if (l->prog->failed) {
+    l->binds.len = bi;
+    return imm(0);
+  }
+  m.total = start;
+  here(l, id);
+  var size: Opnd = sum_value(l, start);
+  var dst: int32 = temp(l);
+  var r: int32 = emit(l, OP_ROOM);
+  at(l, r)->dst = dst;
+  set_a(l, r, size);
+  l->binds.data[bi].subject = dst;
+  var given: bool* = (bool*)grab_zero(count, sizeof(bool));
+  var i: int32 = next_placed(lay, 0);
+  while (i < lay->fields.len && !l->prog->failed) {
+    var f: Field = lay->fields.data[i];
+    here(l, if (m.node[i] >= 0) { m.node[i] } else { id });
+    if (f.kind == F_NUM) {
+      i = put_word(l, lay, bi, i, &m, dst);
+      continue;
+    }
+    must_size(l, lay, bi, i, &m, if (m.node[i] >= 0) { m.node[i] } else { id });
+    var p: Place = l->binds.data[bi].places.data[i];
+    if (p.bits != NONE) {
+      here(l, m.node[i]);
+      fill(l, dst, p.bits, sum_value(l, p.at), lay->order);
+    }
+    i = next_placed(lay, i + 1);
+  }
+  for k in 0..lay->fields.len {
+    given[k] = lay->fields.data[k].kind == F_NUM && m.node[k] != -2;
+  }
+  must_rules(l, bi, given, id);
+  keep_made(l, bi, keep, dst);
+  free(given);
+  free(m.val);
+  free(m.known);
+  free(m.lens);
+  free(m.raw);
+  free(m.node);
+  return in_slot(dst);
+}
+
+// the bits a row read with the given number fields set and every other bit kept the bits
+// are written where they lie when they were made here and the definition ends with this value
+fn update_bits(l: Lower*, id: int32, li: int32, from: int32, first: int32) -> Opnd {
+  var lay: Layout* = &l->layouts.data[li];
+  var count: int64 = (int64)lay->fields.len + 1;
+  var given: bool* = (bool*)grab_zero(count, sizeof(bool));
+  var raw: Opnd* = (Opnd*)grab_zero(count, sizeof(Opnd));
+  var keep: int32 = l->bind_as;
+  l->bind_as = -1;
+  var in_place: bool = l->last == id && l->binds.data[from].made;
+  l->last = -1;
+  var bi: int32 = make_binding(l, li, l->binds.data[from].subject);
+  var end: Sum = sum_of(0);
+  var ok: bool = true;
+  for i in 0..lay->fields.len {
+    var old: Place = l->binds.data[from].places.data[i];
+    l->binds.data[bi].places.data[i] = old;
+    if (lay->fields.data[i].kind <= F_BITS) {
+      end = sum_plus(old.at, old.width, 1, &ok);
+    }
+  }
+  var arg: int32 = first;
+  while (arg >= 0 && !l->prog->failed) {
+    var fi: int32 = find_field(lay, nd(l, arg)->name);
+    var f: Field = lay->fields.data[fi];
+    var name: string = name_of(l->ast, f.name);
+    var sized: bool = false;
+    for g in 0..lay->fields.len {
+      var other: Field = lay->fields.data[g];
+      sized = sized || (other.kind == F_BITS && reads_name(l, nd(l, other.node)->a, f.name));
+    }
+    if (f.kind != F_NUM) {
+      err(l, arg, "only a number field is set in bits a row read, and '{name}' is a run of bits");
+    } else if (sized) {
+      err(l, arg, "the size of another field reads '{name}', so it keeps its value");
+    } else {
+      var value: Opnd = lower_expr(l, nd(l, arg)->a);
+      raw[fi] = field_raw(l, f, value, arg);
+      here(l, arg);
+      set_place(l, bi, fi, value);
+      given[fi] = true;
+    }
+    arg = nd(l, arg)->next;
+  }
+  if (l->prog->failed || !ok) {
+    l->binds.len = bi;
+    return imm(0);
+  }
+  here(l, id);
+  var dst: int32 = l->binds.data[from].subject;
+  if (!in_place) {
+    var size: Opnd = sum_value(l, end);
+    dst = temp(l);
+    var r: int32 = emit(l, OP_ROOM);
+    at(l, r)->dst = dst;
+    set_a(l, r, size);
+    var whole: Opnd = slice(l, l->binds.data[from].subject, imm(0), size);
+    fill(l, dst, whole.slot, imm(0), lay->order);
+  }
+  l->binds.data[bi].subject = dst;
+  for i in 0..lay->fields.len {
+    if (given[i]) {
+      var p: Place = l->binds.data[bi].places.data[i];
+      put(l, dst, raw[i], sum_value(l, p.at), lay->fields.data[i].width, lay->order);
+    }
+  }
+  must_rules(l, bi, given, id);
+  keep_made(l, bi, keep, dst);
+  free(given);
+  free(raw);
+  return in_slot(dst);
+}
+
+// a layout called with field: value makes bits and with a first value before the fields it
+// gives that value with the fields set a number stays a number and the bits of a row stay bits
+fn make(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var li: int32 = find_layout(l, n->name);
+  var lay: Layout* = &l->layouts.data[li];
+  var first: int32 = n->first;
+  var base: int32 = -1;
+  if (nd(l, first)->kind != N_NAMED) {
+    base = first;
+    first = nd(l, first)->next;
+  }
+  var arg: int32 = first;
+  while (arg >= 0) {
+    var fi: int32 = if (nd(l, arg)->kind == N_NAMED) { find_field(lay, nd(l, arg)->name) } else { -1 };
+    if (fi < 0 || lay->fields.data[fi].kind > F_BITS) {
+      err(l, arg, "name a field of the layout and its value, as in field: value");
+      return imm(0);
+    }
+    var other: int32 = first;
+    while (other != arg) {
+      if (nd(l, other)->name == nd(l, arg)->name) {
+        err(l, arg, "the field '{name_of(l->ast, nd(l, arg)->name)}' is given twice");
+        return imm(0);
+      }
+      other = nd(l, other)->next;
+    }
+    arg = nd(l, arg)->next;
+  }
+  if (base < 0) {
+    l->last = -1;
+    return make_bits(l, id, li, first);
+  }
+  var owner: Node* = nd(l, base);
+  var bi: int32 = if (owner->kind == N_NAME) { find_bind(l, owner->name) } else { -1 };
+  if (bi >= 0 && l->binds.data[bi].layout != li) {
+    var other: string = name_of(l->ast, l->layouts.data[l->binds.data[bi].layout].name);
+    err(l, base, "'{name_of(l->ast, owner->name)}' was read through the layout {other}");
+    return imm(0);
+  }
+  if (bi >= 0) {
+    return update_bits(l, id, li, bi, first);
+  }
+  l->last = -1;
+  return update_word(l, id, li, base, first);
 }
 
 fn lower_expr(l: Lower*, id: int32) -> Opnd {
@@ -976,7 +1652,7 @@ fn lower_expr(l: Lower*, id: int32) -> Opnd {
     return pick(l, id);
   }
   if (n->kind == N_CALL && find_layout(l, n->name) >= 0 && has_named(l, id)) {
-    return pack(l, id);
+    return make(l, id);
   }
   if (n->kind == N_CALL) {
     return call(l, id);
@@ -1045,6 +1721,7 @@ fn lower_into(l: Lower*, id: int32, dst: int32) {
   }
   var last: int32 = l->f->steps.len - 1;
   var fresh: bool = v.slot != IMM && v.slot >= slots_before && last >= before;
+  fresh = fresh && !writes_into(at(l, last)->op) && at(l, last)->op != OP_ROOM;
   if (fresh && at(l, last)->dst == v.slot && v.slot == l->f->slots.len - 1) {
     at(l, last)->dst = dst;
     l->f->slots.len = l->f->slots.len - 1;
@@ -1459,10 +2136,12 @@ fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
   b.name = name;
   b.subject = subject;
   b.layout = li;
+  b.made = false;
   var count: int32 = l->layouts.data[li].fields.len;
   for i in 0..count {
     var p: Place;
     p.value = NONE;
+    p.bits = NONE;
     p.at = sum_of(0);
     p.width = sum_of(0);
     b.places.push(p);
@@ -1678,9 +2357,13 @@ fn lower_print(l: Lower*, id: int32) {
 // the value a block ends with goes to `result` or out of the definition by `tail`
 fn lower_tail(l: Lower*, id: int32, result: int32, tail: int32) {
   var n: Node* = nd(l, id);
+  var leaves: bool = tail == TAIL_RET || (tail == TAIL_VALUE && l->leaving);
   if (n->kind == N_TABLE) {
     var into: int32 = if (tail == TAIL_RET) { temp(l) } else { result };
+    var was: bool = l->leaving;
+    l->leaving = leaves;
     lower_table(l, id, into, if (tail == TAIL_NONE) { TAIL_NONE } else { TAIL_VALUE });
+    l->leaving = was;
     if (tail == TAIL_RET) {
       here(l, id);
       var r: int32 = emit(l, OP_RET);
@@ -1688,6 +2371,7 @@ fn lower_tail(l: Lower*, id: int32, result: int32, tail: int32) {
     }
     return;
   }
+  l->last = if (n->kind == N_EXPR && leaves) { n->a } else { -1 };
   if (n->kind == N_EXPR && tail == TAIL_VALUE) {
     lower_into(l, n->a, result);
     return;
@@ -1711,6 +2395,15 @@ fn lower_tail(l: Lower*, id: int32, result: int32, tail: int32) {
 
 fn lower_statement(l: Lower*, id: int32) {
   var n: Node* = nd(l, id);
+  var was: bool = l->leaving;
+  l->leaving = false;
+  l->last = -1;
+  lower_plain(l, id);
+  l->leaving = was;
+}
+
+fn lower_plain(l: Lower*, id: int32) {
+  var n: Node* = nd(l, id);
   here(l, id);
   if (n->kind == N_BIND) {
     if (find_bind(l, n->name) >= 0 || find_def(l, n->name) >= 0) {
@@ -1718,10 +2411,14 @@ fn lower_statement(l: Lower*, id: int32) {
       return;
     }
     var dst: int32 = named(l, n->name);
-    if (nd(l, n->a)->kind == N_TABLE) {
+    var value: Node* = nd(l, n->a);
+    if (value->kind == N_TABLE) {
       lower_table(l, n->a, dst, TAIL_VALUE);
     } else {
+      var makes: bool = value->kind == N_CALL && find_layout(l, value->name) >= 0;
+      l->bind_as = if (makes && has_named(l, n->a)) { n->name } else { -1 };
       lower_into(l, n->a, dst);
+      l->bind_as = -1;
     }
   } else if (n->kind == N_FOR_RANGE || n->kind == N_FOR_BITS || n->kind == N_REPEAT) {
     lower_loop(l, id);
@@ -1805,11 +2502,12 @@ fn link(f: Func*) {
   open.release();
 }
 
-// an open block while steps are shared and how many shared steps were known when it opened
+// an open block while steps are shared mark is how many steps could be shared when it opened
+// and keep how many when the first test of a row was reached or -1 before that
 struct Frame {
   op: int32;
   mark: int32;
-  needs: int32;
+  keep: int32;
 }
 
 // true for a step whose value comes from its operands alone
@@ -1878,8 +2576,9 @@ fn drop_steps(f: Func*, gone: bool*) {
   f->steps.len = kept;
 }
 
-// a row reads the step an earlier row of its table ran before its first test in place of
-// doing the same work again so what one row learned of the value holds in the next
+// a step reads the value of an earlier step that did the same work and always ran before it
+// so what a test learned of the one value holds for both a step of a block is shared with
+// the rest of that block and a step a row runs before its first test with the rows after it
 fn share_rows(f: Func*) {
   var n: int32 = f->steps.len;
   var slots: int64 = (int64)f->slots.len + 1;
@@ -1903,25 +2602,23 @@ fn share_rows(f: Func*) {
       var fr: Frame;
       fr.op = s->op;
       fr.mark = avail.len;
-      fr.needs = 0;
+      fr.keep = -1;
       open.push(fr);
       continue;
     }
     if (s->op == OP_END || s->op == OP_NEXT) {
       var closed: Frame = open.data[open.len - 1];
       open.len = open.len - 1;
-      if (closed.op == OP_ROWS) {
-        avail.len = closed.mark;
-      }
+      var row: bool = closed.op == OP_ROW && closed.keep >= 0;
+      avail.len = if (row) { closed.keep } else { closed.mark };
       continue;
     }
-    if (open.len == 0) {
+    if (s->op == OP_ELSE) {
+      avail.len = open.data[open.len - 1].mark;
       continue;
     }
-    var top: Frame* = &open.data[open.len - 1];
-    if (s->op == OP_NEED) {
-      top->needs = top->needs + 1;
-      continue;
+    if (s->op == OP_NEED && open.data[open.len - 1].keep < 0) {
+      open.data[open.len - 1].keep = avail.len;
     }
     var once: bool = s->dst >= 0 && f->slots.data[s->dst].name < 0 && writes[s->dst] == 1;
     if (!is_pure(s->op) || !once) {
@@ -1931,7 +2628,7 @@ fn share_rows(f: Func*) {
     if (j >= 0) {
       alias[s->dst] = f->steps.data[j].dst;
       gone[i] = true;
-    } else if (top->op == OP_ROW && top->needs == 0) {
+    } else {
       avail.push(i);
     }
   }
@@ -2027,6 +2724,9 @@ export fn lower(ast: Ast*) -> Program* {
   l.ast = ast;
   l.prog = prog;
   l.scope = -1;
+  l.bind_as = -1;
+  l.leaving = false;
+  l.last = -1;
   prog->main = new_func(&l, ast->names.intern("main"), 1);
   begin(&l, prog->main);
   var k: int32 = nd(&l, ast->root)->first;

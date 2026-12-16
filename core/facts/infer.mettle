@@ -16,10 +16,14 @@ export const V_NUM: int32 = 2;
 export const V_TRUTH: int32 = 3;
 export const V_BITS: int32 = 4;
 
-// what is known of one value for bits d describes the length in bits
+// what is known of one value for bits d describes the length in bits own has a bit for each
+// step of this definition that may have made the bits and from a bit for each parameter the
+// bits may be a view of
 export struct AVal {
   kind: int32;
   d: Desc;
+  own: uint64;
+  from: uint64;
 }
 
 // the test that made a truth kept while its operands still hold what it read
@@ -102,10 +106,14 @@ export struct Gain {
   inner: bool;
 }
 
+// makers holds for each definition and step the number of the bit that stands for the bits
+// the step makes plus 1 or 0 for a step that makes none
 export struct Facts {
   prog: Program*;
   insts: Vec<Inst*>;
   defs: Vec<int32*>;
+  makers: Vec<int32*>;
+  made: Vec<int32>;
   told: Vec<Told>;
   failed: bool;
   quiet: int32;
@@ -170,7 +178,7 @@ fn bits_of(length: Desc) -> AVal {
 }
 
 fn same_val(a: AVal, b: AVal) -> bool {
-  return a.kind == b.kind && d_same(a.d, b.d);
+  return a.kind == b.kind && d_same(a.d, b.d) && a.own == b.own && a.from == b.from;
 }
 
 fn join_val(a: AVal, b: AVal) -> AVal {
@@ -180,6 +188,8 @@ fn join_val(a: AVal, b: AVal) -> AVal {
   var v: AVal;
   v.kind = a.kind;
   v.d = d_join(a.d, b.d);
+  v.own = a.own | b.own;
+  v.from = a.from | b.from;
   return v;
 }
 
@@ -437,7 +447,52 @@ fn slot_name(r: Run*, slot: int32) -> string {
   return slot_text(r->fx->prog, r->f, slot);
 }
 
+// the bit that stands for the bits the step at `i` makes
+fn maker_bit(r: Run*, i: int32) -> uint64 {
+  var func: int32 = r->inst->func;
+  var table: int32* = r->fx->makers.data[func];
+  if (table[i] == 0) {
+    var count: int32 = r->fx->made.data[func];
+    if (count >= 63) {
+      fault(r, i, "this definition makes bits in more than 63 places", "split it in two");
+      return (uint64)1 << 63;
+    }
+    r->fx->made.data[func] = count + 1;
+    table[i] = count + 1;
+  }
+  return (uint64)1 << (uint64)(table[i] - 1);
+}
+
+// true when one loop holds both steps
+fn share_loop(r: Run*, x: int32, y: int32) -> bool {
+  for h in 0..r->f->steps.len {
+    var st: Step* = step_at(r, h);
+    if (is_loop(st->op) && h < x && x < st->aux && h < y && y < st->aux) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// refuses bits made inside a loop that a name would keep for a later pass since the build
+// makes them in the same place on each pass
+fn check_kept(r: Run*, i: int32, slot: int32, v: AVal) {
+  if (v.kind != V_BITS || v.own == 0 || r->f->slots.data[slot].name < 0) {
+    return;
+  }
+  var table: int32* = r->fx->makers.data[r->inst->func];
+  for m in 0..r->f->steps.len {
+    var mine: bool = table[m] > 0 && ((v.own >> (uint64)(table[m] - 1)) & 1) != 0;
+    if (mine && share_loop(r, m, i)) {
+      var what: string = "bits made inside a loop are kept in '{slot_name(r, slot)}' for a later pass";
+      fault(r, i, what, "use them in the line that makes them, or make them before the loop");
+      return;
+    }
+  }
+}
+
 fn set(r: Run*, s: State*, i: int32, slot: int32, v: AVal) {
+  check_kept(r, i, slot, v);
   s->vals[slot] = v;
   s->ver[slot] = s->ver[slot] + 1;
   s->cause[slot].step = -1;
@@ -474,6 +529,8 @@ fn number(r: Run*, s: State*, i: int32, slot: int32, k: int64) -> Desc {
   if (v->kind == V_ANY) {
     v->kind = V_NUM;
     v->d = d_any();
+    v->own = 0;
+    v->from = 0;
   }
   if (v->kind == V_NUM) {
     return v->d;
@@ -832,8 +889,36 @@ fn compares_truths(s: State*, st: Step*) -> bool {
   return s->vals[st->a].kind == V_TRUTH && s->vals[st->b].kind == V_TRUTH;
 }
 
+// true when a length is known to be a whole count of bytes
+fn whole_bytes(d: Desc) -> bool {
+  return !d.empty && (d.bits.mask & 7) == 0 && (d.bits.value & 7) == 0;
+}
+
+// a = b or a /= b between two runs of bits which are the same when every byte is
+fn run_compare_bits(r: Run*, s: State*, i: int32) {
+  var st: Step* = step_at(r, i);
+  var a: Desc = s->vals[st->a].d;
+  var b: Desc = s->vals[st->b].d;
+  if (!whole_bytes(a) || !whole_bytes(b)) {
+    var why: string = "say so with a where line, as in len(x) mod 8 = 0";
+    fault(r, i, "bits are compared byte by byte, and a length here may hold a part of a byte", why);
+  }
+  var verdict: int32 = BOTH;
+  if (d_meet(a, b).empty) {
+    verdict = if (st->op == OP_EQ) { NO } else { YES };
+  } else if (st->a == st->b) {
+    verdict = if (st->op == OP_EQ) { YES } else { NO };
+  }
+  set(r, s, i, st->dst, truth_of(answer(verdict)));
+}
+
 fn run_compare(r: Run*, s: State*, i: int32) {
   var st: Step* = step_at(r, i);
+  var both_slots: bool = (st->op == OP_EQ || st->op == OP_NE) && st->a >= 0 && st->b >= 0;
+  if (both_slots && s->vals[st->a].kind == V_BITS && s->vals[st->b].kind == V_BITS) {
+    run_compare_bits(r, s, i);
+    return;
+  }
   if (compares_truths(s, st)) {
     var verdict: int32 = compare(st->op, s->vals[st->a].d, s->vals[st->b].d);
     set(r, s, i, st->dst, truth_of(answer(verdict)));
@@ -989,6 +1074,8 @@ fn sat_add(a: int64, b: int64) -> int64 {
 fn run_call(r: Run*, s: State*, i: int32) -> int64 {
   var st: Step* = step_at(r, i);
   var args: Vec<AVal>;
+  var owns: Vec<uint64>;
+  var froms: Vec<uint64>;
   for k in 0..st->c {
     var slot: int32 = r->f->args.data[st->b + k];
     var v: AVal = s->vals[slot];
@@ -998,6 +1085,10 @@ fn run_call(r: Run*, s: State*, i: int32) -> int64 {
     if (v.kind == V_ANY) {
       v.kind = V_NUM;
     }
+    owns.push(v.own);
+    froms.push(v.from);
+    v.own = 0;
+    v.from = 0;
     args.push(v);
   }
   var callee: Func* = r->fx->prog->funcs.data[st->aux];
@@ -1029,13 +1120,94 @@ fn run_call(r: Run*, s: State*, i: int32) -> int64 {
     s->dead = true;
     return 1;
   }
+  var own: uint64 = if (result.own != 0) { maker_bit(r, i) } else { 0 };
+  var from: uint64 = 0;
+  for k in 0..st->c {
+    if (k < 64 && ((result.from >> (uint64)k) & 1) != 0) {
+      own = own | owns.data[k];
+      from = from | froms.data[k];
+    }
+  }
+  owns.release();
+  froms.release();
+  result.own = own;
+  result.from = from;
   set(r, s, i, st->dst, result);
   return sat_add(1, callee_inst->cost);
+}
+
+// a duty of a value given to a layout which the facts prove or the program is refused
+fn run_must(r: Run*, s: State*, i: int32) {
+  var st: Step* = step_at(r, i);
+  var holds: Desc = truth(r, s, i, st->a);
+  mark(r, i, if (d_single(holds)) { (int32)holds.lo } else { BOTH });
+  if (!d_single(holds) || holds.lo != 1) {
+    var field: string = if (st->aux >= 0) { r->fx->prog->names->text(st->aux) } else { "" };
+    var what: string = "this value is not known to fit the {st->kb} bits of its field";
+    var why: string = "bound the parts, or wrap the value to the width of the field";
+    if (st->kc == MUST_RULE && st->aux >= 0) {
+      what = "this value is not known to pass the rule of the field '{field}'";
+      why = sides_note(r, s, st->a);
+    } else if (st->kc == MUST_RULE) {
+      what = "these values are not known to pass a where line of the layout";
+      why = sides_note(r, s, st->a);
+    } else if (st->kc == MUST_UNIT) {
+      what = "this value is not known to be a whole count of the unit of '{field}', {st->kb} bits";
+      why = "say so with a where line, as in x mod {st->kb} = 0";
+    } else if (st->kc == MUST_SIZE) {
+      what = "these bits are not known to have the size the layout gives the field '{field}'";
+      why = sides_note(r, s, st->a);
+    } else if (st->kc == MUST_WORD) {
+      what = "this number is not known to fit the {st->kb} bits of the layout";
+      why = "bound it with a where line";
+    }
+    fault(r, i, what, why);
+  }
+  assume(r, s, st->a, true);
+}
+
+// a fresh run of bits of a size the facts bound which the build keeps in an array of that size
+fn run_room(r: Run*, s: State*, i: int32) {
+  var st: Step* = step_at(r, i);
+  var size: Desc = number(r, s, i, st->a, st->ka);
+  if (size.lo == NEG || size.lo < 0 || size.hi == POS) {
+    var why: string = "bound the length of each part with a where line";
+    fault(r, i, "the size of the bits made here has no bound: it is {desc_text(size)}", why);
+    size = d_const(0);
+  }
+  var v: AVal = bits_of(size);
+  v.own = maker_bit(r, i);
+  set(r, s, i, st->dst, v);
+  mark(r, i, YES);
+}
+
+// a number or a run written into bits a room step made
+fn run_write(r: Run*, s: State*, i: int32) {
+  var st: Step* = step_at(r, i);
+  var length: Desc = bits(r, s, i, st->dst);
+  var from: Desc = number(r, s, i, st->b, st->kb);
+  var width: Desc = d_const(st->kc);
+  if (st->op == OP_FILL) {
+    width = bits(r, s, i, st->a);
+  } else {
+    var value: Desc = number(r, s, i, st->a, st->ka);
+    if (!d_holds(d_range(0, ((int64)1 << st->kc) - 1), value)) {
+      fault(r, i, "this value is not known to fit the {st->kc} bits it is written to", "");
+    }
+  }
+  var inside: bool = from.lo != NEG && from.lo >= 0 && d_le(d_add(from, width), length) == YES;
+  mark(r, i, if (inside) { YES } else { BOTH });
+  set(r, s, i, st->dst, s->vals[st->dst]);
 }
 
 // what the two sides of the comparison behind a truth are known to be
 fn sides_note(r: Run*, s: State*, slot: int32) -> string {
   var c: Cause = s->cause[slot];
+  if (c.step >= 0 && step_at(r, c.step)->op == OP_IN) {
+    var test: Step* = step_at(r, c.step);
+    var value: Desc = if (test->a == IMM) { d_const(test->ka) } else { s->vals[test->a].d };
+    return "the value is {desc_text(value)} and the range is {test->kb}..{test->kc}";
+  }
   if (c.step < 0 || !is_compare(step_at(r, c.step)->op)) {
     return "";
   }
@@ -1116,16 +1288,22 @@ fn trips(r: Run*, s: State*, i: int32, lo: int64*, hi: int64*) {
   *hi = if (length.hi == POS) { POS } else { length.hi / st->kb };
 }
 
+// what the name of a for loop can hold which its two ends fix before the first pass
+fn loop_range(r: Run*, s: State*, i: int32) -> Desc {
+  var st: Step* = step_at(r, i);
+  var d: Desc = d_any();
+  if (st->op == OP_FOR) {
+    d.lo = number(r, s, i, st->a, st->ka).lo;
+    d.hi = number(r, s, i, st->b, st->kb).hi;
+  }
+  return d_sync(d);
+}
+
 // gives the loop name its description at the head of a pass
-fn bind_loop(r: Run*, s: State*, i: int32) {
+fn bind_loop(r: Run*, s: State*, i: int32, range: Desc) {
   var st: Step* = step_at(r, i);
   if (st->op == OP_FOR) {
-    var a: Desc = number(r, s, i, st->a, st->ka);
-    var b: Desc = number(r, s, i, st->b, st->kb);
-    var d: Desc = d_any();
-    d.lo = a.lo;
-    d.hi = b.hi;
-    set(r, s, i, st->dst, num(d_sync(d)));
+    set(r, s, i, st->dst, num(range));
   } else if (st->op == OP_EACH) {
     set(r, s, i, st->dst, num(d_range(0, ((int64)1 << st->kb) - 1)));
   }
@@ -1318,6 +1496,7 @@ fn gain_invariant(
   start: State*,
   grown: State*,
   most: int64,
+  range: Desc,
   found: bool*
 ) -> State {
   var n: int32 = start->n;
@@ -1347,7 +1526,7 @@ fn gain_invariant(
   var rounds: int32 = 0;
   while (*found && !stable && rounds < 4) {
     var pass: State = state_copy(&top);
-    bind_loop(r, &pass, head);
+    bind_loop(r, &pass, head, range);
     run_block(r, &pass, head + 1, end, 0);
     for slot in 0..n {
       if (tracked[slot]) {
@@ -1428,7 +1607,14 @@ fn keep_pass(r: Run*, s: State*, head: int32, pass: int64, most: int64) {
 }
 
 // runs the body once for each pass which is exact when the count of passes is small
-fn unroll(r: Run*, s: State*, head: int32, least: int64, most: int64) -> int64 {
+fn unroll(
+  r: Run*,
+  s: State*,
+  head: int32,
+  least: int64,
+  most: int64,
+  range: Desc
+) -> int64 {
   var end: int32 = step_at(r, head)->aux;
   var out: State = state_copy(s);
   out.dead = least > 0;
@@ -1436,7 +1622,7 @@ fn unroll(r: Run*, s: State*, head: int32, least: int64, most: int64) -> int64 {
   var k: int64 = 0;
   keep_pass(r, s, head, 0, most);
   while (k < most && !s->dead) {
-    bind_loop(r, s, head);
+    bind_loop(r, s, head, range);
     var body: int64 = run_block(r, s, head + 1, end, 0);
     if (body > cost) {
       cost = body;
@@ -1469,6 +1655,7 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   var least: int64 = 0;
   var most: int64 = 0;
   trips(r, s, head, &least, &most);
+  var range: Desc = loop_range(r, s, head);
   if (r->most != 0 && (most == POS || most > r->most[head])) {
     r->most[head] = most;
   }
@@ -1489,7 +1676,7 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   var rounds: int32 = 0;
   while (!stable && rounds < 4) {
     var pass: State = state_copy(s);
-    bind_loop(r, &pass, head);
+    bind_loop(r, &pass, head, range);
     run_block(r, &pass, head + 1, end, 0);
     var joined: State = state_copy(s);
     state_join(&joined, &pass);
@@ -1504,7 +1691,7 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   var clipped: bool = false;
   if (!stable) {
     var found: bool = false;
-    var top: State = gain_invariant(r, head, &start, s, most, &found);
+    var top: State = gain_invariant(r, head, &start, s, most, range, &found);
     if (found) {
       state_free(s);
       *s = top;
@@ -1515,7 +1702,8 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
       if (most != POS && sat_mul(most, body_len) <= UNROLL_BUDGET) {
         state_free(s);
         *s = start;
-        return sat_add(1, sat_mul(most, sat_add(unroll(r, s, head, least, most), 1)));
+        var passes: int64 = unroll(r, s, head, least, most, range);
+        return sat_add(1, sat_mul(most, sat_add(passes, 1)));
       }
       var name: string = name_changing(r, &start, s);
       var fix: string = "bound it with wrap or clamp inside the loop";
@@ -1526,7 +1714,7 @@ fn run_loop(r: Run*, s: State*, head: int32) -> int64 {
   var before: State = state_copy(s);
   var saved_scale: int64 = r->scale;
   r->scale = if (most == POS) { POS } else { sat_mul(r->scale, most) };
-  bind_loop(r, s, head);
+  bind_loop(r, s, head, range);
   var body: int64 = run_block(r, s, head + 1, end, 0);
   r->scale = saved_scale;
   if (clipped) {
@@ -1701,12 +1889,11 @@ fn run_block(r: Run*, s: State*, from: int32, to: int32, ex: Exits*) -> int64 {
     } else if (op == OP_CALL) {
       spent = run_call(r, s, i);
     } else if (op == OP_MUST) {
-      var fits: Desc = truth(r, s, i, st->a);
-      mark(r, i, if (d_single(fits)) { (int32)fits.lo } else { BOTH });
-      if (!d_single(fits) || fits.lo != 1) {
-        var why: string = "bound the parts, or wrap the value to the width of the field";
-        fault(r, i, "this value is not known to fit the {st->kb} bits of its field", why);
-      }
+      run_must(r, s, i);
+    } else if (op == OP_ROOM) {
+      run_room(r, s, i);
+    } else if (op == OP_PUT || op == OP_FILL) {
+      run_write(r, s, i);
     } else if (op == OP_CHECK) {
       run_check(r, s, i);
     } else if (op == OP_WHERE) {
@@ -1839,6 +2026,10 @@ fn analyse(
   var s: State = state_new(f->slots.len);
   for i in 0..f->params.len {
     s.vals[f->params.data[i]] = args->data[i];
+    var kind: int32 = args->data[i].kind;
+    if ((kind == V_BITS || kind == V_ANY) && i < 64) {
+      s.vals[f->params.data[i]].from = (uint64)1 << (uint64)i;
+    }
     inst->hull.data[f->params.data[i]] = args->data[i];
   }
   r.caller = caller;
@@ -1882,6 +2073,9 @@ export fn infer(prog: Program*) -> Facts* {
   fx->prog = prog;
   for i in 0..prog->funcs.len {
     fx->defs.push(single_defs(prog->funcs.data[i]));
+    var steps: int64 = (int64)prog->funcs.data[i]->steps.len + 1;
+    fx->makers.push((int32*)grab_zero(steps, sizeof(int32)));
+    fx->made.push(0);
   }
   var no_args: Vec<AVal>;
   fx->main = analyse(fx, prog->main, &no_args, true, 0, 0);

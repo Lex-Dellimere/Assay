@@ -226,6 +226,68 @@ fn slice(m: Machine*, f: Func*, i: int32, bits: Value, from: int64, width: int64
   return v;
 }
 
+// writes the low `width` bits of x at bit `from` of a run first bit highest for big
+export fn put_bits(base: uint8*, from: int64, width: int64, order: int32, x: int64) {
+  for k in 0..width {
+    var bit: int64 = from + k;
+    var place: uint64 = (uint64)(bit % 8);
+    var one: uint64 = ((uint64)x >> (uint64)k) & 1;
+    if (order == BIG) {
+      place = (uint64)(7 - bit % 8);
+      one = ((uint64)x >> (uint64)(width - 1 - k)) & 1;
+    }
+    var kept: uint64 = (uint64)base[bit / 8] & ~((uint64)1 << place);
+    base[bit / 8] = (uint8)(kept | (one << place));
+  }
+}
+
+// a fresh run of zero bits which lives as long as the machine
+fn room(m: Machine*, f: Func*, i: int32, size: int64) -> Value {
+  var v: Value;
+  v.kind = V_BITS;
+  v.from = 0;
+  v.len = size;
+  if (size < 0) {
+    broken(m, f, i, "a run of bits was made with a size below 0");
+    v.len = 0;
+  }
+  v.base = (uint8*)grab_zero(v.len / 8 + 2, 1);
+  return v;
+}
+
+// a put or a fill step which writes into the bits its dst holds
+fn write(m: Machine*, f: Func*, i: int32, frame: Value*, x: int64, from: int64) -> Value {
+  var st: Step* = &f->steps.data[i];
+  var into: Value = frame[st->dst];
+  var width: int64 = if (st->op == OP_PUT) { st->kc } else { frame[st->a].len };
+  if (from < 0 || from + width > into.len) {
+    broken(m, f, i, "a write went outside its bits");
+    return into;
+  }
+  if (st->op == OP_PUT) {
+    put_bits(into.base, into.from + from, width, st->aux, x);
+    return into;
+  }
+  var src: Value = frame[st->a];
+  for k in 0..width {
+    var one: int64 = take_bits(src.base, src.from + k, 1, st->aux);
+    put_bits(into.base, into.from + from + k, 1, st->aux, one);
+  }
+  return into;
+}
+
+fn same_bits(a: Value, b: Value) -> bool {
+  if (a.len != b.len) {
+    return false;
+  }
+  for k in 0..a.len {
+    if (take_bits(a.base, a.from + k, 1, BIG) != take_bits(b.base, b.from + k, 1, BIG)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 fn hex_of(v: Value) -> string {
   var digits: string = "0123456789abcdef";
   var count: int64 = (v.len + 7) / 8;
@@ -374,8 +436,17 @@ fn value_step(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> Valu
   if (op == OP_IN) {
     return truth(a >= st->kb && a <= st->kc);
   }
+  if (is_compare(op) && st->a >= 0 && frame[st->a].kind == V_BITS) {
+    return truth(same_bits(frame[st->a], frame[st->b]) == (op == OP_EQ));
+  }
   if (is_compare(op)) {
     return truth(test(op, a, b));
+  }
+  if (op == OP_ROOM) {
+    return room(m, f, i, a);
+  }
+  if (writes_into(op)) {
+    return write(m, f, i, frame, a, b);
   }
   if (op == OP_LEN && frame[st->a].kind == V_NUM) {
     var fits: bool = frame[st->a].n >= 0 && frame[st->a].n < ((int64)1 << st->kb);

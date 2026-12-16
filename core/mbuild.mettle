@@ -70,6 +70,11 @@ fn errors() {
   failure("keyword_name", "'bytes' is a word of the language");
   failure("lane_carry", "this value is not known to fit the 8 bits of its field");
   failure("loop_grows", "loop_grows.as:5:13: error: this can pass 63 bits");
+  failure("make_loop", "bits made inside a loop are kept in 'last' for a later pass");
+  failure("make_missing", "the field 'kind' is not given, and no rule or size of the layout");
+  failure("make_rule", "the value is 0..9 and the range is 1..3");
+  failure("make_size", "the left side is 0..2040 step 8 and the right side is 16");
+  failure("make_word", "this number is not known to fit the 16 bits of the layout");
   failure("mod_any", "mod takes a number at least 0 on the left");
   failure("neg_edge", "neg_edge.as:1:7: error: this passes 63 bits");
   failure("no_layout_row", "this table has no row for some values");
@@ -111,19 +116,21 @@ fn project() {
   all("lanes");
   all("register");
   all("words");
+  all("make");
   errors();
-  for n in 1..26 {
+  for n in 1..27 {
     found(n);
   }
   proved("crc", "mettle proved 13 facts");
-  proved("sum", "mettle proved 13 facts");
+  proved("sum", "mettle proved 12 facts");
   proved("tables", "mettle proved 10 facts");
-  proved("loops", "mettle proved 30 facts");
-  proved("ipv4", "mettle proved 25 facts");
+  proved("loops", "mettle proved 29 facts");
+  proved("ipv4", "mettle proved 24 facts");
   proved("layouts", "mettle proved 39 facts");
-  proved("lanes", "mettle proved 77 facts");
-  proved("register", "mettle proved 25 facts");
+  proved("lanes", "mettle proved 75 facts");
+  proved("register", "mettle proved 9 facts");
   proved("words", "mettle proved 24 facts");
+  proved("make", "mettle proved 66 facts");
   var built = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("embed", "sh -c 'sh examples/embed/run.sh {built}'");
   mb_test_set("embed", "expect-output", "hops left: 64");

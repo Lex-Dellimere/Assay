@@ -4,7 +4,7 @@ set_divisor(word, d)
     word    0..4294967295, 32 bits
     d       1..65535, 16 bits
     gives   256..4294967055, 32 bits
-    takes   at most 36 steps
+    takes   at most 16 steps
   12 │     where word >= 0 and word <= 0xffffffff
      │   t1 = ge word 0                yes or no
      │     nothing reads this value, so it is not built
@@ -25,83 +25,30 @@ set_divisor(word, d)
      │     <- yes, yes (2 times)
      │   where t4                      given
      │       if (!(d <= (uint32)0xffff)) { assay_fail(13); }
-  15 │         enable: control.enable(word),
-     │   t5 = and word 1               0..1, 1 bit
-     │       var t5: uint32 = word & (uint32)1;
-     │     <- 1, 1 (2 times)
-     │   t6 = in t5 0..1               yes
+  14 │     control(word, reserved: 0, divisor: d)
+     │   t5 = in d 0..0xffff           yes
      │     nothing reads this value, so it is not built
      │     <- yes, yes (2 times)
-     │   must t6                       proven
-  16 │         parity: control.parity(word),
-     │   t7 = shr word 1               0..2147483647, 31 bits
-     │       var t7: uint32 = word >> (uint32)1;
-     │     <- 5, 2139095045 (2 times)
-     │   t8 = and t7 3                 0..3, 2 bits                var t8: uint32 = t7 & (uint32)3;
-     │     <- 1, 1 (2 times)
-     │   t9 = in t8 0..3               yes
-     │     nothing reads this value, so it is not built
-     │     <- yes, yes (2 times)
-     │   must t9                       proven
-     │   t10 = shl t8 1                0..6 step 2, 3 bits
-     │       var t10: uint32 = t8 << (uint32)1;
-     │     <- 2, 2 (2 times)
-     │   t11 = or t5 t10               0..7, 3 bits                var t11: uint32 = t5 | t10;
-     │     <- 3, 3 (2 times)
-  17 │         stop: control.stop(word),
-     │   t12 = shr word 3              0..536870911, 29 bits
-     │       var t12: uint32 = word >> (uint32)3;
-     │     <- 1, 534773761 (2 times)
-     │   t13 = and t12 1               0..1, 1 bit
-     │       var t13: uint32 = t12 & (uint32)1;
-     │     <- 1, 1 (2 times)
-     │   t14 = in t13 0..1             yes
-     │     nothing reads this value, so it is not built
-     │     <- yes, yes (2 times)
-     │   must t14                      proven
-     │   t15 = shl t13 3               0..8 step 8, 4 bits
-     │       var t15: uint32 = t13 << (uint32)3;
-     │     <- 8, 8 (2 times)
-     │   t16 = or t11 t15              0..15, 4 bits               var t16: uint32 = t11 | t15;
-     │     <- 11, 11 (2 times)
-  18 │         reserved: 0,
-     │   t17 = in 0 0..15              yes
-     │     nothing reads this value, so it is not built
-     │     <- yes, yes (2 times)
-     │   must t17                      proven
-  19 │         divisor: d,
-     │   t18 = in d 0..0xffff          yes
-     │     nothing reads this value, so it is not built
-     │     <- yes, yes (2 times)
-     │   must t18                      proven
-     │   t19 = shl d 8                 256..16776960 step 256, 24 bits
-     │       var t19: uint32 = d << (uint32)8;
+     │   must t5                       proven
+     │   t6 = shl d 8                  256..16776960 step 256, 24 bits
+     │       var t6: uint32 = d << (uint32)8;
      │     <- 3072, 16776960 (2 times)
-     │   t20 = or t16 t19              256..16776975, 24 bits      var t20: uint32 = t16 | t19;
-     │     <- 3083, 16776971 (2 times)
-  20 │         spare: control.spare(word))
-     │   t21 = shr word 24             0..255, 8 bits
-     │       var t21: uint32 = word >> (uint32)24;
-     │     <- 0, 255 (2 times)
-     │   t22 = and t21 255             0..255, 8 bits
-     │       var t22: uint32 = t21 & (uint32)255;
-     │     <- 0, 255 (2 times)
-     │   t23 = in t22 0..255           yes
+     │   t7 = in word 0..0xffffffff    yes
      │     nothing reads this value, so it is not built
      │     <- yes, yes (2 times)
-     │   must t23                      proven
-     │   t24 = shl t22 24              0..4278190080 step 16777216, 32 bits
-     │       var t24: uint32 = t22 << (uint32)24;
-     │     <- 0, 4278190080 (2 times)
-     │   t25 = or t20 t24              256..4294967055, 32 bits    var t25: uint32 = t20 | t24;
+     │   must t7                       proven
+     │   t8 = and word 0xff00000f      0..4278190095, 32 bits
+     │       var t8: uint32 = word & (uint32)0xff00000f;
+     │     <- 11, 4278190091 (2 times)
+     │   t9 = or t8 t6                 256..4294967055, 32 bits    var t9: uint32 = t8 | t6;
      │     <- 3083, 4294967051 (2 times)
-     │   ret t25                                                   return t25;
+     │   ret t9                                                    return t9;
 
 ready(word)
     word    0..4294967295, 32 bits
     gives   yes or no
     takes   at most 13 steps
-  24 │     where word >= 0 and word <= 0xffffffff
+  18 │     where word >= 0 and word <= 0xffffffff
      │   t1 = ge word 0                yes or no
      │     nothing reads this value, so it is not built
      │     <- yes, yes, yes, yes (4 times)
@@ -112,7 +59,7 @@ ready(word)
      │     <- yes, yes, yes, yes (4 times)
      │   where t2                      given
      │     the register type of the value already says this, so no code is built
-  25 │     control.enable(word) = 1 and control.divisor(word) >= 1
+  19 │     control.enable(word) = 1 and control.divisor(word) >= 1
      │   t4 = and word 1               0..1, 1 bit
      │       var t4: uint32 = word & (uint32)1;
      │     <- 1, 0, 1, 0 (4 times)
@@ -135,8 +82,8 @@ ready(word)
      │   ret t3                                                    return t3;
 
 the lines outside every definition
-    takes   at most 132 steps
-  27 │ print set_divisor(0x0000000b, 12), set_divisor(0xff00000b, 0xffff)
+    takes   at most 92 steps
+  21 │ print set_divisor(0x0000000b, 12), set_divisor(0xff00000b, 0xffff)
      │   t1 = 11                       11, 4 bits                  var t1: uint32 = (uint32)11;
      │     <- 11
      │   t2 = 12                       12, 4 bits                  var t2: uint32 = (uint32)12;
@@ -154,7 +101,7 @@ the lines outside every definition
      │     <- 4294967051
      │   print t3 t6
      │       assay_put((int64)t3); assay_gap(); assay_put((int64)t6); assay_end();
-  28 │ print ready(0x000c0b01), ready(0x000c0b00), ready(1), ready(0)
+  22 │ print ready(0x000c0b01), ready(0x000c0b00), ready(1), ready(0)
      │   t7 = 0xc0b01                  789249, 20 bits             var t7: uint32 = (uint32)0xc0b01;
      │     <- 789249
      │   t8 = call ready t7            yes                         var t8: bool = ready_in(t7);

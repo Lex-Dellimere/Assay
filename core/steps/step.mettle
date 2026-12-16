@@ -49,13 +49,24 @@ export const OP_ROW: int32 = 44;
 export const OP_NEED: int32 = 45;
 export const OP_DONE: int32 = 46;
 export const OP_MUST: int32 = 47;
-export const OP_LAST: int32 = 47;
+export const OP_ROOM: int32 = 48;
+export const OP_PUT: int32 = 49;
+export const OP_FILL: int32 = 50;
+export const OP_LAST: int32 = 50;
 
-const NAMES: string[48] = [
+// what a must step asks the facts to prove kept in kc of the step
+export const MUST_FIT: int64 = 0;
+export const MUST_RULE: int64 = 1;
+export const MUST_UNIT: int64 = 2;
+export const MUST_SIZE: int64 = 3;
+export const MUST_WORD: int64 = 4;
+
+const NAMES: string[51] = [
   "", "const", "copy", "add", "sub", "mul", "div", "mod", "and", "or", "xor", "shl", "shr",
   "neg", "not", "wrap", "clamp", "eq", "ne", "lt", "le", "gt", "ge", "lnot", "if", "else",
   "end", "for", "each", "repeat", "next", "ret", "call", "check", "print", "len", "lit",
-  "take", "slice", "miss", "where", "truth", "in", "rows", "row", "need", "done", "must"
+  "take", "slice", "miss", "where", "truth", "in", "rows", "row", "need", "done", "must",
+  "room", "put", "fill"
 ];
 
 export fn op_name(op: int32) -> string {
@@ -125,6 +136,11 @@ export fn is_compare(op: int32) -> bool {
 
 export fn is_loop(op: int32) -> bool {
   return op == OP_FOR || op == OP_EACH || op == OP_REPEAT;
+}
+
+// true for a step that writes into the bits its dst already holds
+export fn writes_into(op: int32) -> bool {
+  return op == OP_PUT || op == OP_FILL;
 }
 
 // true for a step that opens a block closed by a later end or next

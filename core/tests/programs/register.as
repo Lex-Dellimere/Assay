@@ -11,13 +11,7 @@ layout control little
 set_divisor(word, d) =
     where word >= 0 and word <= 0xffffffff
     where d >= 1 and d <= 0xffff
-    control(
-        enable: control.enable(word),
-        parity: control.parity(word),
-        stop: control.stop(word),
-        reserved: 0,
-        divisor: d,
-        spare: control.spare(word))
+    control(word, reserved: 0, divisor: d)
 
 # true when the port is on and has a divisor
 ready(word) =
