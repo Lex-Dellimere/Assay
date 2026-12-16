@@ -29,12 +29,15 @@ assert(run(child, "")["out"].ends("keys\n"), "Expected no keys from no input")
 assert(run(child, "\x1b")["out"].ends("keys escape\n"), "Expected a lone escape")
 
 let script = "/usr/bin/script"
+fn quoted(text: str) -> str {
+    return "'" + text.replace("'", "'\\''") + "'"
+}
 fn on_terminal(mode: str, input: str) -> str {
-    let program = sys.exe() + " tests/modules/term_pty.as " + mode
+    let program = quoted(sys.exe()) + " tests/modules/term_pty.as " + mode
     let command = "stty rows 24 cols 80; " + program + "; stty -a"
     let wait = when { len(input) > 0 -> 1, else -> 0 }
-    let shell = "(sleep {wait}; printf '{input}') | {script} -qec '{command}' /dev/null"
-    return os.run(["sh", "-c", shell])["out"]
+    let shell = "(sleep {wait}; printf '{input}') | \"$1\" -qec \"$2\" /dev/null"
+    return os.run(["sh", "-c", shell, "sh", script, command])["out"]
 }
 fn restored(text: str) -> bool {
     text.has(" icanon") and text.has(" echo ") and not text.has("-icanon")

@@ -8,8 +8,9 @@ let folder = (env.get("TMPDIR") ?? "/tmp") + "/assay_docs"
 
 # the code of each block that starts with an assay fence, and the text of an output block right
 # after it or nil
-fn examples(page: str) -> array {
+fn examples(text: str) -> array {
     let found = []
+    let page = text.replace("\r\n", "\n")
     let parts = page.split("```assay\n")
     for i in 1..len(parts) {
         let pieces = parts[i].split("\n```")
@@ -21,6 +22,8 @@ fn examples(page: str) -> array {
 }
 
 check len(examples("text")) == 0
+check len(examples("```assay\r\nlet x = 1\r\n```\r\n")) == 1
+check examples("```assay\r\nprint(1)\r\n```\r\n\r\n```output\r\n1\r\n```\r\n")[0][1] == "1\n"
 check examples("a\n```assay\nlet x = 1\n```\nb")[0] == ["let x = 1\n", nil]
 check examples("```assay\nprint(1)\n```\n\n```output\n1\n```\n")[0][1] == "1\n"
 
@@ -48,6 +51,7 @@ for page in pages {
         ran += 1
     }
 }
+when { ran == 0 -> { error("no example in the documents ran") } }
 fs.remove(folder + "/example.as")
 fs.remove(folder)
 print("{ran} examples ran")

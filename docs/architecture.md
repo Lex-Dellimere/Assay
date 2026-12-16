@@ -1,6 +1,6 @@
 # Architecture
 
-The interpreter is written in Mettle. It builds to one static file of about 750 KB with no
+The interpreter is written in Mettle. It builds to one static file of about 2.7 MB with no
 dependency on a C library.
 
 ## Source layout

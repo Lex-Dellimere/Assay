@@ -149,8 +149,8 @@ fn start(script: str) -> str {
     let spare = net.listen(0)
     let at = net.local_addr(spare)["port"]
     net.close(spare)
-    let command = "{sys.exe()} {script} {at} > /dev/null 2>&1 &"
-    os.run(["sh", "-c", command])
+    let command = "\"$1\" \"$2\" \"$3\" > /dev/null 2>&1 &"
+    os.run(["sh", "-c", command, "sh", sys.exe(), script, str(at)])
     var tries = 0
     for tries < 100 {
         let probe = try net.connect("127.0.0.1", at) catch e { nil }

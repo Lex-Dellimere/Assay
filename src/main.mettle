@@ -24,7 +24,7 @@ import "runtime/value";
 import "runtime/vm";
 import "task/pool";
 
-const VERSION: string = "0.4.0";
+const VERSION_FILE: string = import_str "version.txt";
 const MAX_ARGS: int32 = 256;
 const MAX_FUEL: int64 = 9223372036854775807;
 const MAX_MEGABYTES: int64 = 1048576;
@@ -185,11 +185,13 @@ fn as_statement(piece: Vec<uint8>*) -> string {
   return str_dup(str_from_bytes((cstring)piece->data, (int64)end));
 }
 
+fn version() -> string = str_trim(VERSION_FILE);
+
 fn run_prompt(prog: Program*, o: Options*) -> int32 {
   var vm: Vm* = vm_new(prog);
   var piece: Vec<uint8>;
   apply_limits(vm, o);
-  println("assay {VERSION}, end with ctrl d");
+  println("assay {version()}, end with ctrl d");
   while (read_piece(&piece)) {
     var src: string = as_statement(&piece);
     var known: int32 = prog->checked.len;
@@ -361,7 +363,7 @@ fn run_main() -> int32 {
       show_help();
       return 0;
     } else if (a == "-v") {
-      println("assay {VERSION}");
+      println("assay {version()}");
       return 0;
     } else if (a == "-d") {
       o.dump = true;

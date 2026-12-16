@@ -18,6 +18,7 @@ let tasks = [
 ]
 
 let assay = "build/linux/release/assay"
+when { not fs.exists(assay) -> { error(assay + " is missing, run mbuild build -r first") } }
 
 # each language: its name, the command that runs a file, the file ending, a command for its version
 let languages = [
@@ -107,7 +108,7 @@ fn capital(text: str) -> str { text.slice(0, 1).upper() + text.slice(1) }
 
 check capital("calls") == "Calls" and capital("") == ""
 
-fn name_of(lang: map) -> str { lang["name"] }
+fn name_of(lang: map) -> str { lang["name"] ?? "" }
 
 let installed = languages.filter(fn (lang) { version_of(lang) != nil })
 let results = [:]

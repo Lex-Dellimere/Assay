@@ -1,6 +1,4 @@
 // Compiles the kernels of a unit to x86-64 machine code.
-import "std/env";
-import "std/file";
 import "std/math";
 import "std/mem";
 import "../frontend/ast";
@@ -839,11 +837,6 @@ export fn compile_kernels(prog: Program*, ast: Ast*, tops: Vec<Top>*) {
       }
     }
     x_finish(&g.a);
-    if (env_get_or("ASSAY_DUMP", "").length > 0) {
-      var fd: int64 = file_open(env_get_or("ASSAY_DUMP", ""), FILE_WRITE | FILE_CREATE | FILE_TRUNCATE);
-      file_write_at(fd, g.a.code.data, (int64)g.a.code.len, 0);
-      file_close(fd);
-    }
     var base: int64 = if (!g.failed && fit_stack(set, g.frame)) { install(&g.a) } else { 0 };
     if (base != 0) {
       publish(prog, &s, &g, base, stub);
