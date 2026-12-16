@@ -144,7 +144,8 @@ Every claim in this document rests on one of these checks, and each check is in 
   each `return` of the definition called. Each loop starts with an `invariant` line. A test
   that the fast build drops is a `prove` line here. Mettle proves 13 facts of `crc.as`, 13 of
   `sum.as`, 4 of `tables.as`, 25 of `ipv4.as`, 39 of `layouts.as`, 77 of `lanes.as` and 25 of
-  `register.as` under `tests/programs`, 196 in all, and these are tests of the suite. A wrong fact is
+  `register.as` under `tests/programs`, 196 in all, and these are tests of the suite. A wrong
+  fact is
   refused with the value that breaks it: with the bound of one step lowered by 1, Mettle
   answers `prove in step_3 does not hold; it fails at c = 255`. The proof covers ranges and
   the steps of lengths. A `where` line that states more than a range is checked at a call by
