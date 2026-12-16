@@ -107,6 +107,8 @@ export struct Lower {
   bind_as: int32;
   leaving: bool;
   last: int32;
+  trust: bool;
+  getters: Vec<int32>;
 }
 
 fn imm(k: int64) -> Opnd {
@@ -284,10 +286,12 @@ fn open_if(l: Lower*, cond: Opnd) {
   at(l, i)->a = in_a_slot(l, cond);
 }
 
-// leaves the row when the test does not hold
+// leaves the row when the test does not hold in a reader of bits that are known to fit the
+// test is known to hold and no step tests it
 fn need(l: Lower*, cond: Opnd) {
-  var i: int32 = emit(l, OP_NEED);
-  at(l, i)->a = in_a_slot(l, cond);
+  var slot: int32 = in_a_slot(l, cond);
+  var i: int32 = emit(l, if (l->trust) { OP_KNOW } else { OP_NEED });
+  at(l, i)->a = slot;
 }
 
 fn truth(l: Lower*, dst: int32, value: int64) {
@@ -1168,6 +1172,8 @@ fn update_word(l: Lower*, id: int32, li: int32, base: int32, first: int32) -> Op
 }
 
 const THIS_LEN: int32 = 1000000;
+// the longest run of bits a maker written for a mettle program takes for one field
+const RUN_MOST: int64 = 0x7fffffff8;
 
 // a size as a constant plus fields each times a whole number with the index of a field in
 // place of a slot and this_len for the length of the whole run
@@ -1210,13 +1216,24 @@ fn field_sum(l: Lower*, lay: Layout*, id: int32, ok: bool*) -> Sum {
 }
 
 // the fields of a layout being made as sums over the values and lengths given
+// the value of a field is val over div since a size may count the field in units
 struct Making {
   val: Sum*;
+  div: int64*;
   known: bool*;
   lens: Sum*;
   raw: Opnd*;
   node: int32*;
   total: Sum;
+}
+
+// adds a field times a whole number to a sum or clears ok when the field does not divide
+fn plus_field(m: Making*, to: Sum, who: int32, times: int64, ok: bool*) -> Sum {
+  if (times % m->div[who] != 0) {
+    *ok = false;
+    return to;
+  }
+  return sum_plus(to, m->val[who], times / m->div[who], ok);
 }
 
 // a sum over fields with the sum of each field put in its place
@@ -1227,7 +1244,7 @@ fn with_values(m: Making*, lin: Sum, ok: bool*) -> Sum {
     if (who == THIS_LEN) {
       out = sum_plus(out, m->total, lin.times[i], ok);
     } else if (m->known[who]) {
-      out = sum_plus(out, m->val[who], lin.times[i], ok);
+      out = plus_field(m, out, who, lin.times[i], ok);
     } else {
       *ok = false;
     }
@@ -1257,16 +1274,17 @@ fn solve_fields(l: Lower*, lay: Layout*, m: Making*) -> bool {
         who = s;
         coef = lin.times[i];
       } else {
-        rest = sum_plus(rest, m->val[s], lin.times[i], &ok);
+        rest = plus_field(m, rest, s, lin.times[i], &ok);
       }
     }
-    if (!ok || who < 0 || (coef != 1 && coef != -1)) {
+    if (!ok || who < 0 || coef == 0) {
       continue;
     }
     var diff: Sum = sum_plus(m->lens[b], rest, -1, &ok);
-    var value: Sum = sum_plus(sum_of(0), diff, coef, &ok);
+    var value: Sum = sum_plus(sum_of(0), diff, if (coef < 0) { -1 } else { 1 }, &ok);
     if (ok) {
       m->val[who] = value;
+      m->div[who] = if (coef < 0) { -coef } else { coef };
       m->known[who] = true;
       solved = true;
     }
@@ -1410,12 +1428,14 @@ fn make_bits(l: Lower*, id: int32, li: int32, first: int32) -> Opnd {
   var count: int64 = (int64)lay->fields.len + 1;
   var m: Making;
   m.val = (Sum*)grab_zero(count, sizeof(Sum));
+  m.div = (int64*)grab_zero(count, sizeof(int64));
   m.known = (bool*)grab_zero(count, sizeof(bool));
   m.lens = (Sum*)grab_zero(count, sizeof(Sum));
   m.raw = (Opnd*)grab_zero(count, sizeof(Opnd));
   m.node = (int32*)grab_zero(count, sizeof(int32));
   for i in 0..lay->fields.len {
     m.node[i] = -1;
+    m.div[i] = 1;
     m.lens[i] = sum_of(0);
   }
   var keep: int32 = l->bind_as;
@@ -1444,6 +1464,11 @@ fn make_bits(l: Lower*, id: int32, li: int32, first: int32) -> Opnd {
       err(l, id, "the field '{name}' is not given, and no rule or size of the layout fixes it");
     } else if (f.kind == F_NUM) {
       var value: Opnd = sum_value(l, m.val[i]);
+      if (m.div[i] > 1) {
+        var rest: Opnd = op2(l, OP_MOD, value, imm(m.div[i]));
+        must(l, op2(l, OP_EQ, rest, imm(0)), MUST_SIZE, 0, f.name);
+        value = op2(l, OP_DIV, value, imm(m.div[i]));
+      }
       var from: int32 = if (m.node[i] >= 0) { m.node[i] } else { id };
       m.raw[i] = field_raw(l, f, value, from);
       here(l, id);
@@ -1496,6 +1521,7 @@ fn make_bits(l: Lower*, id: int32, li: int32, first: int32) -> Opnd {
   keep_made(l, bi, keep, dst);
   free(given);
   free(m.val);
+  free(m.div);
   free(m.known);
   free(m.lens);
   free(m.raw);
@@ -2640,6 +2666,271 @@ fn share_rows(f: Func*) {
   free(gone);
 }
 
+// a new node of the tree placed where the node `from` is
+fn node_new(l: Lower*, kind: int32, from: int32) -> int32 {
+  var n: Node = *nd(l, from);
+  n.kind = kind;
+  n.op = 0;
+  n.name = -1;
+  n.num = 0;
+  n.a = -1;
+  n.b = -1;
+  n.c = -1;
+  n.d = -1;
+  n.first = -1;
+  n.next = -1;
+  return l->ast->nodes.push(n);
+}
+
+fn node_name(l: Lower*, from: int32, name: int32) -> int32 {
+  var id: int32 = node_new(l, N_NAME, from);
+  nd(l, id)->name = name;
+  return id;
+}
+
+fn node_num(l: Lower*, from: int32, k: int64) -> int32 {
+  var id: int32 = node_new(l, N_NUM, from);
+  nd(l, id)->num = k;
+  return id;
+}
+
+fn node_pair(l: Lower*, from: int32, op: int32, a: int32, b: int32) -> int32 {
+  var id: int32 = node_new(l, N_BINARY, from);
+  nd(l, id)->op = op;
+  nd(l, id)->a = a;
+  nd(l, id)->b = b;
+  return id;
+}
+
+// a node of `kind` that holds one expression in a
+fn node_with(l: Lower*, from: int32, kind: int32, a: int32) -> int32 {
+  var id: int32 = node_new(l, kind, from);
+  nd(l, id)->a = a;
+  return id;
+}
+
+// a call of `name` with one value
+fn node_call(l: Lower*, from: int32, name: int32, arg: int32) -> int32 {
+  var id: int32 = node_new(l, N_CALL, from);
+  nd(l, id)->name = name;
+  nd(l, id)->first = arg;
+  return id;
+}
+
+// adds `item` to the list of `owner` keeping the order
+fn node_add(l: Lower*, owner: int32, last: int32*, item: int32) {
+  if (*last < 0) {
+    nd(l, owner)->first = item;
+  } else {
+    nd(l, *last)->next = item;
+  }
+  *last = item;
+}
+
+// a where line that compares a value with a number
+fn node_where(l: Lower*, from: int32, op: int32, value: int32, k: int64) -> int32 {
+  return node_with(l, from, N_RULE, node_pair(l, from, op, value, node_num(l, from, k)));
+}
+
+// the definition the tool writes to test whether bits fit a layout
+fn fits_def(l: Lower*, li: int32) -> int32 {
+  var lay: Layout* = &l->layouts.data[li];
+  var at: int32 = lay->node;
+  var names: Interner* = &l->ast->names;
+  var src: int32 = names->intern("src");
+  var def: int32 = node_new(l, N_DEF, at);
+  nd(l, def)->name = names->intern("{name_of(l->ast, lay->name)}__fits");
+  var param: int32 = node_new(l, N_PARAM, at);
+  nd(l, param)->name = src;
+  nd(l, def)->first = param;
+  var body: int32 = node_new(l, N_BLOCK, at);
+  nd(l, def)->b = body;
+  var last: int32 = -1;
+  var size: int32 = node_call(l, at, names->intern("len"), node_name(l, at, src));
+  node_add(l, body, &last, node_where(l, at, T_GE, size, 0));
+  var table: int32 = node_with(l, at, N_TABLE, node_name(l, at, src));
+  node_add(l, body, &last, table);
+  var hit: int32 = node_new(l, N_ROW, at);
+  nd(l, hit)->a = node_call(l, at, lay->name, node_name(l, at, names->intern("row")));
+  var hit_body: int32 = node_new(l, N_BLOCK, at);
+  nd(l, hit)->c = hit_body;
+  var yes: int32 = node_new(l, N_TRUTH, at);
+  nd(l, yes)->num = 1;
+  nd(l, hit_body)->first = node_with(l, at, N_EXPR, yes);
+  var miss: int32 = node_new(l, N_ROW, at);
+  var miss_body: int32 = node_new(l, N_BLOCK, at);
+  nd(l, miss)->c = miss_body;
+  nd(l, miss_body)->first = node_with(l, at, N_EXPR, node_new(l, N_TRUTH, at));
+  nd(l, table)->first = hit;
+  nd(l, hit)->next = miss;
+  return def;
+}
+
+// the steps that read one field out of bits that are known to fit the layout every test of
+// the layout is a known fact here and the build keeps only what the field needs
+fn lower_getter(l: Lower*, func: int32) {
+  begin(l, func);
+  var api: Api* = &l->prog->apis.data[l->f->api];
+  var li: int32 = find_layout(l, api->name);
+  var lay: Layout* = &l->layouts.data[li];
+  var fi: int32 = find_field(lay, api->fields.data[l->f->field].name);
+  var src: int32 = named(l, l->ast->names.intern("src"));
+  l->f->params.push(src);
+  here(l, lay->node);
+  var size: Opnd = op1(l, OP_LEN, in_slot(src));
+  var known: int32 = in_a_slot(l, op2(l, OP_GE, size, imm(0)));
+  var w: int32 = emit(l, OP_WHERE);
+  at(l, w)->a = known;
+  l->trust = true;
+  lower_match(l, src, li, l->ast->names.intern("row"), lay->node);
+  l->trust = false;
+  if (!l->prog->failed) {
+    var value: Opnd = field_value(l, l->binds.len - 1, fi, lay->fields.data[fi].node);
+    here(l, lay->fields.data[fi].node);
+    var r: int32 = emit(l, OP_RET);
+    set_a(l, r, value);
+  }
+  share_rows(l->f);
+  link(l->f);
+}
+
+// marks the number fields a maker works out itself one a rule fixes with = and one a later
+// size settles and leaves the rest for the caller to give
+fn find_given(l: Lower*, li: int32, given: bool*) {
+  var lay: Layout* = &l->layouts.data[li];
+  l->declaring = lay;
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    var n: Node* = nd(l, f.node);
+    var fixed: bool = true;
+    if (f.kind == F_NUM && n->op == T_EQ) {
+      const_eval(l, n->c, &fixed);
+    } else {
+      fixed = false;
+    }
+    given[i] = f.kind <= F_BITS && !fixed;
+  }
+  for b in 0..lay->fields.len {
+    var f: Field = lay->fields.data[b];
+    var ok: bool = f.kind == F_BITS && !f.fixed;
+    var lin: Sum = sum_of(0);
+    if (ok) {
+      lin = field_sum(l, lay, nd(l, f.node)->a, &ok);
+    }
+    var who: int32 = -1;
+    for i in 0..lin.n {
+      var s: int32 = lin.slot[i];
+      var one: bool = lin.times[i] != 0;
+      if (s == THIS_LEN) {
+        ok = false;
+      } else if (who < 0 && given[s] && one) {
+        who = s;
+      }
+    }
+    if (ok && who >= 0) {
+      given[who] = false;
+    }
+  }
+  l->declaring = 0;
+}
+
+// the definition the tool writes to make the bits of a layout from the fields its caller gives
+fn maker_def(l: Lower*, li: int32, given: bool*) -> int32 {
+  var lay: Layout* = &l->layouts.data[li];
+  var at: int32 = lay->node;
+  var names: Interner* = &l->ast->names;
+  var def: int32 = node_new(l, N_DEF, at);
+  nd(l, def)->name = names->intern("{name_of(l->ast, lay->name)}__make");
+  var body: int32 = node_new(l, N_BLOCK, at);
+  nd(l, def)->b = body;
+  var call: int32 = node_new(l, N_CALL, at);
+  nd(l, call)->name = lay->name;
+  var last_param: int32 = -1;
+  var last_line: int32 = -1;
+  var last_arg: int32 = -1;
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    if (!given[i]) {
+      continue;
+    }
+    var param: int32 = node_new(l, N_PARAM, f.node);
+    nd(l, param)->name = f.name;
+    node_add(l, def, &last_param, param);
+    var arg: int32 = node_with(l, f.node, N_NAMED, node_name(l, f.node, f.name));
+    nd(l, arg)->name = f.name;
+    node_add(l, call, &last_arg, arg);
+    if (f.kind == F_BITS) {
+      var size: int32 = node_call(l, f.node, names->intern("len"), node_name(l, f.node, f.name));
+      node_add(l, body, &last_line, node_where(l, f.node, T_LE, size, RUN_MOST));
+      continue;
+    }
+    var lo: int64 = 0;
+    var hi: int64 = ((int64)1 << f.width) - 1;
+    var ruled: bool = true;
+    rule_range(l, f, &lo, &hi, &ruled);
+    node_add(l, body, &last_line, node_where(l, f.node, T_GE, node_name(l, f.node, f.name), lo * f.scale));
+    node_add(l, body, &last_line, node_where(l, f.node, T_LE, node_name(l, f.node, f.name), hi * f.scale));
+    if (f.scale > 1) {
+      var unit: int32 = node_num(l, f.node, f.scale);
+      var rest: int32 = node_pair(l, f.node, K_MOD, node_name(l, f.node, f.name), unit);
+      node_add(l, body, &last_line, node_where(l, f.node, T_EQ, rest, 0));
+    }
+  }
+  node_add(l, body, &last_line, node_with(l, at, N_EXPR, call));
+  return def;
+}
+
+// writes for each layout the test that bits fit it a reader for each field and a maker so a
+// mettle program can use the layout itself
+fn declare_apis(l: Lower*) {
+  for li in 0..l->layouts.len {
+    var lay: Layout* = &l->layouts.data[li];
+    var count: int64 = (int64)lay->fields.len + 1;
+    var given: bool* = (bool*)grab_zero(count, sizeof(bool));
+    find_given(l, li, given);
+    var at: int32 = l->prog->apis.len;
+    var api: Api;
+    api.name = lay->name;
+    var lay_name: string = name_of(l->ast, lay->name);
+    for i in 0..lay->fields.len {
+      var f: Field = lay->fields.data[i];
+      if (f.kind == F_RULE) {
+        continue;
+      }
+      var one: ApiField;
+      one.name = f.name;
+      one.bits = f.kind != F_NUM;
+      one.given = given[i];
+      one.top = if (f.kind == F_NUM) { (((int64)1 << f.width) - 1) * f.scale } else { 0 };
+      var name: int32 = l->ast->names.intern("{lay_name}__{name_of(l->ast, f.name)}");
+      one.getter = new_func(l, name, nd(l, f.node)->line);
+      l->prog->funcs.data[one.getter]->role = ROLE_GET;
+      l->prog->funcs.data[one.getter]->api = at;
+      l->prog->funcs.data[one.getter]->field = api.fields.len;
+      l->getters.push(one.getter);
+      api.fields.push(one);
+    }
+    var fits: Def;
+    fits.node = fits_def(l, li);
+    fits.name = nd(l, fits.node)->name;
+    fits.func = new_func(l, fits.name, nd(l, fits.node)->line);
+    l->prog->funcs.data[fits.func]->role = ROLE_FITS;
+    l->prog->funcs.data[fits.func]->api = at;
+    l->defs.push(fits);
+    var maker: Def;
+    maker.node = maker_def(l, li, given);
+    maker.name = nd(l, maker.node)->name;
+    maker.func = new_func(l, maker.name, nd(l, maker.node)->line);
+    l->prog->funcs.data[maker.func]->role = ROLE_MAKE;
+    l->prog->funcs.data[maker.func]->api = at;
+    l->defs.push(maker);
+    api.fits = fits.func;
+    api.maker = maker.func;
+    l->prog->apis.push(api);
+    free(given);
+  }
+}
+
 fn new_func(l: Lower*, name: int32, line: int32) -> int32 {
   var f: Func* = new Func;
   f->name = name;
@@ -2715,7 +3006,8 @@ fn declare(l: Lower*, root: int32) {
   }
 }
 
-export fn lower(ast: Ast*) -> Program* {
+// lowers a whole file and with `api` set also writes a reader and a maker for each layout
+export fn lower(ast: Ast*, api: bool) -> Program* {
   var prog: Program* = new Program;
   prog->names = &ast->names;
   prog->src = ast->src;
@@ -2727,6 +3019,7 @@ export fn lower(ast: Ast*) -> Program* {
   l.bind_as = -1;
   l.leaving = false;
   l.last = -1;
+  l.trust = false;
   prog->main = new_func(&l, ast->names.intern("main"), 1);
   begin(&l, prog->main);
   var k: int32 = nd(&l, ast->root)->first;
@@ -2735,9 +3028,17 @@ export fn lower(ast: Ast*) -> Program* {
     k = nd(&l, k)->next;
   }
   declare(&l, ast->root);
+  if (api && !prog->failed) {
+    declare_apis(&l);
+  }
   for i in 0..l.defs.len {
     if (!prog->failed) {
       lower_def(&l, l.defs.data[i]);
+    }
+  }
+  for g in 0..l.getters.len {
+    if (!prog->failed) {
+      lower_getter(&l, l.getters.data[g]);
     }
   }
   begin(&l, prog->main);

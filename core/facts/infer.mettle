@@ -1136,12 +1136,14 @@ fn run_call(r: Run*, s: State*, i: int32) -> int64 {
   return sat_add(1, callee_inst->cost);
 }
 
-// a duty of a value given to a layout which the facts prove or the program is refused
+// a duty of a value given to a layout which the facts prove or the program is refused in
+// a maker written for a mettle program a duty the facts cannot prove is tested when it runs
 fn run_must(r: Run*, s: State*, i: int32) {
   var st: Step* = step_at(r, i);
   var holds: Desc = truth(r, s, i, st->a);
   mark(r, i, if (d_single(holds)) { (int32)holds.lo } else { BOTH });
-  if (!d_single(holds) || holds.lo != 1) {
+  var tested: bool = r->f->role == ROLE_MAKE && !(d_single(holds) && holds.lo == 0);
+  if (!tested && (!d_single(holds) || holds.lo != 1)) {
     var field: string = if (st->aux >= 0) { r->fx->prog->names->text(st->aux) } else { "" };
     var what: string = "this value is not known to fit the {st->kb} bits of its field";
     var why: string = "bound the parts, or wrap the value to the width of the field";
@@ -1170,7 +1172,8 @@ fn run_must(r: Run*, s: State*, i: int32) {
 fn run_room(r: Run*, s: State*, i: int32) {
   var st: Step* = step_at(r, i);
   var size: Desc = number(r, s, i, st->a, st->ka);
-  if (size.lo == NEG || size.lo < 0 || size.hi == POS) {
+  var open: bool = r->f->role == ROLE_MAKE && size.lo != NEG && size.lo >= 0;
+  if (!open && (size.lo == NEG || size.lo < 0 || size.hi == POS)) {
     var why: string = "bound the length of each part with a where line";
     fault(r, i, "the size of the bits made here has no bound: it is {desc_text(size)}", why);
     size = d_const(0);
@@ -1888,6 +1891,10 @@ fn run_block(r: Run*, s: State*, from: int32, to: int32, ex: Exits*) -> int64 {
       run_arithmetic(r, s, i);
     } else if (op == OP_CALL) {
       spent = run_call(r, s, i);
+    } else if (op == OP_KNOW) {
+      truth(r, s, i, st->a);
+      mark(r, i, YES);
+      assume(r, s, st->a, true);
     } else if (op == OP_MUST) {
       run_must(r, s, i);
     } else if (op == OP_ROOM) {

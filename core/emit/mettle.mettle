@@ -36,6 +36,9 @@ export struct Emit {
   inner: bool;
   proofs: int32;
   failed: bool;
+  role: int32;
+  api: Api*;
+  types: Vec<string>;
 }
 
 const PREAMBLE: string = import_str "preamble.txt";
@@ -85,12 +88,18 @@ fn safe_name(e: Emit*, raw: string) -> string {
   return "{text}_";
 }
 
+// in a reader or a maker written for a layout the parameter keeps the plain name and the
+// value the steps work on has an ending
 fn slot_code(e: Emit*, slot: int32) -> string {
   var s: Slot = e->f->slots.data[slot];
   if (s.name < 0) {
     return made_name(e->prog, e->f, "t{s.temp}");
   }
-  return safe_name(e, e->prog->names->text(s.name));
+  var name: string = safe_name(e, e->prog->names->text(s.name));
+  if (e->role != ROLE_PLAIN && is_param(e, slot)) {
+    return if (e->inst->hull.data[slot].kind == V_BITS) { "{name}_bits" } else { "{name}_n" };
+  }
+  return name;
 }
 
 // the names of the counter the bound the first value and the labels of the step at `i`
@@ -329,6 +338,9 @@ fn test_expr(e: Emit*, i: int32) -> string {
   var all: Desc = d_join(a_desc, d_range(st->kb, st->kc));
   var w: string = if (e->prove) { "int64" } else { num_type(e->target, all) };
   var a: string = operand(e, st->a, st->ka, w);
+  if (all.lo != NEG && all.lo >= 0 && !e->prove && st->kb == 0) {
+    return "{a} <= {literal(st->kc, w)}";
+  }
   if (all.lo != NEG && all.lo >= 0 && !e->prove) {
     return "({a} - {literal(st->kb, w)}) <= {literal(st->kc - st->kb, w)}";
   }
@@ -427,7 +439,17 @@ fn whole_bytes(d: Desc) -> bool {
 }
 
 // the bytes from p[base] on joined as one number first byte highest for big
-fn joined(p: string, base: string, fixed: int64, count: int64, order: int32, ty: string) -> string {
+// with `sum` set the bytes are joined by times and plus which mettle's prover of declared
+// types can bound where it cannot bound a shift
+fn joined(
+  p: string,
+  base: string,
+  fixed: int64,
+  count: int64,
+  order: int32,
+  ty: string,
+  sum: bool
+) -> string {
   var out: string = "";
   for k in 0..count {
     var at: string = "{base} + {k}";
@@ -438,10 +460,14 @@ fn joined(p: string, base: string, fixed: int64, count: int64, order: int32, ty:
     }
     var shift: int64 = if (order == BIG) { (count - 1 - k) * 8 } else { k * 8 };
     var part: string = "(({ty}){p}[{at}] << {shift})";
+    if (sum) {
+      part = "({ty}){p}[{at}] * ({ty}){(int64)1 << shift}";
+    }
     if (shift == 0) {
       part = "({ty}){p}[{at}]";
     }
-    out = if (k == 0) { part } else { "{out} | {part}" };
+    var with: string = if (sum) { "+" } else { "|" };
+    out = if (k == 0) { part } else { "{out} {with} {part}" };
   }
   return out;
 }
@@ -482,7 +508,7 @@ fn take_code(e: Emit*, i: int32) -> string {
   }
   var dst: string = slot_code(e, st->dst);
   var ty: string = slot_type(e, st->dst);
-  var p: string = "{slot_code(e, st->a)}.p";
+  var p: string = bits_p(e, st->a);
   var k: int64 = st->kb;
   var width: int64 = st->kc;
   var at: Desc = operand_desc(e, st->b, k);
@@ -490,12 +516,13 @@ fn take_code(e: Emit*, i: int32) -> string {
   if (width % 8 == 0 && width <= 56 && whole_bytes(at)) {
     var base: string = if (st->b == IMM) { "" } else { "({slot_code(e, st->b)} >> 3)" };
     var wide: string = if (width > 32) { "uint64" } else { "uint32" };
-    return "{dst} = {cast(ty, wide, joined(p, base, fixed, width / 8, st->aux, wide))};";
+    var sum: bool = e->role != ROLE_PLAIN;
+    return "{dst} = {cast(ty, wide, joined(p, base, fixed, width / 8, st->aux, wide, sum))};";
   }
   if (st->b == IMM && k % 8 + width <= 56) {
     var count: int64 = (k % 8 + width + 7) / 8;
     var wide: string = if (count > 4) { "uint64" } else { "uint32" };
-    var word: string = joined(p, "", fixed, count, st->aux, wide);
+    var word: string = joined(p, "", fixed, count, st->aux, wide, e->role != ROLE_PLAIN);
     var down: int64 = if (st->aux == BIG) { count * 8 - k % 8 - width } else { k % 8 };
     var mask: string = "({wide})0x{hex_of(((int64)1 << width) - 1)}";
     var moved: string = if (down == 0) { "({word})" } else { "(({word}) >> {down})" };
@@ -503,7 +530,11 @@ fn take_code(e: Emit*, i: int32) -> string {
   }
   var helper: string = if (st->aux == BIG) { "assay_take_big" } else { "assay_take_little" };
   var start: string = operand(e, st->b, k, "int64");
-  return "{dst} = {cast(ty, "uint64", "{helper}({p}, {start}, {width})")};";
+  var read: string = "{helper}({p}, {start}, {width})";
+  if (e->role != ROLE_PLAIN) {
+    read = "{read} & (uint64)0x{hex_of(((int64)1 << width) - 1)}";
+  }
+  return "{dst} = {cast(ty, "uint64", read)};";
 }
 
 // the type of a parameter it holds every value given and every value the body writes to it
@@ -609,6 +640,24 @@ fn fill_code(e: Emit*, i: int32) -> string {
   return "{helper}({to}, {operand(e, st->b, st->kb, "int64")}, {src}.p, {src}.n);";
 }
 
+// where the bits of a slice step start
+fn slice_base(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var base: string = bits_p(e, st->a);
+  if (st->b == IMM && st->kb != 0) {
+    return "{base} + {st->kb / 8}";
+  }
+  if (st->b != IMM) {
+    return "{base} + ({operand(e, st->b, st->kb, "int64")} >> 3)";
+  }
+  return base;
+}
+
+fn slice_width(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  return operand(e, st->c, st->kc, "int64");
+}
+
 fn print_code(e: Emit*, i: int32) -> string {
   var st: Step* = &e->f->steps.data[i];
   var out: string = "";
@@ -672,7 +721,7 @@ fn step_code(e: Emit*, i: int32) -> string {
     return len_word_code(e, i);
   }
   if (op == OP_LEN) {
-    var length: string = "{slot_code(e, st->a)}.n";
+    var length: string = bits_n(e, st->a);
     return "{dst} = {cast(ty, "int64", length)};";
   }
   if (op == OP_LIT) {
@@ -687,17 +736,17 @@ fn step_code(e: Emit*, i: int32) -> string {
       e->failed = true;
       return "// this span does not start on a whole byte";
     }
-    var width: string = operand(e, st->c, st->kc, "int64");
-    var base: string = "{slot_code(e, st->a)}.p";
-    if (st->b == IMM && st->kb != 0) {
-      base = "{base} + {st->kb / 8}";
-    } else if (st->b != IMM) {
-      base = "{base} + ({operand(e, st->b, st->kb, "int64")} >> 3)";
-    }
+    var width: string = slice_width(e, i);
+    var base: string = slice_base(e, i);
     if (e->prove) {
       return "{dst}.p = {base}; {dst}.n = {width};";
     }
     return "{dst} = assay_bits({base}, {width});";
+  }
+  if (op == OP_ROOM && e->role == ROLE_MAKE) {
+    var need: string = operand(e, st->a, st->ka, "int64");
+    var short: string = "if ({need} > (int64){cout(e)}.length * 8) {{ return -1; }";
+    return "{short} {dst} = assay_bits({cout(e)}.data, {need});";
   }
   if (op == OP_ROOM) {
     var size: string = operand(e, st->a, st->ka, "int64");
@@ -714,6 +763,12 @@ fn step_code(e: Emit*, i: int32) -> string {
   }
   if (op == OP_CALL) {
     return call_code(e, i);
+  }
+  if (op == OP_RET && e->role == ROLE_MAKE) {
+    return "return {slot_code(e, st->a)}.n >> 3;";
+  }
+  if (op == OP_RET && e->role == ROLE_GET) {
+    return getter_return(e, i);
   }
   if (op == OP_RET) {
     if (e->inst->func == e->prog->main) {
@@ -732,6 +787,12 @@ fn step_code(e: Emit*, i: int32) -> string {
   if (op == OP_MUST && e->prove) {
     e->proofs = e->proofs + 1;
     return "prove({condition(e, i)});";
+  }
+  if (op == OP_WHERE && e->role != ROLE_PLAIN && !(e->role == ROLE_MAKE && limits_length(e, i))) {
+    return "";
+  }
+  if ((op == OP_MUST || op == OP_WHERE) && e->role == ROLE_MAKE) {
+    return if (verdict == YES) { "" } else { "if (!({condition(e, i)})) {{ return -1; }" };
   }
   if (op == OP_CHECK || op == OP_WHERE) {
     if ((verdict == YES && !e->prove) || (op == OP_WHERE && e->inner)) {
@@ -783,21 +844,39 @@ fn settled(e: Emit*, i: int32) -> bool {
   return !e->prove && is_settled(e->inst, e->f, i);
 }
 
+// true when a where line of a maker bounds the length of bits its caller gives which the
+// type of a slice cannot say so the maker tests it
+fn limits_length(e: Emit*, i: int32) -> bool {
+  var defs: int32* = e->fx->defs.data[e->inst->func];
+  var test: int32 = defs[e->f->steps.data[i].a];
+  if (test < 0 || e->f->steps.data[test].a < 0) {
+    return false;
+  }
+  var from: int32 = defs[e->f->steps.data[test].a];
+  return from >= 0 && e->f->steps.data[from].op == OP_LEN;
+}
+
 // true for a step that does work beyond making a value and so is always built
 fn has_effect(e: Emit*, i: int32) -> bool {
   var op: int32 = e->f->steps.data[i].op;
   var verdict: int32 = e->inst->verdict.data[i];
-  if (!e->inst->seen.data[i] || is_plain(op) || i >= e->limit) {
+  if (!e->inst->seen.data[i] || i >= e->limit) {
+    return false;
+  }
+  if (is_plain(op)) {
     return false;
   }
   if (op == OP_IF || op == OP_NEED) {
     return verdict == BOTH || e->prove;
   }
-  if (op == OP_WHERE && e->inner) {
+  if (op == OP_WHERE && e->role == ROLE_MAKE && limits_length(e, i)) {
+    return verdict != YES;
+  }
+  if (op == OP_WHERE && (e->inner || e->role != ROLE_PLAIN)) {
     return false;
   }
   if (op == OP_MUST) {
-    return e->prove;
+    return e->prove || (e->role == ROLE_MAKE && verdict != YES);
   }
   if (op == OP_CHECK || op == OP_WHERE) {
     return verdict != YES || e->prove;
@@ -1270,7 +1349,7 @@ fn loop_head(e: Emit*, i: int32) {
     e->depth = e->depth + 1;
     invariant(e, i);
     if (e->reads[st->dst] > 0) {
-      line(e, "{dst} = {cast(ty, w, joined(p, index, -1, st->kb / 8, (int32)st->kc, w))};");
+      line(e, "{dst} = {cast(ty, w, joined(p, index, -1, st->kb / 8, (int32)st->kc, w, false))};");
     }
   } else {
     var helper: string = if (st->kc == BIG) { "assay_take_big" } else { "assay_take_little" };
@@ -1581,6 +1660,9 @@ export fn inst_name(e: Emit*, id: int32) -> string {
 
 // an array for each built step that makes bits as long as the longest run the facts allow
 fn declare_rooms(e: Emit*) {
+  if (e->role == ROLE_MAKE) {
+    return;
+  }
   for i in 0..e->limit {
     var st: Step* = &e->f->steps.data[i];
     var bits: int64 = -1;
@@ -1667,6 +1749,285 @@ fn param_name(e: Emit*, p: int32) -> string {
     return made_name(e->prog, e->f, "given{p}");
   }
   return slot_code(e, e->f->params.data[p]);
+}
+
+// a name in the form mettle gives its types so h2_frame becomes H2Frame
+fn camel(text: string) -> string {
+  var out: uint8* = (uint8*)grab((int64)text.length + 1);
+  var n: int64 = 0;
+  var up: bool = true;
+  for i in 0..text.length {
+    var c: int32 = (int32)text[i];
+    if (c == '_') {
+      up = true;
+      continue;
+    }
+    if (up && c >= 'a' && c <= 'z') {
+      c = c - 32;
+    }
+    up = false;
+    out[n] = (uint8)c;
+    n = n + 1;
+  }
+  return str_from_bytes((cstring)out, n);
+}
+
+// the largest number of the smallest unsigned mettle type that holds `hi`
+fn base_top(hi: int64) -> int64 {
+  if (hi <= 255) {
+    return 255;
+  }
+  if (hi <= 65535) {
+    return 65535;
+  }
+  return if (hi <= 4294967295) { 4294967295 } else { POS };
+}
+
+fn base_type(hi: int64) -> string {
+  if (hi <= 255) {
+    return "uint8";
+  }
+  if (hi <= 65535) {
+    return "uint16";
+  }
+  return if (hi <= 4294967295) { "uint32" } else { "uint64" };
+}
+
+// the mettle type of one number of a layout a declared type with the range the facts gave
+// when that range is smaller than the machine type and the machine type itself otherwise
+fn number_type(e: Emit*, name: string, d: Desc) -> string {
+  if (!d_bounded(d) || d.lo < 0) {
+    return "int64";
+  }
+  var base: string = base_type(d.hi);
+  var top: int64 = base_top(d.hi);
+  if (d.lo == 0 && d.hi == top) {
+    return base;
+  }
+  var rule: string = "value <= {d.hi}";
+  if (d.lo > 0 && d.hi < top) {
+    rule = "value >= {d.lo} && value <= {d.hi}";
+  } else if (d.lo > 0) {
+    rule = "value >= {d.lo}";
+  }
+  line(e, "export type {name} = {base} where {rule};");
+  return name;
+}
+
+fn field_name(e: Emit*, api: Api*, i: int32) -> string {
+  return safe_name(e, e->prog->names->text(api->fields.data[i].name));
+}
+
+fn api_begin(e: Emit*, api: Api*, id: int32, role: int32) {
+  e->id = id;
+  e->inst = e->fx->insts.data[id];
+  e->f = e->prog->funcs.data[e->inst->func];
+  e->role = role;
+  e->api = api;
+  e->inner = false;
+  e->limit = e->f->steps.len;
+  e->chain = (bool*)grab_zero((int64)e->f->steps.len + 1, sizeof(bool));
+  e->opened = 0;
+  find_live(e);
+}
+
+fn api_end(e: Emit*, leaves: bool, miss: string) {
+  if (!leaves) {
+    line(e, "return {miss};");
+  }
+  free(e->chain);
+  free(e->live);
+  free(e->reads);
+  free(e->local);
+  e->depth = 0;
+  line(e, "}");
+  line(e, "");
+  e->role = ROLE_PLAIN;
+}
+
+// true for the slice a test or a reader written for a layout is given whose bytes the steps
+// read straight from the slice
+fn is_given_slice(e: Emit*, slot: int32) -> bool {
+  var reads: bool = e->role == ROLE_FITS || e->role == ROLE_GET;
+  return reads && slot >= 0 && e->f->params.len > 0 && e->f->params.data[0] == slot;
+}
+
+// the first byte of a run of bits
+fn bits_p(e: Emit*, slot: int32) -> string {
+  if (is_given_slice(e, slot)) {
+    return "src.data";
+  }
+  return "{slot_code(e, slot)}.p";
+}
+
+// the count of bits of a run
+fn bits_n(e: Emit*, slot: int32) -> string {
+  if (is_given_slice(e, slot)) {
+    return "((int64)src.length * 8)";
+  }
+  return "{slot_code(e, slot)}.n";
+}
+
+// a test or a reader written for a layout keeps its slice as a run of bits only when a
+// step other than a read of a field uses the run as a whole
+fn api_bits(e: Emit*) {
+  var src: int32 = e->f->params.data[0];
+  var whole: bool = false;
+  for i in 0..e->limit {
+    var st: Step* = &e->f->steps.data[i];
+    var reads: bool = st->op == OP_TAKE || st->op == OP_LEN || st->op == OP_SLICE;
+    if (!e->live[i] || reads) {
+      continue;
+    }
+    whole = whole || st->a == src || st->b == src;
+    if (st->op == OP_CALL || st->op == OP_PRINT) {
+      for k in 0..st->c {
+        whole = whole || e->f->args.data[st->b + k] == src;
+      }
+    }
+  }
+  if (whole) {
+    var bits: string = slot_code(e, src);
+    line(e, "var {bits}: AssayBits = assay_bits(src.data, (int64)src.length * 8);");
+  }
+}
+
+fn api_head(e: Emit*) -> string {
+  return if (e->f->steps.len <= 96) { "@inline export fn" } else { "export fn" };
+}
+
+// the function that tests a slice of bytes against a layout
+fn api_fits(e: Emit*, api: Api*, id: int32) {
+  var lay: string = e->prog->names->text(api->name);
+  api_begin(e, api, id, ROLE_FITS);
+  line(e, "{api_head(e)} {lay}_fits(src: uint8[]) -> bool {{");
+  e->depth = 1;
+  api_bits(e);
+  declare_slots(e);
+  api_end(e, block(e, 0, e->limit), "false");
+}
+
+// the function that reads one field out of bytes that passed the test of the layout it takes
+// the address of the typed slice since mettle copies a slice that is passed by value
+fn api_getter(e: Emit*, api: Api*, fi: int32, id: int32) {
+  var lay: string = e->prog->names->text(api->name);
+  api_begin(e, api, id, ROLE_GET);
+  var name: string = field_name(e, api, fi);
+  line(e, "{api_head(e)} {lay}_{name}(src: {camel(lay)}*) -> {e->types.data[fi]} {{");
+  e->depth = 1;
+  api_bits(e);
+  declare_slots(e);
+  api_end(e, block(e, 0, e->limit), "0");
+}
+
+// the return of a reader of one field the facts hold a range that the rules of the layout
+// give and mettle cannot see so a bound the bits alone do not give is tested here which
+// lets mettle prove the declared type of the result
+fn getter_return(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var f: ApiField = e->api->fields.data[e->f->field];
+  var ty: string = e->types.data[e->f->field];
+  if (f.bits) {
+    var bits: string = slot_code(e, st->a);
+    return "var view: uint8[] = {{ data: {bits}.p, length: {bits}.n >> 3 }; return view;";
+  }
+  if (st->a == IMM) {
+    return "return ({ty}){st->ka};";
+  }
+  var x: string = slot_code(e, st->a);
+  var held: string = slot_type(e, st->a);
+  var d: Desc = e->inst->result.d;
+  var out: string = "";
+  if (d_bounded(d) && d.lo > 0) {
+    out = "if ({x} < {literal(d.lo, held)}) {{ return ({ty}){d.lo}; } ";
+  }
+  if (d_bounded(d) && d.hi < f.top) {
+    out = "{out}if ({x} > {literal(d.hi, held)}) {{ return ({ty}){d.hi}; } ";
+  }
+  return "{out}return ({ty}){x};";
+}
+
+// the index of the field of a layout that a parameter of its maker stands for
+fn param_field(e: Emit*, api: Api*, p: int32) -> int32 {
+  for i in 0..api->fields.len {
+    if (api->fields.data[i].name == e->f->slots.data[e->f->params.data[p]].name) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+// the function that writes the bits of a layout into a slice from the fields given and
+// answers the count of bytes written or -1 when they do not fit
+fn api_maker(e: Emit*, api: Api*, id: int32) {
+  var lay: string = e->prog->names->text(api->name);
+  api_begin(e, api, id, ROLE_MAKE);
+  var params: string = "";
+  var copies: Vec<string>;
+  for p in 0..e->f->params.len {
+    var fi: int32 = param_field(e, api, p);
+    var name: string = field_name(e, api, fi);
+    var inner: string = slot_code(e, e->f->params.data[p]);
+    var given: AVal = e->inst->given.data[p];
+    var ty: string = "uint8[]";
+    if (api->fields.data[fi].bits) {
+      copies.push("var {inner}: AssayBits = assay_bits({name}.data, (int64){name}.length * 8);");
+    } else {
+      var gid: int32 = e->fx->entry.data[api->fields.data[fi].getter];
+      var read: Desc = e->fx->insts.data[gid]->result.d;
+      ty = e->types.data[fi];
+      if (read.lo != given.d.lo || read.hi != given.d.hi) {
+        ty = number_type(e, "{camel(lay)}{camel(name)}Given", given.d);
+      }
+      var held: string = slot_type(e, e->f->params.data[p]);
+      copies.push("var {inner}: {held} = ({held}){name};");
+    }
+    params = "{params}{name}: {ty}, ";
+  }
+  line(e, "{api_head(e)} {lay}_make({params}{cout(e)}: uint8[]) -> int64 {{");
+  e->depth = 1;
+  for k in 0..copies.len {
+    line(e, copies.data[k]);
+  }
+  copies.release();
+  declare_slots(e);
+  api_end(e, block(e, 0, e->limit), "-1");
+}
+
+// what a mettle program needs to use one layout a declared type for each number the test
+// that bytes fit the type of bytes that passed it a reader for each field and a maker
+fn api(e: Emit*, a: int32) {
+  var api: Api* = &e->prog->apis.data[a];
+  var fits: int32 = e->fx->entry.data[api->fits];
+  var maker: int32 = e->fx->entry.data[api->maker];
+  if (fits < 0) {
+    return;
+  }
+  var lay: string = e->prog->names->text(api->name);
+  e->f = e->prog->funcs.data[api->fits];
+  e->types.len = 0;
+  for i in 0..api->fields.len {
+    var gid: int32 = e->fx->entry.data[api->fields.data[i].getter];
+    var ty: string = "uint8[]";
+    if (!api->fields.data[i].bits && gid >= 0) {
+      var d: Desc = e->fx->insts.data[gid]->result.d;
+      ty = number_type(e, "{camel(lay)}{camel(field_name(e, api, i))}", d);
+    }
+    e->types.push(ty);
+  }
+  line(e, "");
+  api_fits(e, api, fits);
+  line(e, "export type {camel(lay)} = uint8[] where {lay}_fits(value);");
+  line(e, "");
+  for i in 0..api->fields.len {
+    var gid: int32 = e->fx->entry.data[api->fields.data[i].getter];
+    if (gid >= 0) {
+      api_getter(e, api, i, gid);
+    }
+  }
+  if (maker >= 0) {
+    api_maker(e, api, maker);
+  }
 }
 
 fn function(e: Emit*, id: int32) {
@@ -1791,9 +2152,15 @@ export fn emit_program(fx: Facts*, target: int32, prove: bool, with_main: bool) 
   put(e, PREAMBLE);
   put(e, "\n");
   literals(e);
+  for a in 0..fx->prog->apis.len {
+    api(e, a);
+  }
   for id in 0..fx->insts.len {
     var inst: Inst* = fx->insts.data[id];
     var split: bool = inst->func != fx->prog->main && fx->entry.data[inst->func] == id;
+    if (fx->prog->funcs.data[inst->func]->role != ROLE_PLAIN) {
+      continue;
+    }
     if (e->wanted.data[id] && split && !prove) {
       e->inner = true;
       function(e, id);

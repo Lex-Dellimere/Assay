@@ -1,0 +1,27 @@
+var g_buf: uint8[16384];
+var g_len: int64[256];
+var g_seed: uint64 = 88172645463325252;
+
+fn next() -> uint64 {
+  g_seed = g_seed ^ (g_seed << 13);
+  g_seed = g_seed ^ (g_seed >> 7);
+  g_seed = g_seed ^ (g_seed << 17);
+  return g_seed;
+}
+
+// 256 frames of 9 to 63 bytes a quarter of them cut short
+fn fill() {
+  for k in 0..256 {
+    var body: int64 = (int64)(next() % 55);
+    for i in 0..64 {
+      g_buf[k * 64 + i] = (uint8)(next() & 255);
+    }
+    g_buf[k * 64] = (uint8)0;
+    g_buf[k * 64 + 1] = (uint8)0;
+    g_buf[k * 64 + 2] = (uint8)body;
+    g_len[k] = 9 + body;
+    if (k % 4 == 3) {
+      g_len[k] = g_len[k] - 1 - (int64)(next() % 8);
+    }
+  }
+}

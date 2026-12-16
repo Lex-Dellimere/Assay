@@ -89,8 +89,7 @@ class(port)
      │     row
      │       t4 = in port 0..0x3ff     yes or no
      │         <- yes, no, no (3 times)
-     │       need t4
-     │           if ((port - (uint32)0) <= (uint32)0x3ff) {
+     │       need t4                                               if (port <= (uint32)0x3ff) {
      │       t3 = 1                    1, 1 bit                    t3 = (uint32)1;
      │         <- 1
      │       done

@@ -134,6 +134,9 @@ fn project() {
   var built = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("embed", "sh -c 'sh examples/embed/run.sh {built}'");
   mb_test_set("embed", "expect-output", "hops left: 64");
+  mb_test_cmd("h2", "sh -c 'sh examples/h2/run.sh {built}'");
+  mb_test_set("h2", "expect-output", "frames that fit: 48527, agree: 100000, differ: 0");
+  mb_test_set("h2", "matrix", "release");
   mb_test_cmd("facts", "mettle run -I . tests/facts_test.mettle");
   mb_test_set("facts", "expect-output", "facts: 35 checks, 0 failures");
   mb_test_set("facts", "matrix", "debug");
