@@ -1,0 +1,68 @@
+import "std/io";
+
+struct AssayBits {
+  p: uint8*;
+  n: int64;
+}
+
+extern fn assay_exit(code: int32) = "exit";
+
+fn assay_bits(p: uint8*, n: int64) -> AssayBits {
+  var b: AssayBits;
+  b.p = p;
+  b.n = n;
+  return b;
+}
+
+fn assay_fail(line: int32) {
+  println_err("assay: the test at line {line} does not hold");
+  assay_exit(1);
+}
+
+fn assay_take_big(p: uint8*, at: int64, width: int64) -> uint64 {
+  var v: uint64 = 0;
+  var k: int64 = 0;
+  while (k < width) {
+    var bit: int64 = at + k;
+    v = (v << 1) | (((uint64)p[bit >> 3] >> (uint64)(7 - (bit & 7))) & 1);
+    k = k + 1;
+  }
+  return v;
+}
+
+fn assay_take_little(p: uint8*, at: int64, width: int64) -> uint64 {
+  var v: uint64 = 0;
+  var k: int64 = 0;
+  while (k < width) {
+    var bit: int64 = at + k;
+    v = v | ((((uint64)p[bit >> 3] >> (uint64)(bit & 7)) & 1) << (uint64)k);
+    k = k + 1;
+  }
+  return v;
+}
+
+fn assay_put(x: int64) {
+  print("{x}");
+}
+
+fn assay_put_truth(x: bool) {
+  print(if (x) { "yes" } else { "no" });
+}
+
+fn assay_put_bits(b: AssayBits) {
+  var digits: string = "0123456789abcdef";
+  var k: int64 = 0;
+  while (k < (b.n + 7) >> 3) {
+    var byte: int32 = (int32)b.p[k];
+    print("{digits[byte >> 4]}{digits[byte & 15]}");
+    k = k + 1;
+  }
+}
+
+fn assay_gap() {
+  print(" ");
+}
+
+fn assay_end() {
+  println("");
+}

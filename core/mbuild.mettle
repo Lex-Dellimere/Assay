@@ -1,0 +1,10 @@
+import "mbuild/api";
+
+fn project() {
+  mb_package("assay", "0.5.0");
+  mb_meta("description", "The Assay language");
+  mb_import_root(".");
+  mb_bin("assay", "main.mettle");
+  mb_profile("release");
+  mb_set("crash-report", "false");
+}

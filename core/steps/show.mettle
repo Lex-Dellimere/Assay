@@ -1,0 +1,110 @@
+// one step as a line of text
+import "std/conv";
+import "std/mem";
+import "common/vec";
+import "common/interner";
+import "step";
+
+export fn slot_text(prog: Program*, f: Func*, slot: int32) -> string {
+  var s: Slot = f->slots.data[slot];
+  if (s.name >= 0) {
+    return prog->names->text(s.name);
+  }
+  return "t{s.temp}";
+}
+
+fn number_text(k: int64) -> string {
+  if (k > 255) {
+    return "0x{hex_text(k)}";
+  }
+  return "{k}";
+}
+
+fn hex_text(k: int64) -> string {
+  var digits: string = "0123456789abcdef";
+  var buf: uint8[17];
+  var n: int32 = 16;
+  var rest: uint64 = (uint64)k;
+  while (rest != 0 || n == 16) {
+    n = n - 1;
+    buf[n] = (uint8)digits[rest & 15];
+    rest = rest >> 4;
+  }
+  var count: int64 = (int64)(16 - n);
+  var copy: uint8* = (uint8*)malloc(count + 1);
+  mem_copy((cstring)copy, (cstring)&buf[n], count);
+  return str_from_bytes((cstring)copy, count);
+}
+
+export fn operand_text(prog: Program*, f: Func*, slot: int32, k: int64) -> string {
+  if (slot == IMM) {
+    return number_text(k);
+  }
+  if (slot == NONE) {
+    return "";
+  }
+  return slot_text(prog, f, slot);
+}
+
+fn list_text(prog: Program*, f: Func*, s: Step*) -> string {
+  var out: string = "";
+  for i in 0..s->c {
+    var part: string = slot_text(prog, f, f->args.data[s->b + i]);
+    out = if (i == 0) { part } else { "{out} {part}" };
+  }
+  return out;
+}
+
+fn order_text(order: int64) -> string {
+  return if (order == LITTLE) { "little" } else { "big" };
+}
+
+// the step without its indentation, such as c = xor c byte
+export fn step_text(prog: Program*, f: Func*, i: int32) -> string {
+  var s: Step* = &f->steps.data[i];
+  var op: string = op_name(s->op);
+  var a: string = operand_text(prog, f, s->a, s->ka);
+  var b: string = operand_text(prog, f, s->b, s->kb);
+  var dst: string = if (s->dst >= 0) { slot_text(prog, f, s->dst) } else { "" };
+  if (s->op == OP_CONST || s->op == OP_COPY) {
+    return "{dst} = {a}";
+  }
+  if (s->op == OP_TRUTH) {
+    return if (s->ka != 0) { "{dst} = yes" } else { "{dst} = no" };
+  }
+  if (s->op == OP_LIT) {
+    return "{dst} = lit {prog->lits.data[s->aux].bits} bits";
+  }
+  if (s->op == OP_CLAMP || s->op == OP_IN) {
+    return "{dst} = {op} {a} {number_text(s->kb)}..{number_text(s->kc)}";
+  }
+  if (s->op == OP_CALL) {
+    var callee: string = prog->names->text(prog->funcs.data[s->aux]->name);
+    return "{dst} = call {callee} {list_text(prog, f, s)}";
+  }
+  if (s->op == OP_PRINT) {
+    return "print {list_text(prog, f, s)}";
+  }
+  if (s->op == OP_TAKE) {
+    return "{dst} = take {a} {b} {s->kc} {order_text((int64)s->aux)}";
+  }
+  if (s->op == OP_SLICE) {
+    return "{dst} = slice {a} {b} {operand_text(prog, f, s->c, s->kc)}";
+  }
+  if (s->op == OP_EACH) {
+    return "each {dst} in {a} by {s->kb} {order_text(s->kc)}";
+  }
+  if (s->op == OP_FOR) {
+    return "for {dst} in {a}..{b}";
+  }
+  if (s->dst >= 0 && s->b != NONE) {
+    return "{dst} = {op} {a} {b}";
+  }
+  if (s->dst >= 0) {
+    return "{dst} = {op} {a}";
+  }
+  if (s->a != NONE) {
+    return "{op} {a}";
+  }
+  return op;
+}

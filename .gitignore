@@ -2,3 +2,6 @@
 /.mbuild/
 /mettle.deps
 /mbuild.local.mettle
+/core/build/
+/core/.mbuild/
+/core/mettle.deps

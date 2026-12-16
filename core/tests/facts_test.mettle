@@ -1,0 +1,1121 @@
+// soundness of facts/desc over every small input, plus random cases near the int64 edges
+import "std/io";
+import "std/mem";
+import "std/linux_sys";
+import "facts/desc";
+import "facts/tnum";
+
+const LO: int64 = -40;
+const HI: int64 = 40;
+const CASES: int64 = 200000;
+const GOLD: uint64 = 0x9E3779B97F4A7C15;
+
+extern fn sys_fflush(stream: rawptr) -> int32 = "fflush";
+
+struct Check {
+  name: string;
+  cases: int64;
+  fails: int64;
+  at: int64;
+  hung: int64;
+}
+
+struct Totals {
+  checks: int32;
+  fails: int64;
+}
+
+struct Inputs {
+  d: Desc*;
+  start: int32*;
+  count: int32*;
+  mem: int64*;
+  n: int32;
+  used: int32;
+  bfrom: int32;
+  bto: int32;
+}
+
+struct Rng {
+  s: uint64;
+}
+
+fn begin(name: string) -> Check {
+  var c: Check;
+  c.name = name;
+  return c;
+}
+
+fn finish(c: Check, t: Totals*) {
+  println("{c.name}: {c.cases} cases, {c.fails} failures");
+  t->checks = t->checks + 1;
+  t->fails = t->fails + c.fails;
+}
+
+fn bump(c: Check*) -> bool {
+  c->fails = c->fails + 1;
+  return c->fails <= 3;
+}
+
+fn show_bound(v: int64) {
+  if (v == NEG) {
+    print("NEG");
+  } else if (v == POS) {
+    print("POS");
+  } else {
+    print("{v}");
+  }
+}
+
+fn show(d: Desc) {
+  if (d.empty) {
+    print("empty");
+    return;
+  }
+  print("[");
+  show_bound(d.lo);
+  print("..");
+  show_bound(d.hi);
+  print(" v={d.bits.value} m={d.bits.mask}]");
+}
+
+fn head(c: Check*, a: Desc, b: Desc, x: int64, y: int64, v: int64) {
+  print("  {c->name}: a=");
+  show(a);
+  print(" b=");
+  show(b);
+  print(" x={x} y={y} true={v}");
+}
+
+fn tail_desc(r: Desc) {
+  print(" got=");
+  show(r);
+  println("");
+}
+
+fn tail_int(v: int64) {
+  println(" got={v}");
+}
+
+fn mem_at(s: Inputs*, i: int32, p: int32) -> int64 {
+  return s->mem[s->start[i] + p];
+}
+
+fn add_input(s: Inputs*, d: Desc) {
+  var idx: int32 = s->n;
+  s->d[idx] = d;
+  s->start[idx] = s->used;
+  var cnt: int32 = 0;
+  var x: int64 = LO;
+  while (x <= HI) {
+    if (d_has(d, x)) {
+      s->mem[s->used + cnt] = x;
+      cnt = cnt + 1;
+    }
+    x = x + 1;
+  }
+  s->count[idx] = cnt;
+  s->used = s->used + cnt;
+  s->n = idx + 1;
+}
+
+fn expect_has(c: Check*, d: Desc, x: int64) {
+  c->cases = c->cases + 1;
+  if (!d_has(d, x)) {
+    if (bump(c)) {
+      head(c, d, d, x, 0, x);
+      println("");
+    }
+  }
+}
+
+fn build_ranges(s: Inputs*, c: Check*) {
+  for lo in -9..10 {
+    for hi in lo..10 {
+      var d: Desc = d_range(lo, hi);
+      for x in lo..(hi + 1) {
+        expect_has(c, d, x);
+      }
+      add_input(s, d);
+    }
+  }
+}
+
+fn build_bits(s: Inputs*, c: Check*) {
+  s->bfrom = s->n;
+  for value in 0..16 {
+    for mask in 0..16 {
+      if ((value & mask) != 0) {
+        continue;
+      }
+      var d: Desc = d_none();
+      var members: int64[16];
+      var k: int32 = 0;
+      for x in 0..16 {
+        if ((x & ~mask) == value) {
+          d = d_join(d, d_const(x));
+          members[k] = x;
+          k = k + 1;
+        }
+      }
+      for p in 0..k {
+        expect_has(c, d, members[p]);
+      }
+      add_input(s, d);
+    }
+  }
+  s->bto = s->n;
+}
+
+fn subset_value(k: int32) -> int64 {
+  return switch (k) {
+    case 0: -8,
+    case 1: -3,
+    case 2: -1,
+    case 3: 0,
+    case 4: 1,
+    case 5: 2,
+    case 6: 5,
+    default: 8,
+  };
+}
+
+fn build_subsets(s: Inputs*, c: Check*) {
+  for m in 1..256 {
+    var d: Desc = d_none();
+    for k in 0..8 {
+      if ((m & (1 << k)) != 0) {
+        d = d_join(d, d_const(subset_value(k)));
+      }
+    }
+    for k in 0..8 {
+      if ((m & (1 << k)) != 0) {
+        expect_has(c, d, subset_value(k));
+      }
+    }
+    add_input(s, d);
+  }
+}
+
+fn open_lo(k: int32) -> int64 {
+  return switch (k) {
+    case 0: -6,
+    case 1: -1,
+    case 2: 0,
+    default: 4,
+  };
+}
+
+fn open_hi(k: int32) -> int64 {
+  return switch (k) {
+    case 0: -3,
+    case 1: 0,
+    case 2: 2,
+    default: 7,
+  };
+}
+
+fn build_open(s: Inputs*) {
+  add_input(s, d_any());
+  for k in 0..4 {
+    for m in 0..4 {
+      var lo: int64 = open_lo(k);
+      var hi: int64 = open_hi(m);
+      if (lo > hi) {
+        continue;
+      }
+      var base: Desc = d_range(lo, hi);
+      var v1: Desc = base;
+      v1.lo = NEG;
+      add_input(s, v1);
+      var v2: Desc = base;
+      v2.hi = POS;
+      add_input(s, v2);
+      var v3: Desc = base;
+      v3.lo = NEG;
+      v3.hi = POS;
+      add_input(s, v3);
+    }
+  }
+}
+
+fn apply2(op: int32, a: Desc, b: Desc) -> Desc {
+  switch (op) {
+    case 0: { return d_add(a, b); }
+    case 1: { return d_sub(a, b); }
+    case 2: { return d_mul(a, b); }
+    case 3: { return d_and(a, b); }
+    case 4: { return d_or(a, b); }
+    default: { return d_xor(a, b); }
+  }
+}
+
+fn truth2(op: int32, x: int64, y: int64) -> int64 {
+  switch (op) {
+    case 0: { return x + y; }
+    case 1: { return x - y; }
+    case 2: { return x * y; }
+    case 3: { return x & y; }
+    case 4: { return x | y; }
+    default: { return x ^ y; }
+  }
+}
+
+fn name2(op: int32) -> string {
+  return switch (op) {
+    case 0: "1 d_add",
+    case 1: "1 d_sub",
+    case 2: "1 d_mul",
+    case 3: "2 d_and",
+    case 4: "2 d_or",
+    default: "2 d_xor",
+  };
+}
+
+fn check_binary(s: Inputs*, op: int32, t: Totals*) {
+  var c: Check = begin(name2(op));
+  for i in 0..s->n {
+    for j in 0..s->n {
+      var a: Desc = s->d[i];
+      var b: Desc = s->d[j];
+      var r: Desc = apply2(op, a, b);
+      for p in 0..s->count[i] {
+        var x: int64 = mem_at(s, i, p);
+        for q in 0..s->count[j] {
+          var y: int64 = mem_at(s, j, q);
+          var v: int64 = truth2(op, x, y);
+          c.cases = c.cases + 1;
+          if (!d_has(r, v)) {
+            if (bump(&c)) {
+              head(&c, a, b, x, y, v);
+              tail_desc(r);
+            }
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn apply1(op: int32, a: Desc) -> Desc {
+  switch (op) {
+    case 0: { return d_not(a); }
+    case 1: { return d_neg(a); }
+    default: { return d_sync(a); }
+  }
+}
+
+fn truth1(op: int32, x: int64) -> int64 {
+  switch (op) {
+    case 0: { return ~x; }
+    case 1: { return -x; }
+    default: { return x; }
+  }
+}
+
+fn name1(op: int32) -> string {
+  return switch (op) {
+    case 0: "2 d_not",
+    case 1: "2 d_neg",
+    default: "9 d_sync",
+  };
+}
+
+fn check_unary(s: Inputs*, op: int32, t: Totals*) {
+  var c: Check = begin(name1(op));
+  for i in 0..s->n {
+    var a: Desc = s->d[i];
+    var r: Desc = apply1(op, a);
+    for p in 0..s->count[i] {
+      var x: int64 = mem_at(s, i, p);
+      var v: int64 = truth1(op, x);
+      c.cases = c.cases + 1;
+      if (!d_has(r, v)) {
+        if (bump(&c)) {
+          head(&c, a, a, x, 0, v);
+          tail_desc(r);
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn small_count(d: Desc) -> bool {
+  return !d.empty && d.lo != NEG && d.lo >= 0 && d.hi != POS && d.hi <= 5;
+}
+
+fn check_shift(s: Inputs*, left: bool, t: Totals*) {
+  var c: Check = begin(if (left) { "3 d_shl" } else { "3 d_shr" });
+  for i in 0..s->n {
+    for j in 0..s->n {
+      var a: Desc = s->d[i];
+      var n: Desc = s->d[j];
+      if (!small_count(n)) {
+        continue;
+      }
+      var r: Desc = if (left) { d_shl(a, n) } else { d_shr(a, n) };
+      for p in 0..s->count[i] {
+        var x: int64 = mem_at(s, i, p);
+        for q in 0..s->count[j] {
+          var y: int64 = mem_at(s, j, q);
+          var v: int64 = if (left) { x << y } else { x >> y };
+          c.cases = c.cases + 1;
+          if (!d_has(r, v)) {
+            if (bump(&c)) {
+              head(&c, a, n, x, y, v);
+              tail_desc(r);
+            }
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn check_divmod(s: Inputs*, div: bool, t: Totals*) {
+  var c: Check = begin(if (div) { "4 d_div" } else { "4 d_mod" });
+  for i in 0..s->n {
+    var a: Desc = s->d[i];
+    var amin: int64 = mem_at(s, i, 0);
+    if (s->count[i] == 0 || amin < 0) {
+      continue;
+    }
+    for j in 0..s->n {
+      var b: Desc = s->d[j];
+      if (s->count[j] == 0 || mem_at(s, j, 0) < 1) {
+        continue;
+      }
+      var r: Desc = if (div) { d_div(a, b) } else { d_mod(a, b) };
+      for p in 0..s->count[i] {
+        var x: int64 = mem_at(s, i, p);
+        for q in 0..s->count[j] {
+          var y: int64 = mem_at(s, j, q);
+          var v: int64 = if (div) { x / y } else { x % y };
+          c.cases = c.cases + 1;
+          if (!d_has(r, v)) {
+            if (bump(&c)) {
+              head(&c, a, b, x, y, v);
+              tail_desc(r);
+            }
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn check_wrap(s: Inputs*, t: Totals*) {
+  var c: Check = begin("5 d_wrap");
+  for i in 0..s->n {
+    var a: Desc = s->d[i];
+    for w in 1..7 {
+      var r: Desc = d_wrap(a, w);
+      var size: int64 = (int64)1 << (int64)w;
+      for p in 0..s->count[i] {
+        var x: int64 = mem_at(s, i, p);
+        var v: int64 = x;
+        while (v < 0) {
+          v = v + size;
+        }
+        v = v % size;
+        c.cases = c.cases + 1;
+        if (!d_has(r, v)) {
+          if (bump(&c)) {
+            head(&c, a, a, x, w, v);
+            tail_desc(r);
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn clamp_value(k: int32) -> int64 {
+  return switch (k) {
+    case 0: -9,
+    case 1: -4,
+    case 2: 0,
+    case 3: 3,
+    default: 9,
+  };
+}
+
+fn check_clamp(s: Inputs*, t: Totals*) {
+  var c: Check = begin("5 d_clamp");
+  for i in 0..s->n {
+    var a: Desc = s->d[i];
+    for k in 0..5 {
+      for m in k..5 {
+        var lo: int64 = clamp_value(k);
+        var hi: int64 = clamp_value(m);
+        var r: Desc = d_clamp(a, lo, hi);
+        for p in 0..s->count[i] {
+          var x: int64 = mem_at(s, i, p);
+          var v: int64 = x;
+          if (v < lo) {
+            v = lo;
+          }
+          if (v > hi) {
+            v = hi;
+          }
+          c.cases = c.cases + 1;
+          if (!d_has(r, v)) {
+            if (bump(&c)) {
+              head(&c, a, a, x, lo, v);
+              print(" hi={hi}");
+              tail_desc(r);
+            }
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn check_lattice(s: Inputs*, op: int32, t: Totals*) {
+  var name: string = switch (op) {
+    case 0: "6 d_join",
+    case 1: "6 d_meet",
+    default: "6 d_holds",
+  };
+  var c: Check = begin(name);
+  for i in 0..s->n {
+    for j in 0..s->n {
+      var a: Desc = s->d[i];
+      var b: Desc = s->d[j];
+      if (op == 0) {
+        var r: Desc = d_join(a, b);
+        for p in 0..s->count[i] {
+          var x: int64 = mem_at(s, i, p);
+          c.cases = c.cases + 1;
+          if (!d_has(r, x)) {
+            if (bump(&c)) {
+              head(&c, a, b, x, 0, x);
+              tail_desc(r);
+            }
+          }
+        }
+        for q in 0..s->count[j] {
+          var y: int64 = mem_at(s, j, q);
+          c.cases = c.cases + 1;
+          if (!d_has(r, y)) {
+            if (bump(&c)) {
+              head(&c, a, b, 0, y, y);
+              tail_desc(r);
+            }
+          }
+        }
+      } else if (op == 1) {
+        var r: Desc = d_meet(a, b);
+        for p in 0..s->count[i] {
+          var x: int64 = mem_at(s, i, p);
+          if (!d_has(b, x)) {
+            continue;
+          }
+          c.cases = c.cases + 1;
+          if (!d_has(r, x)) {
+            if (bump(&c)) {
+              head(&c, a, b, x, x, x);
+              tail_desc(r);
+            }
+          }
+        }
+      } else {
+        c.cases = c.cases + 1;
+        if (d_holds(a, b)) {
+          for q in 0..s->count[j] {
+            var y: int64 = mem_at(s, j, q);
+            if (!d_has(a, y)) {
+              if (bump(&c)) {
+                head(&c, a, b, 0, y, y);
+                println(" holds said true");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn cmp_name(op: int32) -> string {
+  return switch (op) {
+    case 0: "7 d_lt",
+    case 1: "7 d_le",
+    default: "7 d_eq",
+  };
+}
+
+fn cmp_apply(op: int32, a: Desc, b: Desc) -> int32 {
+  switch (op) {
+    case 0: { return d_lt(a, b); }
+    case 1: { return d_le(a, b); }
+    default: { return d_eq(a, b); }
+  }
+}
+
+fn cmp_truth(op: int32, x: int64, y: int64) -> bool {
+  switch (op) {
+    case 0: { return x < y; }
+    case 1: { return x <= y; }
+    default: { return x == y; }
+  }
+}
+
+fn check_compare(s: Inputs*, op: int32, t: Totals*) {
+  var c: Check = begin(cmp_name(op));
+  for i in 0..s->n {
+    for j in 0..s->n {
+      var a: Desc = s->d[i];
+      var b: Desc = s->d[j];
+      if (a.empty || b.empty || s->count[i] == 0 || s->count[j] == 0) {
+        continue;
+      }
+      var r: int32 = cmp_apply(op, a, b);
+      c.cases = c.cases + 1;
+      if (r == -1) {
+        continue;
+      }
+      var want: bool = r == 1;
+      var bad: bool = false;
+      var bx: int64 = 0;
+      var by: int64 = 0;
+      for p in 0..s->count[i] {
+        var x: int64 = mem_at(s, i, p);
+        for q in 0..s->count[j] {
+          var y: int64 = mem_at(s, j, q);
+          if (cmp_truth(op, x, y) != want && !bad) {
+            bad = true;
+            bx = x;
+            by = y;
+          }
+        }
+      }
+      if (bad) {
+        if (bump(&c)) {
+          head(&c, a, b, bx, by, (int64)(if (want) { 0 } else { 1 }));
+          println(" answer={r}");
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn narrow_name(op: int32) -> string {
+  return switch (op) {
+    case 0: "8 d_below",
+    case 1: "8 d_at_most",
+    case 2: "8 d_above",
+    case 3: "8 d_at_least",
+    default: "8 d_differs",
+  };
+}
+
+fn narrow_apply(op: int32, a: Desc, b: Desc) -> Desc {
+  switch (op) {
+    case 0: { return d_below(a, b); }
+    case 1: { return d_at_most(a, b); }
+    case 2: { return d_above(a, b); }
+    case 3: { return d_at_least(a, b); }
+    default: { return d_differs(a, b); }
+  }
+}
+
+fn narrow_truth(op: int32, x: int64, y: int64) -> bool {
+  switch (op) {
+    case 0: { return x < y; }
+    case 1: { return x <= y; }
+    case 2: { return x > y; }
+    case 3: { return x >= y; }
+    default: { return x != y; }
+  }
+}
+
+fn check_narrow(s: Inputs*, op: int32, t: Totals*) {
+  var c: Check = begin(narrow_name(op));
+  for i in 0..s->n {
+    for j in 0..s->n {
+      var a: Desc = s->d[i];
+      var b: Desc = s->d[j];
+      var r: Desc = narrow_apply(op, a, b);
+      for p in 0..s->count[i] {
+        var x: int64 = mem_at(s, i, p);
+        var witness: int64 = 0;
+        var some: bool = false;
+        for q in 0..s->count[j] {
+          var y: int64 = mem_at(s, j, q);
+          if (narrow_truth(op, x, y) && !some) {
+            some = true;
+            witness = y;
+          }
+        }
+        if (!some) {
+          continue;
+        }
+        c.cases = c.cases + 1;
+        if (!d_has(r, x)) {
+          if (bump(&c)) {
+            head(&c, a, b, x, witness, x);
+            tail_desc(r);
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn check_width(s: Inputs*, t: Totals*) {
+  var c: Check = begin("9 d_width");
+  for i in 0..s->n {
+    var a: Desc = s->d[i];
+    if (!d_bounded(a)) {
+      continue;
+    }
+    var w: int32 = d_width(a);
+    for p in 0..s->count[i] {
+      var x: int64 = mem_at(s, i, p);
+      var fits: bool = true;
+      if (w < 63) {
+        var big: int64 = (int64)1 << (int64)w;
+        if (a.lo >= 0) {
+          fits = x >= 0 && x < big;
+        } else {
+          var half: int64 = big >> 1;
+          fits = x >= -half && x < half;
+        }
+      }
+      c.cases = c.cases + 1;
+      if (!fits) {
+        if (bump(&c)) {
+          head(&c, a, a, x, w, x);
+          println(" width={w}");
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn check_next_prev(prev: bool, t: Totals*) {
+  var c: Check = begin(if (prev) { "10 tnum_prev" } else { "10 tnum_next" });
+  for value in 0..256 {
+    for mask in 0..256 {
+      if ((value & mask) != 0) {
+        continue;
+      }
+      var tn: Tnum = tnum_of((uint64)value, (uint64)mask);
+      for x in 0..256 {
+        var want: int32 = -1;
+        if (prev) {
+          var y: int32 = x;
+          while (y >= 0 && want < 0) {
+            if (tnum_has(tn, (uint64)y)) {
+              want = y;
+            }
+            y = y - 1;
+          }
+        } else {
+          var y: int32 = x;
+          while (y < 256 && want < 0) {
+            if (tnum_has(tn, (uint64)y)) {
+              want = y;
+            }
+            y = y + 1;
+          }
+        }
+        var found: bool = false;
+        var got: uint64 = 0;
+        if (prev) {
+          got = tnum_prev(tn, (uint64)x, &found);
+        } else {
+          got = tnum_next(tn, (uint64)x, &found);
+        }
+        var ok: bool = false;
+        if (want >= 0) {
+          ok = found && got == (uint64)want;
+        } else if (prev) {
+          ok = !found;
+        } else {
+          ok = !found || (got > 255 && tnum_has(tn, got));
+        }
+        c.cases = c.cases + 1;
+        if (!ok) {
+          if (bump(&c)) {
+            print("  {c.name}: value={value} mask={mask} x={x} want={want} ");
+            println("got={got} found={found}");
+          }
+        }
+      }
+    }
+  }
+  finish(c, t);
+}
+
+fn rng_next(r: Rng*) -> uint64 {
+  var x: uint64 = r->s;
+  x = x ^ (x << 13);
+  x = x ^ (x >> 7);
+  x = x ^ (x << 17);
+  r->s = x;
+  return x;
+}
+
+fn edge(r: Rng*) -> int64 {
+  var k: int64 = (int64)(rng_next(r) % 64);
+  var small: int64 = (int64)(rng_next(r) % 6) - 2;
+  var neg: bool = (rng_next(r) & 1) == 1;
+  if (k == 63) {
+    if (neg) {
+      return NEG + 1 + (small + 2);
+    }
+    return POS - 1 - (small + 2);
+  }
+  var p: int64 = (int64)1 << k;
+  if (neg) {
+    return -p - small;
+  }
+  return p + small;
+}
+
+fn between(r: Rng*, lo: int64, hi: int64) -> int64 {
+  var span: uint64 = (uint64)hi - (uint64)lo;
+  return (int64)((uint64)lo + rng_next(r) % (span + 1));
+}
+
+fn pick_members(r: Rng*, lo: int64, hi: int64, out: int64*) {
+  out[0] = lo;
+  out[1] = hi;
+  out[2] = if (lo < hi) { lo + 1 } else { lo };
+  out[3] = if (lo < hi) { hi - 1 } else { hi };
+  out[4] = between(r, lo, hi);
+}
+
+fn big_name(op: int32) -> string {
+  return switch (op) {
+    case 0: "11 large add",
+    case 1: "11 large sub",
+    case 2: "11 large mul",
+    case 3: "11 large shl",
+    default: "11 large neg",
+  };
+}
+
+fn big_apply(op: int32, a: Desc, b: Desc) -> Desc {
+  switch (op) {
+    case 0: { return d_add(a, b); }
+    case 1: { return d_sub(a, b); }
+    case 2: { return d_mul(a, b); }
+    case 3: { return d_shl(a, b); }
+    default: { return d_neg(a); }
+  }
+}
+
+fn big_truth(op: int32, x: int64, y: int64, out: int64*) -> int32 {
+  *out = 0;
+  switch (op) {
+    case 0: {
+      var sum: int64 = (int64)((uint64)x + (uint64)y);
+      *out = sum;
+      if (x >= 0 && y >= 0 && sum < 0) {
+        return 1;
+      }
+      if (x < 0 && y < 0 && sum >= 0) {
+        return -1;
+      }
+      return 0;
+    }
+    case 1: {
+      var dif: int64 = (int64)((uint64)x - (uint64)y);
+      *out = dif;
+      if (x >= 0 && y < 0 && dif < 0) {
+        return 1;
+      }
+      if (x < 0 && y > 0 && dif >= 0) {
+        return -1;
+      }
+      return 0;
+    }
+    case 2: {
+      if (x == 0 || y == 0) {
+        return 0;
+      }
+      var p: int64 = (int64)((uint64)x * (uint64)y);
+      *out = p;
+      var up: bool = (x > 0) == (y > 0);
+      if ((x == -1 && y == NEG) || (y == -1 && x == NEG)) {
+        return if (up) { 1 } else { -1 };
+      }
+      if (p / y != x) {
+        return if (up) { 1 } else { -1 };
+      }
+      return 0;
+    }
+    case 3: {
+      if (x == 0 || y == 0) {
+        *out = x;
+        return 0;
+      }
+      var moved: int64 = (int64)((uint64)x << (uint64)y);
+      *out = moved;
+      if ((moved >> y) != x) {
+        return if (x > 0) { 1 } else { -1 };
+      }
+      return 0;
+    }
+    default: {
+      *out = -x;
+      return 0;
+    }
+  }
+}
+
+fn order(lo: int64*, hi: int64*) {
+  if (*lo > *hi) {
+    var tmp: int64 = *lo;
+    *lo = *hi;
+    *hi = tmp;
+  }
+}
+
+fn make_case(op: int32, n: int64, a: Desc*, b: Desc*, xs: int64*, ys: int64*) {
+  var rng: Rng;
+  rng.s = ((uint64)n + 1 + (uint64)op * 1000003) * GOLD;
+  rng_next(&rng);
+  rng_next(&rng);
+  rng_next(&rng);
+  var l1: int64 = edge(&rng);
+  var h1: int64 = edge(&rng);
+  order(&l1, &h1);
+  var mode: uint64 = rng_next(&rng) % 4;
+  if (mode != 0) {
+    h1 = l1;
+  }
+  *a = d_range(l1, h1);
+  *b = *a;
+  var l2: int64 = 0;
+  var h2: int64 = 0;
+  if (op == 3) {
+    l2 = (int64)(rng_next(&rng) % 63);
+    h2 = (int64)(rng_next(&rng) % 63);
+    order(&l2, &h2);
+    *b = d_range(l2, h2);
+  } else if (op != 4) {
+    l2 = edge(&rng);
+    h2 = edge(&rng);
+    order(&l2, &h2);
+    if (mode == 2 && op < 2 && rng_next(&rng) % 4 == 0) {
+      var goal: int64 = (int64)(rng_next(&rng) % 4) - 2;
+      var base: int64 = if (rng_next(&rng) % 2 == 0) { NEG } else { POS };
+      var want: uint64 = (uint64)base + (uint64)goal;
+      if (op == 0) {
+        l2 = (int64)(want - (uint64)l1);
+      } else {
+        l2 = (int64)((uint64)l1 - want);
+      }
+      h2 = l2;
+    } else if (mode == 2 && op == 2 && rng_next(&rng) % 4 == 0) {
+      l2 = (int64)(rng_next(&rng) % 5) - 2;
+      h2 = l2;
+    } else if (mode == 3) {
+      h2 = l2;
+    }
+    if (l2 == NEG || l2 == POS) {
+      l2 = l2 / 2;
+      h2 = l2;
+    }
+    *b = d_range(l2, h2);
+  }
+  pick_members(&rng, l1, h1, xs);
+  pick_members(&rng, l2, h2, ys);
+}
+
+fn run_case(op: int32, n: int64, c: Check*) {
+  var a: Desc;
+  var b: Desc;
+  var xs: int64[5];
+  var ys: int64[5];
+  make_case(op, n, &a, &b, xs, ys);
+  var r: Desc = big_apply(op, a, b);
+  for p in 0..5 {
+    for q in 0..5 {
+      if (op == 4 && q > 0) {
+        continue;
+      }
+      var x: int64 = xs[p];
+      var y: int64 = ys[q];
+      var v: int64 = 0;
+      var way: int32 = big_truth(op, x, y, &v);
+      var bad: bool = false;
+      if (way == 0) {
+        bad = v != NEG && v != POS && !d_has(r, v);
+      } else if (way > 0) {
+        bad = r.hi != POS;
+      } else {
+        bad = r.lo != NEG;
+      }
+      c->cases = c->cases + 1;
+      if (bad) {
+        if (bump(c)) {
+          head(c, a, b, x, y, v);
+          print(" way={way}");
+          tail_desc(r);
+          sys_fflush(0);
+        }
+      }
+    }
+  }
+}
+
+fn check_large(op: int32, t: Totals*) {
+  // each batch runs in a forked child so a runaway recursion in desc is counted, not fatal
+  var c: Check* = (Check*)syscall(LINUX_SYS_MMAP, 0, 4096, 3, 0x21, -1, 0);
+  c->name = big_name(op);
+  var crashes: int32 = 0;
+  var start: int64 = 0;
+  while (start < CASES) {
+    c->at = start;
+    sys_fflush(0);
+    var pid: int64 = syscall(LINUX_SYS_CLONE, 17, 0, 0, 0, 0);
+    if (pid == 0) {
+      syscall(LINUX_SYS_CLOSE, 2);
+      // setrlimit(RLIMIT_STACK) on x86_64, so a runaway recursion dies in milliseconds
+      var limit: uint64[64];
+      limit[0] = 262144;
+      limit[1] = 0xFFFFFFFFFFFFFFFF;
+      syscall(160, 3, &limit[0]);
+      var n: int64 = start;
+      while (n < CASES) {
+        c->at = n;
+        run_case(op, n, c);
+        n = n + 1;
+      }
+      sys_fflush(0);
+      syscall(LINUX_SYS_EXIT_GROUP, 0);
+    }
+    var status: int32 = 0;
+    syscall(LINUX_SYS_WAIT4, pid, &status, 0, 0);
+    if (status == 0) {
+      break;
+    }
+    crashes = crashes + 1;
+    c->cases = c->cases + 1;
+    c->hung = c->hung + 1;
+    c->fails = c->fails + 1;
+    if (c->hung <= 3) {
+      var a: Desc;
+      var b: Desc;
+      var xs: int64[5];
+      var ys: int64[5];
+      make_case(op, c->at, &a, &b, xs, ys);
+      print("  {c->name}: a=");
+      show(a);
+      print(" b=");
+      show(b);
+      println(" child ended with status {status}");
+    }
+    start = c->at + 1;
+    if (crashes >= 5000) {
+      println("  stopped after 5000 crashes at case {start}");
+      break;
+    }
+  }
+  println("{c->name}: {crashes} crashes");
+  finish(*c, t);
+}
+
+fn precision(s: Inputs*, op: int32) {
+  var seen: bool[81];
+  var worse: int32 = 0;
+  var total: int32 = 0;
+  for i in s->bfrom..s->bto {
+    for j in s->bfrom..s->bto {
+      var r: Desc = apply2(op, s->d[i], s->d[j]);
+      for k in 0..81 {
+        seen[k] = false;
+      }
+      for p in 0..s->count[i] {
+        for q in 0..s->count[j] {
+          var v: int64 = truth2(op, mem_at(s, i, p), mem_at(s, j, q));
+          if (v >= LO && v <= HI) {
+            seen[v - LO] = true;
+          }
+        }
+      }
+      var extra: bool = false;
+      for k in 0..81 {
+        if (d_has(r, LO + k) && !seen[k]) {
+          extra = true;
+        }
+      }
+      total = total + 1;
+      if (extra) {
+        worse = worse + 1;
+      }
+    }
+  }
+  println("precision {name2(op)}: {worse} of {total} pairs have a number nothing produces");
+}
+
+fn main() -> int32 {
+  var t: Totals;
+  var s: Inputs;
+  s.d = malloc(700 * sizeof(Desc));
+  s.start = malloc(700 * sizeof(int32));
+  s.count = malloc(700 * sizeof(int32));
+  s.mem = malloc(60000 * sizeof(int64));
+  var built: Check = begin("0 build inputs");
+  build_ranges(&s, &built);
+  build_bits(&s, &built);
+  build_subsets(&s, &built);
+  build_open(&s);
+  println("inputs: {s.n} descriptions, {s.used} members");
+  finish(built, &t);
+
+  for op in 0..6 {
+    check_binary(&s, op, &t);
+  }
+  for op in 0..3 {
+    check_unary(&s, op, &t);
+  }
+  check_shift(&s, true, &t);
+  check_shift(&s, false, &t);
+  check_divmod(&s, true, &t);
+  check_divmod(&s, false, &t);
+  check_wrap(&s, &t);
+  check_clamp(&s, &t);
+  for op in 0..3 {
+    check_lattice(&s, op, &t);
+  }
+  for op in 0..3 {
+    check_compare(&s, op, &t);
+  }
+  for op in 0..5 {
+    check_narrow(&s, op, &t);
+  }
+  check_width(&s, &t);
+  check_next_prev(false, &t);
+  check_next_prev(true, &t);
+  for op in 0..5 {
+    check_large(op, &t);
+  }
+  for op in 0..6 {
+    if (op != 2) {
+      precision(&s, op);
+    }
+  }
+  println("facts: {t.checks} checks, {t.fails} failures");
+  free(s.d);
+  free(s.start);
+  free(s.count);
+  free(s.mem);
+  return if (t.fails == 0) { 0 } else { 1 };
+}

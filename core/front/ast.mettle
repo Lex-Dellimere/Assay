@@ -1,0 +1,70 @@
+// the syntax tree: one flat list of nodes that point at each other by index
+import "common/vec";
+import "common/interner";
+
+export const N_FILE: int32 = 1;
+export const N_LAYOUT: int32 = 2;
+export const N_FIELD_DEF: int32 = 3;
+export const N_SPAN: int32 = 4;
+export const N_RULE: int32 = 5;
+export const N_DEF: int32 = 6;
+export const N_PARAM: int32 = 7;
+export const N_BLOCK: int32 = 8;
+export const N_BIND: int32 = 10;
+export const N_FOR_RANGE: int32 = 11;
+export const N_FOR_BITS: int32 = 12;
+export const N_REPEAT: int32 = 13;
+export const N_TABLE: int32 = 14;
+export const N_ROW: int32 = 15;
+export const N_RETURN: int32 = 16;
+export const N_CHECK: int32 = 17;
+export const N_PRINT: int32 = 18;
+export const N_EXPR: int32 = 19;
+export const N_NUM: int32 = 30;
+export const N_TRUTH: int32 = 31;
+export const N_TEXT: int32 = 32;
+export const N_HEX: int32 = 33;
+export const N_NAME: int32 = 34;
+export const N_UNARY: int32 = 35;
+export const N_BINARY: int32 = 36;
+export const N_WRAP: int32 = 37;
+export const N_CLAMP: int32 = 38;
+export const N_CALL: int32 = 39;
+export const N_FIELD: int32 = 40;
+
+// a row whose pattern is a..b has op ROW_RANGE, and otherwise has a of -1
+export const ROW_PLAIN: int32 = 0;
+export const ROW_RANGE: int32 = 1;
+
+export struct Node {
+  kind: int32;
+  line: int32;
+  col: int32;
+  len: int32;
+  op: int32;
+  name: int32;
+  num: int64;
+  a: int32;
+  b: int32;
+  c: int32;
+  d: int32;
+  first: int32;
+  next: int32;
+}
+
+export struct Ast {
+  nodes: Vec<Node>;
+  names: Interner;
+  src: string;
+  file: string;
+  root: int32;
+  failed: bool;
+}
+
+export fn node_at(ast: Ast*, id: int32) -> Node* {
+  return &ast->nodes.data[id];
+}
+
+export fn name_of(ast: Ast*, id: int32) -> string {
+  return ast->names.text(id);
+}

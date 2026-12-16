@@ -1,0 +1,683 @@
+// steps to Mettle source, one line a step, with the width of each value taken from its facts
+import "std/conv";
+import "std/io";
+import "std/mem";
+import "common/vec";
+import "common/interner";
+import "steps/step";
+import "steps/show";
+import "facts/tnum";
+import "facts/desc";
+import "facts/infer";
+
+export const TARGET_X64: int32 = 0;
+export const TARGET_RV64: int32 = 1;
+
+export struct Emit {
+  fx: Facts*;
+  prog: Program*;
+  target: int32;
+  prove: bool;
+  out: Vec<uint8>;
+  depth: int32;
+  code: Vec<string*>;
+  wanted: Vec<bool>;
+  id: int32;
+  inst: Inst*;
+  f: Func*;
+  failed: bool;
+}
+
+const PREAMBLE: string = import_str "preamble.txt";
+
+const KEYWORDS: string[72] = [
+  "asm", "barrier", "break", "case", "const", "continue", "default", "defer", "dispatch",
+  "else", "enum", "errdefer", "export", "extern", "fn", "for", "if", "impl", "import",
+  "import_str", "match", "method", "new", "private", "return", "struct", "switch", "this",
+  "trait", "var", "where", "while", "workgroup", "int8", "int16", "int32", "int64", "uint8",
+  "uint16", "uint32", "uint64", "float32", "float64", "string", "bool", "char", "cstring",
+  "rawptr", "comptime", "volatile", "in", "sizeof", "typeof", "quiesce", "fallthrough",
+  "kernel", "try", "main", "print", "println", "true", "false", "prove", "invariant",
+  "theorem", "type", "free", "drop", "value", "malloc", "exit", "Fn"
+];
+
+fn put(e: Emit*, text: string) {
+  bytes_add(&e->out, text.chars, (int64)text.length);
+}
+
+fn line(e: Emit*, text: string) {
+  for i in 0..e->depth {
+    put(e, "  ");
+  }
+  put(e, text);
+  put(e, "\n");
+}
+
+fn safe_name(e: Emit*, raw: string) -> string {
+  var copy: uint8* = (uint8*)grab((int64)raw.length + 2);
+  for i in 0..raw.length {
+    copy[i] = if (raw[i] == '.') { (uint8)'_' } else { (uint8)raw[i] };
+  }
+  var text: string = str_from_bytes((cstring)copy, (int64)raw.length);
+  var clash: bool = false;
+  for i in 0..KEYWORDS.length {
+    clash = clash || KEYWORDS[i] == text;
+  }
+  for i in 0..e->prog->funcs.len {
+    clash = clash || e->prog->names->text(e->prog->funcs.data[i]->name) == text;
+  }
+  if (text.length > 5 && str_slice(text, 0, 5) == "assay") {
+    clash = true;
+  }
+  if (!clash) {
+    return text;
+  }
+  return "{text}_";
+}
+
+fn slot_code(e: Emit*, slot: int32) -> string {
+  var s: Slot = e->f->slots.data[slot];
+  if (s.name < 0) {
+    return "t{s.temp}";
+  }
+  return safe_name(e, e->prog->names->text(s.name));
+}
+
+// the register type that holds every number of a description on the target
+export fn num_type(target: int32, d: Desc) -> string {
+  var w: int32 = d_width(d);
+  var signed: bool = d.empty || d.lo == NEG || d.lo < 0;
+  if (target == TARGET_RV64 || w > 32) {
+    return if (signed) { "int64" } else { "uint64" };
+  }
+  return if (signed) { "int32" } else { "uint32" };
+}
+
+fn val_type(e: Emit*, v: AVal) -> string {
+  if (v.kind == V_BITS) {
+    return "AssayBits";
+  }
+  if (v.kind == V_TRUTH) {
+    return "bool";
+  }
+  return num_type(e->target, v.d);
+}
+
+fn slot_type(e: Emit*, slot: int32) -> string {
+  return val_type(e, e->inst->hull.data[slot]);
+}
+
+fn operand_desc(e: Emit*, slot: int32, k: int64) -> Desc {
+  if (slot == IMM) {
+    return d_const(k);
+  }
+  if (slot < 0) {
+    return d_none();
+  }
+  return e->inst->hull.data[slot].d;
+}
+
+// the type one step computes in: it holds both operands and the result
+fn work_type(e: Emit*, st: Step*, result: Desc) -> string {
+  var all: Desc = d_join(operand_desc(e, st->a, st->ka), result);
+  if (st->b != NONE) {
+    all = d_join(all, operand_desc(e, st->b, st->kb));
+  }
+  return num_type(e->target, all);
+}
+
+fn literal(k: int64, ty: string) -> string {
+  if (k < 0) {
+    return "({ty})({k})";
+  }
+  if (k > 255) {
+    return "({ty})0x{hex_of(k)}";
+  }
+  return "({ty}){k}";
+}
+
+fn hex_of(k: int64) -> string {
+  var digits: string = "0123456789abcdef";
+  var buf: uint8* = (uint8*)grab(17);
+  var n: int32 = 16;
+  var rest: uint64 = (uint64)k;
+  while (rest != 0 || n == 16) {
+    n = n - 1;
+    buf[n] = (uint8)digits[rest & 15];
+    rest = rest >> 4;
+  }
+  return str_from_bytes((cstring)buf + n, (int64)(16 - n));
+}
+
+// an operand as an expression of type `ty`
+fn operand(e: Emit*, slot: int32, k: int64, ty: string) -> string {
+  if (slot == IMM) {
+    return literal(k, ty);
+  }
+  var name: string = slot_code(e, slot);
+  if (slot_type(e, slot) == ty) {
+    return name;
+  }
+  return "({ty}){name}";
+}
+
+fn cast(ty: string, from: string, expr: string) -> string {
+  if (ty == from) {
+    return expr;
+  }
+  return "({ty})({expr})";
+}
+
+const SYMBOLS: string[20] = [
+  "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "", "", "", "",
+  "==", "!=", "<", "<=", ">", ">="
+];
+
+fn symbol(op: int32) -> string {
+  return SYMBOLS[op - OP_ADD];
+}
+
+fn arithmetic(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var dst: string = slot_code(e, st->dst);
+  var ty: string = slot_type(e, st->dst);
+  var result: Desc = e->inst->facts.data[i].d;
+  var w: string = work_type(e, st, result);
+  var a: string = operand(e, st->a, st->ka, w);
+  var same: string = operand(e, st->a, st->ka, ty);
+  var expr: string = "";
+  if (st->op == OP_NEG) {
+    expr = "-{a}";
+  } else if (st->op == OP_NOT) {
+    expr = "~{a}";
+  } else if (st->op == OP_WRAP) {
+    if (e->inst->verdict.data[i] == YES) {
+      return "{dst} = {same};";
+    }
+    var mask: string = literal(((int64)1 << st->kb) - 1, w);
+    expr = "{a} & {mask}";
+  } else if (st->op == OP_CLAMP) {
+    if (e->inst->verdict.data[i] == YES) {
+      return "{dst} = {same};";
+    }
+    var lo: string = literal(st->kb, w);
+    var hi: string = literal(st->kc, w);
+    expr = "if ({a} < {lo}) {{ {lo} } else if ({a} > {hi}) {{ {hi} } else {{ {a} }";
+  } else {
+    var b: string = operand(e, st->b, st->kb, w);
+    expr = "{a} {symbol(st->op)} {b}";
+  }
+  return "{dst} = {cast(ty, w, expr)};";
+}
+
+fn comparison(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var dst: string = slot_code(e, st->dst);
+  var a_desc: Desc = operand_desc(e, st->a, st->ka);
+  if (st->op != OP_IN) {
+    var w: string = work_type(e, st, a_desc);
+    var a: string = operand(e, st->a, st->ka, w);
+    return "{dst} = {a} {symbol(st->op)} {operand(e, st->b, st->kb, w)};";
+  }
+  var all: Desc = d_join(a_desc, d_range(st->kb, st->kc));
+  var w: string = num_type(e->target, all);
+  var a: string = operand(e, st->a, st->ka, w);
+  if (all.lo != NEG && all.lo >= 0) {
+    return "{dst} = ({a} - {literal(st->kb, w)}) <= {literal(st->kc - st->kb, w)};";
+  }
+  return "{dst} = {a} >= {literal(st->kb, w)} && {a} <= {literal(st->kc, w)};";
+}
+
+// true when a number is known to be a multiple of 8
+fn whole_bytes(d: Desc) -> bool {
+  return !d.empty && (d.bits.mask & 7) == 0 && (d.bits.value & 7) == 0;
+}
+
+// the bytes from p[index] on joined as one number, first byte highest for big
+fn joined(p: string, index: string, count: int64, order: int32, ty: string) -> string {
+  var out: string = "";
+  for k in 0..count {
+    var at: string = "{index} + {k}";
+    if (index == "0") {
+      at = "{k}";
+    } else if (k == 0) {
+      at = index;
+    }
+    var shift: int64 = if (order == BIG) { (count - 1 - k) * 8 } else { k * 8 };
+    var part: string = "(({ty}){p}[{at}] << {shift})";
+    if (shift == 0) {
+      part = "({ty}){p}[{at}]";
+    }
+    out = if (k == 0) { part } else { "{out} | {part}" };
+  }
+  return out;
+}
+
+// the expression that reads `width` bits at bit `from` of a run
+fn take_code(e: Emit*, bits: int32, from: int32, k: int64, width: int64, order: int32) -> string {
+  var p: string = "{slot_code(e, bits)}.p";
+  var at: Desc = operand_desc(e, from, k);
+  var helper: string = if (order == BIG) { "assay_take_big" } else { "assay_take_little" };
+  if (width % 8 == 0 && width <= 56 && whole_bytes(at)) {
+    var index: string = if (from == IMM) { "{k / 8}" } else { "({slot_code(e, from)} >> 3)" };
+    var ty: string = if (width > 32) { "uint64" } else { "uint32" };
+    return joined(p, index, width / 8, order, ty);
+  }
+  if (from == IMM && k % 8 + width <= 56) {
+    var count: int64 = (k % 8 + width + 7) / 8;
+    var ty: string = if (count > 4) { "uint64" } else { "uint32" };
+    var first: string = "{k / 8}";
+    var word: string = joined(p, first, count, order, ty);
+    var down: int64 = if (order == BIG) { count * 8 - k % 8 - width } else { k % 8 };
+    var mask: string = "0x{hex_of(((int64)1 << width) - 1)}";
+    var moved: string = if (down == 0) { "({word})" } else { "(({word}) >> {down})" };
+    return "{moved} & ({ty}){mask}";
+  }
+  var start: string = operand(e, from, k, "int64");
+  return "{helper}({p}, {start}, {width})";
+}
+
+fn call_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var target: int32 = built_for(e->fx, e->inst->target.data[i]);
+  var callee: Inst* = e->fx->insts.data[target];
+  var args: string = "";
+  for k in 0..st->c {
+    var slot: int32 = e->f->args.data[st->b + k];
+    var want: string = val_type(e, callee->given.data[k]);
+    var arg: string = operand(e, slot, 0, want);
+    if (e->inst->hull.data[slot].kind != V_NUM) {
+      arg = slot_code(e, slot);
+    }
+    args = if (k == 0) { arg } else { "{args}, {arg}" };
+  }
+  var got: string = val_type(e, callee->result);
+  var ty: string = slot_type(e, st->dst);
+  var expr: string = "{inst_name(e, target)}({args})";
+  if (callee->result.kind != V_NUM) {
+    return "{slot_code(e, st->dst)} = {expr};";
+  }
+  return "{slot_code(e, st->dst)} = {cast(ty, got, expr)};";
+}
+
+fn print_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var out: string = "";
+  for k in 0..st->c {
+    var slot: int32 = e->f->args.data[st->b + k];
+    var kind: int32 = e->inst->hull.data[slot].kind;
+    var name: string = slot_code(e, slot);
+    var one: string = "assay_put((int64){name});";
+    if (kind == V_TRUTH) {
+      one = "assay_put_truth({name});";
+    } else if (kind == V_BITS) {
+      one = "assay_put_bits({name});";
+    }
+    out = if (k == 0) { one } else { "{out} assay_gap(); {one}" };
+  }
+  return "{out} assay_end();";
+}
+
+fn result_type(e: Emit*, inst: Inst*) -> string {
+  if (inst->func == e->prog->main) {
+    return "int32";
+  }
+  if (inst->result.kind == V_NONE) {
+    return "int32";
+  }
+  return val_type(e, inst->result);
+}
+
+// the Mettle line of a step that is one statement, or empty when the step needs no code
+fn step_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var op: int32 = st->op;
+  var dst: string = if (st->dst >= 0) { slot_code(e, st->dst) } else { "" };
+  var ty: string = if (st->dst >= 0) { slot_type(e, st->dst) } else { "" };
+  var verdict: int32 = e->inst->verdict.data[i];
+  if (op == OP_CONST) {
+    return "{dst} = {literal(st->ka, ty)};";
+  }
+  if (op == OP_TRUTH) {
+    return if (st->ka != 0) { "{dst} = true;" } else { "{dst} = false;" };
+  }
+  if (op == OP_COPY) {
+    if (st->a != IMM && e->inst->hull.data[st->a].kind != V_NUM) {
+      return "{dst} = {slot_code(e, st->a)};";
+    }
+    return "{dst} = {operand(e, st->a, st->ka, ty)};";
+  }
+  if (op == OP_LNOT) {
+    return "{dst} = !{slot_code(e, st->a)};";
+  }
+  if (is_compare(op) || op == OP_IN) {
+    return comparison(e, i);
+  }
+  if (op >= OP_ADD && op <= OP_CLAMP) {
+    return arithmetic(e, i);
+  }
+  if (op == OP_LEN) {
+    var length: string = "{slot_code(e, st->a)}.n";
+    return "{dst} = {cast(ty, "int64", length)};";
+  }
+  if (op == OP_LIT) {
+    return "{dst} = assay_bits(&ASSAY_LIT_{st->aux}[0], {e->prog->lits.data[st->aux].bits});";
+  }
+  if (op == OP_TAKE) {
+    var read: string = take_code(e, st->a, st->b, st->kb, st->kc, st->aux);
+    return "{dst} = ({ty})({read});";
+  }
+  if (op == OP_SLICE) {
+    var from: Desc = operand_desc(e, st->b, st->kb);
+    if (!whole_bytes(from)) {
+      e->failed = true;
+      return "// this span does not start on a whole byte";
+    }
+    var at: string = operand(e, st->b, st->kb, "int64");
+    var width: string = operand(e, st->c, st->kc, "int64");
+    return "{dst} = assay_bits({slot_code(e, st->a)}.p + ({at} >> 3), {width});";
+  }
+  if (op == OP_CALL) {
+    return call_code(e, i);
+  }
+  if (op == OP_RET) {
+    if (e->inst->func == e->prog->main) {
+      return "return 0;";
+    }
+    if (st->a != IMM && e->inst->hull.data[st->a].kind != V_NUM) {
+      return "return {slot_code(e, st->a)};";
+    }
+    return "return {operand(e, st->a, st->ka, result_type(e, e->inst))};";
+  }
+  if (op == OP_CHECK || op == OP_WHERE) {
+    if (verdict == YES) {
+      return "";
+    }
+    if (e->prove && op == OP_CHECK) {
+      return "prove({slot_code(e, st->a)});";
+    }
+    return "if (!{slot_code(e, st->a)}) {{ assay_fail({st->line}); }";
+  }
+  if (op == OP_PRINT) {
+    return print_code(e, i);
+  }
+  if (op == OP_DONE) {
+    return "break rows{st->c};";
+  }
+  if (op == OP_NEED && verdict == NO) {
+    return "break row{st->c};";
+  }
+  if (op == OP_NEED && verdict != YES) {
+    return "if (!{slot_code(e, st->a)}) {{ break row{st->c}; }";
+  }
+  return "";
+}
+
+fn keep(e: Emit*, i: int32, text: string) {
+  e->code.data[e->id][i] = text;
+  if (text.length > 0) {
+    line(e, text);
+  }
+}
+
+// the range certificate of a number step, for Mettle's prover to check again
+fn certify(e: Emit*, i: int32) {
+  var st: Step* = &e->f->steps.data[i];
+  var v: AVal = e->inst->facts.data[i];
+  if (!e->prove || st->dst < 0 || v.kind != V_NUM || !d_bounded(v.d)) {
+    return;
+  }
+  var name: string = slot_code(e, st->dst);
+  var lo: string = literal(v.d.lo, "int64");
+  var hi: string = literal(v.d.hi, "int64");
+  line(e, "prove((int64){name} >= {lo} && (int64){name} <= {hi});");
+}
+
+fn loop_head(e: Emit*, i: int32) {
+  var st: Step* = &e->f->steps.data[i];
+  if (st->op == OP_REPEAT) {
+    line(e, "var r{i}: int64 = 0;");
+    var count: string = operand(e, st->a, st->ka, "int64");
+    keep(e, i, "while (r{i} < {count}) {{");
+    return;
+  }
+  var dst: string = slot_code(e, st->dst);
+  var ty: string = slot_type(e, st->dst);
+  if (st->op == OP_FOR) {
+    var first: string = operand(e, st->a, st->ka, "int64");
+    var last: string = operand(e, st->b, st->kb, "int64");
+    line(e, "var i{i}: int64 = {first};");
+    line(e, "var n{i}: int64 = {last};");
+    keep(e, i, "while (i{i} <= n{i}) {{");
+    e->depth = e->depth + 1;
+    line(e, "{dst} = ({ty})i{i};");
+    e->depth = e->depth - 1;
+    return;
+  }
+  var bits: string = slot_code(e, st->a);
+  var p: string = "{bits}.p";
+  line(e, "var i{i}: int64 = 0;");
+  keep(e, i, "while (i{i} < {bits}.n) {{");
+  e->depth = e->depth + 1;
+  if (st->kb % 8 == 0 && st->kb <= 56) {
+    var w: string = if (st->kb > 32) { "uint64" } else { "uint32" };
+    var index: string = "(i{i} >> 3)";
+    line(e, "{dst} = ({ty})({joined(p, index, st->kb / 8, (int32)st->kc, w)});");
+  } else {
+    var helper: string = if (st->kc == BIG) { "assay_take_big" } else { "assay_take_little" };
+    line(e, "{dst} = ({ty}){helper}({p}, i{i}, {st->kb});");
+  }
+  e->depth = e->depth - 1;
+}
+
+fn loop_tail(e: Emit*, head: int32, i: int32) {
+  var st: Step* = &e->f->steps.data[head];
+  e->depth = e->depth + 1;
+  if (st->op == OP_REPEAT) {
+    line(e, "r{head} = r{head} + 1;");
+  } else if (st->op == OP_FOR) {
+    line(e, "i{head} = i{head} + 1;");
+  } else {
+    line(e, "i{head} = i{head} + {st->kb};");
+  }
+  e->depth = e->depth - 1;
+  keep(e, i, "}");
+}
+
+// writes the steps from `from` up to `to`
+fn block(e: Emit*, from: int32, to: int32) {
+  var i: int32 = from;
+  while (i < to) {
+    var st: Step* = &e->f->steps.data[i];
+    var op: int32 = st->op;
+    var verdict: int32 = e->inst->verdict.data[i];
+    if (!e->inst->seen.data[i]) {
+      i = if (opens(op)) { skip_block(e, i) } else { i + 1 };
+      continue;
+    }
+    if (op == OP_IF) {
+      var mid: int32 = st->aux;
+      var has_else: bool = e->f->steps.data[mid].op == OP_ELSE;
+      var end: int32 = if (has_else) { e->f->steps.data[mid].aux } else { mid };
+      if (verdict == YES) {
+        block(e, i + 1, mid);
+      } else if (verdict == NO) {
+        if (has_else) {
+          block(e, mid + 1, end);
+        }
+      } else {
+        keep(e, i, "if ({slot_code(e, st->a)}) {{");
+        e->depth = e->depth + 1;
+        block(e, i + 1, mid);
+        e->depth = e->depth - 1;
+        if (has_else && e->inst->seen.data[mid + 1]) {
+          keep(e, mid, "} else {{");
+          e->depth = e->depth + 1;
+          block(e, mid + 1, end);
+          e->depth = e->depth - 1;
+        }
+        keep(e, end, "}");
+      }
+      i = end + 1;
+    } else if (op == OP_ROWS || op == OP_ROW) {
+      var label: string = if (op == OP_ROWS) { "rows{i}" } else { "row{i}" };
+      keep(e, i, "{label}: while (true) {{");
+      e->depth = e->depth + 1;
+      block(e, i + 1, st->aux);
+      var last: Step* = &e->f->steps.data[st->aux - 1];
+      var left: bool = e->inst->seen.data[st->aux - 1] && (last->op == OP_DONE || last->op == OP_RET);
+      if (!left) {
+        line(e, "break {label};");
+      }
+      e->depth = e->depth - 1;
+      keep(e, st->aux, "}");
+      i = st->aux + 1;
+    } else if (opens(op)) {
+      if (verdict != NO) {
+        loop_head(e, i);
+        e->depth = e->depth + 1;
+        block(e, i + 1, st->aux);
+        e->depth = e->depth - 1;
+        loop_tail(e, i, st->aux);
+      }
+      i = st->aux + 1;
+    } else {
+      keep(e, i, step_code(e, i));
+      certify(e, i);
+      i = i + 1;
+    }
+  }
+}
+
+fn skip_block(e: Emit*, i: int32) -> int32 {
+  var st: Step* = &e->f->steps.data[i];
+  var mid: int32 = st->aux;
+  if (st->op == OP_IF && e->f->steps.data[mid].op == OP_ELSE) {
+    return e->f->steps.data[mid].aux + 1;
+  }
+  return mid + 1;
+}
+
+export fn inst_name(e: Emit*, id: int32) -> string {
+  var inst: Inst* = e->fx->insts.data[id];
+  var name: string = e->prog->names->text(e->prog->funcs.data[inst->func]->name);
+  if (inst->func == e->prog->main) {
+    return "main";
+  }
+  if (e->fx->entry.data[inst->func] == id) {
+    return name;
+  }
+  return "{name}_{id}";
+}
+
+fn declare_slots(e: Emit*) {
+  for slot in 0..e->f->slots.len {
+    var is_param: bool = false;
+    for p in 0..e->f->params.len {
+      is_param = is_param || e->f->params.data[p] == slot;
+    }
+    var v: AVal = e->inst->hull.data[slot];
+    if (!is_param && v.kind == V_BITS) {
+      line(e, "var {slot_code(e, slot)}: AssayBits;");
+    } else if (!is_param && v.kind == V_TRUTH) {
+      line(e, "var {slot_code(e, slot)}: bool = false;");
+    } else if (!is_param && v.kind == V_NUM) {
+      line(e, "var {slot_code(e, slot)}: {val_type(e, v)} = 0;");
+    }
+  }
+}
+
+fn mark_calls(e: Emit*, id: int32) {
+  var inst: Inst* = e->fx->insts.data[id];
+  for i in 0..inst->target.len {
+    if (inst->seen.data[i] && inst->target.data[i] >= 0) {
+      want(e, built_for(e->fx, inst->target.data[i]));
+    }
+  }
+}
+
+fn want(e: Emit*, id: int32) {
+  if (e->wanted.data[id]) {
+    return;
+  }
+  e->wanted.data[id] = true;
+  mark_calls(e, id);
+}
+
+fn function(e: Emit*, id: int32) {
+  e->id = id;
+  e->inst = e->fx->insts.data[id];
+  e->f = e->prog->funcs.data[e->inst->func];
+  var params: string = "";
+  for p in 0..e->f->params.len {
+    var one: string = "{slot_code(e, e->f->params.data[p])}: {val_type(e, e->inst->given.data[p])}";
+    params = if (p == 0) { one } else { "{params}, {one}" };
+  }
+  var is_main: bool = e->inst->func == e->prog->main;
+  var head: string = if (e->fx->entry.data[e->inst->func] == id) { "export fn" } else { "fn" };
+  line(e, "{head} {inst_name(e, id)}({params}) -> {result_type(e, e->inst)} {{");
+  e->depth = 1;
+  declare_slots(e);
+  block(e, 0, e->f->steps.len);
+  if (is_main) {
+    line(e, "return 0;");
+  }
+  e->depth = 0;
+  line(e, "}");
+  line(e, "");
+}
+
+fn literals(e: Emit*) {
+  for k in 0..e->prog->lits.len {
+    var lit: Lit = e->prog->lits.data[k];
+    var count: int64 = lit.bits / 8;
+    line(e, "var ASSAY_LIT_{k}: uint8[{if (count == 0) { 1 } else { count }}] = [");
+    var items: string = if (count == 0) { "0" } else { "" };
+    for b in 0..count {
+      var one: string = "0x{hex_of((int64)lit.data[b])}";
+      items = if (items.length == 0) { one } else { "{items}, {one}" };
+      if (b % 12 == 11 && b + 1 < count) {
+        line(e, "  {items},");
+        items = "";
+      }
+    }
+    line(e, "  {items}");
+    line(e, "];");
+  }
+  line(e, "");
+}
+
+// writes the whole program as Mettle, with a main only when with_main is set
+export fn emit_program(fx: Facts*, target: int32, prove: bool, with_main: bool) -> Emit* {
+  var e: Emit* = new Emit;
+  e->fx = fx;
+  e->prog = fx->prog;
+  e->target = target;
+  e->prove = prove;
+  for id in 0..fx->insts.len {
+    var inst: Inst* = fx->insts.data[id];
+    var steps: int64 = (int64)fx->prog->funcs.data[inst->func]->steps.len + 1;
+    e->code.push((string*)grab_zero(steps, sizeof(string)));
+    e->wanted.push(false);
+  }
+  for id in 0..fx->insts.len {
+    var inst: Inst* = fx->insts.data[id];
+    var is_entry: bool = inst->func != fx->prog->main && e->fx->entry.data[inst->func] == id;
+    if (is_entry || (with_main && id == fx->main)) {
+      want(e, id);
+    }
+  }
+  put(e, PREAMBLE);
+  put(e, "\n");
+  literals(e);
+  for id in 0..fx->insts.len {
+    if (e->wanted.data[id]) {
+      function(e, id);
+    }
+  }
+  return e;
+}
+
+export fn emit_text(e: Emit*) -> string {
+  return str_from_bytes((cstring)e->out.data, (int64)e->out.len);
+}

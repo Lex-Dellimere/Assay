@@ -1,0 +1,656 @@
+// tokens to the syntax tree, stopping at the first error
+import "std/conv";
+import "common/vec";
+import "common/interner";
+import "common/diag";
+import "lexer";
+import "ast";
+
+struct Parser {
+  ast: Ast*;
+  toks: Vec<Token>;
+  at: int32;
+}
+
+fn cur(p: Parser*) -> Token* {
+  return &p->toks.data[p->at];
+}
+
+fn kind(p: Parser*) -> int32 {
+  return if (p->ast->failed) { T_EOF } else { p->toks.data[p->at].kind };
+}
+
+fn ahead(p: Parser*, n: int32) -> int32 {
+  var at: int32 = p->at + n;
+  if (p->ast->failed || at >= p->toks.len) {
+    return T_EOF;
+  }
+  return p->toks.data[at].kind;
+}
+
+fn fail_at(p: Parser*, t: Token*, msg: string) {
+  if (p->ast->failed) {
+    return;
+  }
+  p->ast->failed = true;
+  var r: Report = report_new(p->ast->file, p->ast->src, t->line, t->col, msg);
+  report_span(&r, if (t->len > 0) { t->len } else { 1 });
+  report_print(&r);
+}
+
+fn fail(p: Parser*, msg: string) {
+  var t: Token* = cur(p);
+  if (t->kind == T_ERROR) {
+    fail_at(p, t, t->note);
+    return;
+  }
+  fail_at(p, t, msg);
+}
+
+fn advance(p: Parser*) {
+  if (p->at < p->toks.len - 1) {
+    p->at = p->at + 1;
+  }
+}
+
+fn take(p: Parser*, want: int32) -> bool {
+  if (kind(p) == want) {
+    advance(p);
+    return true;
+  }
+  return false;
+}
+
+fn expect(p: Parser*, want: int32, msg: string) {
+  if (!take(p, want)) {
+    fail(p, msg);
+  }
+}
+
+fn make(p: Parser*, kind: int32, t: Token*) -> int32 {
+  var n: Node;
+  n.kind = kind;
+  n.line = t->line;
+  n.col = t->col;
+  n.len = t->len;
+  n.op = 0;
+  n.name = -1;
+  n.num = 0;
+  n.a = -1;
+  n.b = -1;
+  n.c = -1;
+  n.d = -1;
+  n.first = -1;
+  n.next = -1;
+  return p->ast->nodes.push(n);
+}
+
+fn node(p: Parser*, id: int32) -> Node* {
+  return &p->ast->nodes.data[id];
+}
+
+fn text_of(p: Parser*, t: Token*) -> string {
+  return str_slice(p->ast->src, (int64)t->start, (int64)t->len);
+}
+
+fn name_here(p: Parser*, msg: string) -> int32 {
+  if (kind(p) != T_NAME) {
+    fail(p, msg);
+    return -1;
+  }
+  var id: int32 = p->ast->names.intern(text_of(p, cur(p)));
+  advance(p);
+  return id;
+}
+
+// adds `item` to the list of `owner`, keeping the order
+fn append(p: Parser*, owner: int32, last: int32*, item: int32) {
+  if (item < 0) {
+    return;
+  }
+  if (*last < 0) {
+    node(p, owner)->first = item;
+  } else {
+    node(p, *last)->next = item;
+  }
+  *last = item;
+}
+
+// widens a node so that it ends where the last token read ends
+fn close(p: Parser*, id: int32) {
+  if (id < 0 || p->at == 0) {
+    return;
+  }
+  var n: Node* = node(p, id);
+  var last: Token* = &p->toks.data[p->at - 1];
+  if (last->line == n->line && last->col + last->len > n->col) {
+    n->len = last->col + last->len - n->col;
+  }
+}
+
+fn args(p: Parser*, owner: int32) {
+  var last: int32 = -1;
+  if (take(p, T_RPAREN)) {
+    return;
+  }
+  append(p, owner, &last, expr(p));
+  while (take(p, T_COMMA)) {
+    append(p, owner, &last, expr(p));
+  }
+  expect(p, T_RPAREN, "expected ')' to close this call");
+}
+
+fn primary(p: Parser*) -> int32 {
+  var t: Token* = cur(p);
+  var k: int32 = kind(p);
+  if (k == T_NUM) {
+    var id: int32 = make(p, N_NUM, t);
+    node(p, id)->num = t->num;
+    advance(p);
+    return id;
+  }
+  if (k == K_YES || k == K_NO) {
+    var id: int32 = make(p, N_TRUTH, t);
+    node(p, id)->num = if (k == K_YES) { 1 } else { 0 };
+    advance(p);
+    return id;
+  }
+  if (k == T_TEXT || k == K_HEX) {
+    if (k == K_HEX) {
+      advance(p);
+      if (kind(p) != T_TEXT) {
+        fail(p, "expected quoted hex digits after hex");
+        return -1;
+      }
+    }
+    var body: Token* = cur(p);
+    var id: int32 = make(p, if (k == K_HEX) { N_HEX } else { N_TEXT }, body);
+    node(p, id)->num = (int64)body->start + 1;
+    node(p, id)->op = body->len - 2;
+    advance(p);
+    return id;
+  }
+  if (k == T_NAME) {
+    var name: int32 = name_here(p, "");
+    if (take(p, T_LPAREN)) {
+      var id: int32 = make(p, N_CALL, t);
+      node(p, id)->name = name;
+      args(p, id);
+      close(p, id);
+      return id;
+    }
+    var id: int32 = make(p, N_NAME, t);
+    node(p, id)->name = name;
+    return id;
+  }
+  if (take(p, T_LPAREN)) {
+    var inner: int32 = expr(p);
+    expect(p, T_RPAREN, "expected ')' to close this bracket");
+    return inner;
+  }
+  fail(p, "expected a value here");
+  return -1;
+}
+
+fn make_from(p: Parser*, kind: int32, start: int32) -> int32 {
+  var n: Node* = node(p, start);
+  var t: Token;
+  t.line = n->line;
+  t.col = n->col;
+  t.len = n->len;
+  return make(p, kind, &t);
+}
+
+fn postfix(p: Parser*) -> int32 {
+  var left: int32 = primary(p);
+  while (true) {
+    var t: Token* = cur(p);
+    if (take(p, T_DOT)) {
+      var id: int32 = make_from(p, N_FIELD, left);
+      node(p, id)->a = left;
+      node(p, id)->name = name_here(p, "expected a field name after '.'");
+      close(p, id);
+      left = id;
+    } else if (kind(p) == K_BYTES) {
+      advance(p);
+      var eight: int32 = make(p, N_NUM, t);
+      node(p, eight)->num = 8;
+      var id: int32 = make_from(p, N_BINARY, left);
+      node(p, id)->op = T_STAR;
+      node(p, id)->a = left;
+      node(p, id)->b = eight;
+      close(p, id);
+      left = id;
+    } else if (kind(p) == K_BITS) {
+      advance(p);
+    } else {
+      return left;
+    }
+    if (p->ast->failed) {
+      return left;
+    }
+  }
+  return left;
+}
+
+fn unary(p: Parser*) -> int32 {
+  var t: Token* = cur(p);
+  var k: int32 = kind(p);
+  if (k == T_MINUS || k == T_TILDE) {
+    advance(p);
+    var id: int32 = make(p, N_UNARY, t);
+    node(p, id)->op = k;
+    node(p, id)->a = unary(p);
+    close(p, id);
+    return id;
+  }
+  return postfix(p);
+}
+
+fn binary(p: Parser*, op: int32, left: int32, right: int32) -> int32 {
+  if (left < 0 || right < 0) {
+    return -1;
+  }
+  var id: int32 = make_from(p, N_BINARY, left);
+  node(p, id)->op = op;
+  node(p, id)->a = left;
+  node(p, id)->b = right;
+  close(p, id);
+  return id;
+}
+
+fn is_term_op(k: int32) -> bool {
+  return k == T_STAR || k == T_SLASH || k == K_MOD || k == T_SHL || k == T_SHR || k == T_AMP;
+}
+
+fn term(p: Parser*) -> int32 {
+  var left: int32 = unary(p);
+  while (is_term_op(kind(p))) {
+    var op: int32 = kind(p);
+    advance(p);
+    left = binary(p, op, left, unary(p));
+  }
+  return left;
+}
+
+fn is_sum_op(k: int32) -> bool {
+  return k == T_PLUS || k == T_MINUS || k == T_PIPE || k == T_CARET;
+}
+
+fn sum(p: Parser*) -> int32 {
+  var left: int32 = term(p);
+  while (is_sum_op(kind(p))) {
+    var op: int32 = kind(p);
+    advance(p);
+    left = binary(p, op, left, term(p));
+  }
+  return left;
+}
+
+fn wrapped(p: Parser*) -> int32 {
+  var left: int32 = sum(p);
+  while (kind(p) == K_WRAP || kind(p) == K_CLAMP) {
+    var is_wrap: bool = kind(p) == K_WRAP;
+    advance(p);
+    if (left < 0) {
+      return -1;
+    }
+    var id: int32 = make_from(p, if (is_wrap) { N_WRAP } else { N_CLAMP }, left);
+    node(p, id)->a = left;
+    node(p, id)->b = sum(p);
+    if (!is_wrap) {
+      expect(p, T_DOTS, "expected '..' between the two ends of the clamp");
+      node(p, id)->c = sum(p);
+    }
+    close(p, id);
+    left = id;
+  }
+  return left;
+}
+
+fn is_compare(k: int32) -> bool {
+  return k == T_EQ || k == T_NE || k == T_LT || k == T_LE || k == T_GT || k == T_GE;
+}
+
+fn compare(p: Parser*) -> int32 {
+  var left: int32 = wrapped(p);
+  if (is_compare(kind(p))) {
+    var op: int32 = kind(p);
+    advance(p);
+    left = binary(p, op, left, wrapped(p));
+    if (is_compare(kind(p))) {
+      fail(p, "a test compares two values, put brackets around the first comparison");
+    }
+  }
+  return left;
+}
+
+fn negated(p: Parser*) -> int32 {
+  var t: Token* = cur(p);
+  if (take(p, K_NOT)) {
+    var id: int32 = make(p, N_UNARY, t);
+    node(p, id)->op = K_NOT;
+    node(p, id)->a = negated(p);
+    close(p, id);
+    return id;
+  }
+  return compare(p);
+}
+
+fn both(p: Parser*) -> int32 {
+  var left: int32 = negated(p);
+  while (take(p, K_AND)) {
+    left = binary(p, K_AND, left, negated(p));
+  }
+  return left;
+}
+
+fn expr(p: Parser*) -> int32 {
+  var left: int32 = both(p);
+  while (take(p, K_OR)) {
+    left = binary(p, K_OR, left, both(p));
+  }
+  return left;
+}
+
+fn end_line(p: Parser*) {
+  if (kind(p) == T_EOF) {
+    return;
+  }
+  expect(p, T_LINE, "expected the line to end here");
+}
+
+fn block(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_BLOCK, cur(p));
+  expect(p, T_LINE, "expected a line break and an indented block");
+  if (!take(p, T_IN)) {
+    fail(p, "expected an indented block here");
+    return id;
+  }
+  var last: int32 = -1;
+  while (kind(p) != T_OUT && kind(p) != T_EOF) {
+    append(p, id, &last, statement(p));
+  }
+  take(p, T_OUT);
+  return id;
+}
+
+// one statement as a block, for the part of a row after ->
+fn inline_block(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_BLOCK, cur(p));
+  node(p, id)->first = statement(p);
+  return id;
+}
+
+fn row(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_ROW, cur(p));
+  if (!take(p, K_OTHERWISE)) {
+    node(p, id)->a = expr(p);
+    if (take(p, T_DOTS)) {
+      node(p, id)->op = ROW_RANGE;
+      node(p, id)->b = expr(p);
+    }
+  }
+  close(p, id);
+  expect(p, T_ARROW, "expected '->' after the left side of this row");
+  node(p, id)->c = if (kind(p) == T_LINE) { block(p) } else { inline_block(p) };
+  return id;
+}
+
+fn table(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_TABLE, cur(p));
+  advance(p);
+  if (kind(p) != T_LINE) {
+    node(p, id)->a = expr(p);
+  }
+  close(p, id);
+  expect(p, T_LINE, "expected a line break, then the rows of the table");
+  if (!take(p, T_IN)) {
+    fail(p, "expected the rows of this table, indented");
+    return id;
+  }
+  var last: int32 = -1;
+  while (kind(p) != T_OUT && kind(p) != T_EOF) {
+    append(p, id, &last, row(p));
+  }
+  take(p, T_OUT);
+  return id;
+}
+
+fn for_loop(p: Parser*) -> int32 {
+  var t: Token* = cur(p);
+  advance(p);
+  var name: int32 = name_here(p, "expected a name after for");
+  expect(p, K_IN, "expected 'in' after the name");
+  var from: int32 = wrapped(p);
+  var id: int32 = -1;
+  if (take(p, T_DOTS)) {
+    id = make(p, N_FOR_RANGE, t);
+    node(p, id)->b = wrapped(p);
+  } else {
+    id = make(p, N_FOR_BITS, t);
+    expect(p, K_BY, "expected '..' for a range of numbers or 'by' for pieces of bits");
+    node(p, id)->b = wrapped(p);
+    node(p, id)->op = kind(p);
+    if (!take(p, K_BIG)) {
+      take(p, K_LITTLE);
+    }
+  }
+  node(p, id)->name = name;
+  node(p, id)->a = from;
+  close(p, id);
+  node(p, id)->c = block(p);
+  return id;
+}
+
+fn repeat(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_REPEAT, cur(p));
+  advance(p);
+  node(p, id)->a = wrapped(p);
+  close(p, id);
+  node(p, id)->c = block(p);
+  return id;
+}
+
+fn keyword_statement(p: Parser*, kind_of: int32) -> int32 {
+  var id: int32 = make(p, kind_of, cur(p));
+  advance(p);
+  if (kind_of == N_PRINT) {
+    var last: int32 = -1;
+    append(p, id, &last, expr(p));
+    while (take(p, T_COMMA)) {
+      append(p, id, &last, expr(p));
+    }
+  } else {
+    node(p, id)->a = expr(p);
+  }
+  close(p, id);
+  end_line(p);
+  return id;
+}
+
+fn bind(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_BIND, cur(p));
+  node(p, id)->name = name_here(p, "");
+  advance(p);
+  if (kind(p) == K_TABLE) {
+    node(p, id)->a = table(p);
+    return id;
+  }
+  node(p, id)->a = expr(p);
+  end_line(p);
+  return id;
+}
+
+fn statement(p: Parser*) -> int32 {
+  var k: int32 = kind(p);
+  if (k == K_FOR) {
+    return for_loop(p);
+  }
+  if (k == K_REPEAT) {
+    return repeat(p);
+  }
+  if (k == K_TABLE) {
+    return table(p);
+  }
+  if (k == K_RETURN) {
+    return keyword_statement(p, N_RETURN);
+  }
+  if (k == K_CHECK) {
+    return keyword_statement(p, N_CHECK);
+  }
+  if (k == K_PRINT) {
+    return keyword_statement(p, N_PRINT);
+  }
+  if (k == K_WHERE) {
+    return keyword_statement(p, N_RULE);
+  }
+  if (k == T_NAME && ahead(p, 1) == T_EQ) {
+    return bind(p);
+  }
+  var id: int32 = make(p, N_EXPR, cur(p));
+  node(p, id)->a = expr(p);
+  close(p, id);
+  end_line(p);
+  return id;
+}
+
+fn field(p: Parser*) -> int32 {
+  var t: Token* = cur(p);
+  if (take(p, K_WHERE)) {
+    var rule: int32 = make(p, N_RULE, t);
+    node(p, rule)->a = expr(p);
+    close(p, rule);
+    end_line(p);
+    return rule;
+  }
+  var name: int32 = name_here(p, "expected a field name");
+  if (take(p, T_EQ)) {
+    var span: int32 = make(p, N_SPAN, t);
+    node(p, span)->name = name;
+    node(p, span)->op = name_here(p, "expected the first field of the span");
+    expect(p, T_DOTS, "expected '..' between the first and last field of the span");
+    node(p, span)->num = (int64)name_here(p, "expected the last field of the span");
+    close(p, span);
+    end_line(p);
+    return span;
+  }
+  var id: int32 = make(p, N_FIELD_DEF, t);
+  node(p, id)->name = name;
+  node(p, id)->a = sum(p);
+  if (take(p, K_OF)) {
+    if (kind(p) == K_BYTES) {
+      var eight: int32 = make(p, N_NUM, cur(p));
+      node(p, eight)->num = 8;
+      advance(p);
+      node(p, id)->b = eight;
+    } else {
+      node(p, id)->b = sum(p);
+    }
+  }
+  if (is_compare(kind(p))) {
+    node(p, id)->op = kind(p);
+    advance(p);
+    node(p, id)->c = sum(p);
+  } else if (take(p, K_IN)) {
+    node(p, id)->op = K_IN;
+    node(p, id)->c = sum(p);
+    expect(p, T_DOTS, "expected '..' between the two ends of the range");
+    node(p, id)->d = sum(p);
+  }
+  close(p, id);
+  end_line(p);
+  return id;
+}
+
+fn layout(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_LAYOUT, cur(p));
+  advance(p);
+  node(p, id)->name = name_here(p, "expected a name for the layout");
+  var order: int32 = kind(p);
+  if (order != K_BIG && order != K_LITTLE) {
+    fail(p, "say big or little after the layout name, for its byte order");
+    return id;
+  }
+  node(p, id)->op = order;
+  advance(p);
+  close(p, id);
+  expect(p, T_LINE, "expected a line break, then the fields");
+  if (!take(p, T_IN)) {
+    fail(p, "expected the fields of this layout, indented");
+    return id;
+  }
+  var last: int32 = -1;
+  while (kind(p) != T_OUT && kind(p) != T_EOF) {
+    append(p, id, &last, field(p));
+  }
+  take(p, T_OUT);
+  return id;
+}
+
+// true when the tokens from here read name(names) followed by =
+fn starts_definition(p: Parser*) -> bool {
+  if (kind(p) != T_NAME || ahead(p, 1) != T_LPAREN) {
+    return false;
+  }
+  var n: int32 = 2;
+  while (ahead(p, n) == T_NAME || ahead(p, n) == T_COMMA) {
+    n = n + 1;
+  }
+  if (ahead(p, n) != T_RPAREN) {
+    return false;
+  }
+  return ahead(p, n + 1) == T_EQ;
+}
+
+fn definition(p: Parser*) -> int32 {
+  var id: int32 = make(p, N_DEF, cur(p));
+  node(p, id)->name = name_here(p, "");
+  advance(p);
+  var last: int32 = -1;
+  while (kind(p) == T_NAME) {
+    var param: int32 = make(p, N_PARAM, cur(p));
+    node(p, param)->name = name_here(p, "");
+    append(p, id, &last, param);
+    take(p, T_COMMA);
+  }
+  expect(p, T_RPAREN, "expected ')' after the parameters");
+  close(p, id);
+  expect(p, T_EQ, "expected '=' before the body of this definition");
+  node(p, id)->b = if (kind(p) == T_LINE) { block(p) } else { inline_block(p) };
+  return id;
+}
+
+fn item(p: Parser*) -> int32 {
+  if (kind(p) == K_LAYOUT) {
+    return layout(p);
+  }
+  if (starts_definition(p)) {
+    return definition(p);
+  }
+  return statement(p);
+}
+
+export fn parse(file: string, src: string) -> Ast* {
+  var ast: Ast* = new Ast;
+  ast->file = file;
+  ast->src = src;
+  var p: Parser;
+  p.ast = ast;
+  p.toks = lex(src);
+  p.at = 0;
+  var t: Token* = cur(&p);
+  ast->root = make(&p, N_FILE, t);
+  var last: int32 = -1;
+  while (kind(&p) != T_EOF) {
+    if (kind(&p) == T_IN) {
+      fail(&p, "this line is indented, and nothing above it opens a block");
+    }
+    append(&p, ast->root, &last, item(&p));
+  }
+  if (cur(&p)->kind == T_ERROR) {
+    fail(&p, "");
+  }
+  p.toks.release();
+  return ast;
+}
