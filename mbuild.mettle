@@ -95,9 +95,9 @@ fn cli_tests() {
   cli("memory_fill", "assay --memory 1 -e 'print(len([].fill(20000000)))'", "1", "out of memory");
   cli(
     "check_var_order",
-    "assay -c -e 'var g = 0; fn set(n: int) -> int {{ g = 7; n }; fn get(n: int) -> int {{ g + n }'",
+    "assay -c -e 'var g = 0; fn s(n: int) -> int {{ g = 7; n }; fn t(n: int) -> int {{ g + n }'",
     "0",
-    "get set aside, it needs the world outside the program"
+    "t set aside, it needs the world outside the program"
   );
   cli(
     "memory_queue",
