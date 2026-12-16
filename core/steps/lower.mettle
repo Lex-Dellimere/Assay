@@ -788,7 +788,8 @@ fn word_shift(l: Lower*, li: int32, fi: int32, id: int32, total: int64*) -> int6
       return 0;
     }
     *total = *total + f.width;
-    if ((lay->order == BIG) == (i > fi)) {
+    var lower: bool = if (lay->order == BIG) { i > fi } else { i < fi };
+    if (lower) {
       below = below + f.width;
     }
   }
@@ -915,7 +916,8 @@ fn pack(l: Lower*, id: int32) -> Opnd {
     var value: Opnd = lower_expr(l, nd(l, arg)->a);
     here(l, arg);
     must_fit(l, value, lay->fields.data[fi].width);
-    if (!lanes) {
+    var zero: bool = value.slot == IMM && value.k == 0;
+    if (!lanes && !zero) {
       var moved: Opnd = if (shift > 0) { op2(l, OP_SHL, value, imm(shift)) } else { value };
       out = if (out.slot == IMM && out.k == 0) { moved } else { op2(l, OP_OR, out, moved) };
     }

@@ -106,6 +106,7 @@ fn project() {
   all("sum");
   all("ipv4");
   all("lanes");
+  all("register");
   errors();
   for n in 1..17 {
     found(n);
@@ -116,6 +117,7 @@ fn project() {
   proved("ipv4", "mettle proved 25 facts");
   proved("layouts", "mettle proved 39 facts");
   proved("lanes", "mettle proved 77 facts");
+  proved("register", "mettle proved 25 facts");
   var built = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("embed", "sh -c 'sh examples/embed/run.sh {built}'");
   mb_test_set("embed", "expect-output", "hops left: 64");
