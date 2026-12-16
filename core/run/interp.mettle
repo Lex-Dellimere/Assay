@@ -377,6 +377,10 @@ fn value_step(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> Valu
   if (is_compare(op)) {
     return truth(test(op, a, b));
   }
+  if (op == OP_LEN && frame[st->a].kind == V_NUM) {
+    var fits: bool = frame[st->a].n >= 0 && frame[st->a].n < ((int64)1 << st->kb);
+    return number(if (fits) { st->kb } else { 0 });
+  }
   if (op == OP_LEN) {
     return number(frame[st->a].len);
   }
@@ -386,6 +390,10 @@ fn value_step(m: Machine*, id: int32, f: Func*, i: int32, frame: Value*) -> Valu
     v.base = m->prog->lits.data[st->aux].data;
     v.len = m->prog->lits.data[st->aux].bits;
     return v;
+  }
+  if (op == OP_TAKE && frame[st->a].kind == V_NUM) {
+    var shift: int64 = if (st->aux == BIG) { st->ka - b - st->kc } else { b };
+    return number((frame[st->a].n >> shift) & (((int64)1 << st->kc) - 1));
   }
   if (op == OP_TAKE) {
     return number(take(m, f, i, frame[st->a], b, st->kc, st->aux));

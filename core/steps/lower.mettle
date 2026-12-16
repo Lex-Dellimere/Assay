@@ -36,10 +36,13 @@ struct Field {
   last: int32;
 }
 
+// total is the count of bits when every field is a number of fixed width and one number
+// holds them all and -1 otherwise
 struct Layout {
   name: int32;
   order: int32;
   node: int32;
+  total: int64;
   fields: Vec<Field>;
 }
 
@@ -502,7 +505,12 @@ fn call(l: Lower*, id: int32) -> Opnd {
     }
     var bits: Opnd = lower_expr(l, n->first);
     here(l, id);
-    return op1(l, OP_LEN, bits);
+    var size: Opnd = op1(l, OP_LEN, bits);
+    var arg: Node* = nd(l, n->first);
+    if (l->scope >= 0 && arg->kind == N_NAME && name_of(l->ast, arg->name) == "this") {
+      home_len(l, l->binds.data[l->scope].layout);
+    }
+    return size;
   }
   var d: int32 = find_def(l, n->name);
   if (d < 0) {
@@ -532,6 +540,14 @@ fn call(l: Lower*, id: int32) -> Opnd {
   }
   slots.release();
   return in_slot(dst);
+}
+
+// marks the len step just made as the count of bits its subject holds for a layout
+// which for a number is the size of the layout when the number fits it and 0 when it does not
+fn home_len(l: Lower*, li: int32) {
+  var s: Step* = at(l, l->f->steps.len - 1);
+  s->aux = 1;
+  s->kb = l->layouts.data[li].total;
 }
 
 fn add_opnds(l: Lower*, a: Opnd, b: Opnd) -> Opnd {
@@ -679,6 +695,7 @@ fn field_number(l: Lower*, bi: int32, fi: int32) -> Opnd {
   var i: int32 = emit(l, OP_TAKE);
   at(l, i)->dst = dst;
   at(l, i)->a = l->binds.data[bi].subject;
+  at(l, i)->ka = lay->total;
   set_b(l, i, from);
   at(l, i)->kc = f.width;
   at(l, i)->aux = lay->order;
@@ -1163,6 +1180,7 @@ fn declare_layout(l: Lower*, id: int32) {
     k = nd(l, k)->next;
   }
   layout_reads(l, &lay);
+  lay.total = 0;
   for i in 0..lay.fields.len {
     var f: Field = lay.fields.data[i];
     var lo: int64 = 0;
@@ -1171,6 +1189,14 @@ fn declare_layout(l: Lower*, id: int32) {
     if (ok) {
       rule_range(l, f, &lo, &hi, &ok);
     }
+    if (f.kind == F_BITS || (f.kind == F_NUM && !f.fixed)) {
+      lay.total = -1;
+    } else if (f.kind == F_NUM && lay.total >= 0) {
+      lay.total = lay.total + f.width;
+    }
+  }
+  if (lay.total > 62) {
+    lay.total = -1;
   }
   l->declaring = 0;
   l->layouts.push(lay);
@@ -1289,6 +1315,7 @@ fn lower_fused(l: Lower*, bi: int32, from: int32, count: int32) {
   var t: int32 = emit(l, OP_TAKE);
   at(l, t)->dst = word;
   at(l, t)->a = b->subject;
+  at(l, t)->ka = lay->total;
   set_b(l, t, imm(b->places.data[from].at.k));
   at(l, t)->kc = total;
   at(l, t)->aux = lay->order;
@@ -1443,6 +1470,7 @@ fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
   var bi: int32 = l->binds.push(b);
   here(l, id);
   var size: Opnd = op1(l, OP_LEN, in_slot(subject));
+  home_len(l, li);
   var start: Sum = sum_of(0);
   var pos: int32 = 0;
   while (pos < count && !l->prog->failed) {

@@ -1,0 +1,286 @@
+9600 0 0 0
+8 -1 -1 255
+65 0 0 0 8131
+baud(word)
+    word    0..4294967295, 32 bits
+    gives   0..115200, 17 bits
+    takes   at most 24 steps
+  20 │     where word >= 0 and word <= 0xffffffff
+     │   t1 = ge word 0                yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes, yes (4 times)
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le word 0xffffffff       yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes, yes (4 times)
+     │   where t2                      given
+     │     the register type of the value already says this, so no code is built
+  21 │     table word
+     │   rows                                                      rows4: while (true) {
+  22 │         status(s) -> 115200 / s.divisor
+     │     row
+     │       t4 = len word             32, 6 bits
+     │         nothing reads this value, so it is not built
+     │         <- 32, 32, 32, 32 (4 times)
+     │       t5 = le 32 t4             yes
+     │         nothing reads this value, so it is not built
+     │         <- yes, yes, yes, yes (4 times)
+     │       need t5                   always
+     │         the test always holds, so it is not built
+     │       t6 = take word 2 2 little  0..3, 2 bits
+     │           var t6: uint32 = (word >> (uint32)2) & (uint32)3;
+     │         <- 0, 0, 0, 3 (4 times)
+     │       s.parity = t6             0..3, 2 bits                var s_parity: uint32 = t6;
+     │         <- 0, 0, 0, 3 (4 times)
+     │       t7 = le s.parity 2        yes or no
+     │         <- yes, yes, yes, no (4 times)
+     │       need t7                                               if (s_parity <= (uint32)2) {
+     │       t8 = take word 4 4 little  0..15, 4 bits
+     │           var t8: uint32 = (word >> (uint32)4) & (uint32)15;
+     │         <- 0, 0, 1 (3 times)
+     │       s.reserved = t8           0..15, 4 bits               var s_reserved: uint32 = t8;
+     │         <- 0, 0, 1 (3 times)
+     │       t9 = eq s.reserved 0      yes or no
+     │         <- yes, yes, no (3 times)
+     │       need t9                                               if (s_reserved == (uint32)0) {
+     │       t10 = take word 8 16 little  0..65535, 16 bits
+     │           var t10: uint32 = (word >> (uint32)8) & (uint32)0xffff;
+     │         <- 12, 0 (2 times)
+     │       s.divisor = t10           0..65535, 16 bits           var s_divisor: uint32 = t10;
+     │         <- 12, 0 (2 times)
+     │       t11 = ge s.divisor 1      yes or no
+     │         <- yes, no (2 times)
+     │       need t11                                              if (s_divisor >= (uint32)1) {
+     │       t3 = div 0x1c200 s.divisor  1..115200, 17 bits
+     │           t3 = (uint32)0x1c200 / s_divisor;
+     │         <- 9600
+     │       done                                                  break rows4;
+     │     end
+  23 │         otherwise -> 0
+     │     row
+     │       t3 = 0                    0, 1 bit                    t3 = (uint32)0;
+     │         <- 0, 0, 0 (3 times)
+     │       done
+     │     end
+     │   end                                                       }
+     │   ret t3                                                    return t3;
+
+loose(word)
+    word    -5..281474976710656, 50 bits
+    gives   -1..256, 10 bits
+    takes   at most 26 steps
+  27 │     where word >= -5 and word <= 0x1_0000_0000_0000
+     │   t1 = ge word -5               yes or no
+     │     <- yes, yes, yes, yes (4 times)
+     │   where t1                      given
+     │       if (!(word >= (int64)(-5))) { assay_fail(27); }
+     │   t2 = le word 0x1000000000000  yes or no
+     │     <- yes, yes, yes, yes (4 times)
+     │   where t2                      given
+     │       if (!(word <= (int64)0x1000000000000)) { assay_fail(27); }
+  28 │     table word
+     │   rows                                                      rows4: while (true) {
+  29 │         status(s) -> s.count + s.tx_empty
+     │     row
+     │       t4 = len word             0..32 step 32, 6 bits
+     │           var t4: uint32 = if (word >= (int64)0 && word <= (int64)0xffffffff) { (uint32)32 } else { (uint32)0 };
+     │         <- 32, 0, 0, 32 (4 times)
+     │       t5 = le 32 t4             yes or no
+     │         <- yes, no, no, yes (4 times)
+     │       need t5                                               if ((uint32)32 <= t4) {
+     │       t6 = take word 2 2 little  0..3, 2 bits
+     │           var t6: uint32 = (uint32)((word >> (int64)2) & (int64)3);
+     │         <- 0, 0 (2 times)
+     │       s.parity = t6             0..3, 2 bits                var s_parity: uint32 = t6;
+     │         <- 0, 0 (2 times)
+     │       t7 = le s.parity 2        yes or no
+     │         <- yes, yes (2 times)
+     │       need t7                                               if (s_parity <= (uint32)2) {
+     │       t8 = take word 4 4 little  0..15, 4 bits
+     │           var t8: uint32 = (uint32)((word >> (int64)4) & (int64)15);
+     │         <- 0, 0 (2 times)
+     │       s.reserved = t8           0..15, 4 bits               var s_reserved: uint32 = t8;
+     │         <- 0, 0 (2 times)
+     │       t9 = eq s.reserved 0      yes or no
+     │         <- yes, yes (2 times)
+     │       need t9                                               if (s_reserved == (uint32)0) {
+     │       t10 = take word 8 16 little  0..65535, 16 bits
+     │           var t10: uint32 = (uint32)((word >> (int64)8) & (int64)0xffff);
+     │         <- 12, 1 (2 times)
+     │       s.divisor = t10           0..65535, 16 bits           var s_divisor: uint32 = t10;
+     │         <- 12, 1 (2 times)
+     │       t11 = ge s.divisor 1      yes or no
+     │         <- yes, yes (2 times)
+     │       need t11                                              if (s_divisor >= (uint32)1) {
+     │       t12 = take word 24 8 little  0..255, 8 bits
+     │           var t12: uint32 = (uint32)((word >> (int64)24) & (int64)255);
+     │         <- 7, 255 (2 times)
+     │       t13 = take word 1 1 little  0..1, 1 bit
+     │           var t13: uint32 = (uint32)((word >> (int64)1) & (int64)1);
+     │         <- 1, 0 (2 times)
+     │       t3 = add t12 t13          0..256, 9 bits              t3 = (int32)(t12 + t13);
+     │         <- 8, 255 (2 times)
+     │       done                                                  break rows4;
+     │     end
+  30 │         otherwise -> 0 - 1
+     │     row
+     │       t3 = -1                   -1, 1 bit                   t3 = (int32)(-1);
+     │         <- -1, -1 (2 times)
+     │       done
+     │     end
+     │   end                                                       }
+     │   ret t3                                                    return t3;
+
+body(word)
+    word    0..4294967295, 32 bits
+    gives   0..8131, 13 bits
+    takes   at most 25 steps
+  33 │     where word >= 0 and word <= 0xffffffff
+     │   t1 = ge word 0                yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes, yes, yes (5 times)
+     │   where t1                      given
+     │     the register type of the value already says this, so no code is built
+     │   t2 = le word 0xffffffff       yes or no
+     │     nothing reads this value, so it is not built
+     │     <- yes, yes, yes, yes, yes (5 times)
+     │   where t2                      given
+     │     the register type of the value already says this, so no code is built
+  34 │     table word
+     │   rows                                                      rows4: while (true) {
+  35 │         head(h) -> h.size - 4 bytes + h.kind
+     │     row
+     │       t4 = len word             32, 6 bits
+     │         nothing reads this value, so it is not built
+     │         <- 32, 32, 32, 32, 32 (5 times)
+     │       t5 = le 32 t4             yes
+     │         nothing reads this value, so it is not built
+     │         <- yes, yes, yes, yes, yes (5 times)
+     │       need t5                   always
+     │         the test always holds, so it is not built
+     │       t6 = take word 0 8 big    0..255, 8 bits
+     │           var t6: uint32 = (word >> (uint32)24) & (uint32)255;
+     │         <- 33, 49, 36, 33, 35 (5 times)
+     │       t7 = in t6 33..35         yes or no
+     │         <- yes, no, no, yes, yes (5 times)
+     │       need t7
+     │           if ((t6 - (uint32)33) <= (uint32)2) {
+     │       t8 = shr t6 4             2, 2 bits
+     │         nothing reads this value, so it is not built
+     │         <- 2, 2, 2 (3 times)
+     │       h.version = t8            2, 2 bits
+     │         nothing reads this value, so it is not built
+     │         <- 2, 2, 2 (3 times)
+     │       t9 = and t6 15            1..3, 2 bits                var t9: uint32 = t6 & (uint32)15;
+     │         <- 1, 1, 3 (3 times)
+     │       h.kind = t9               1..3, 2 bits                var h_kind: uint32 = t9;
+     │         <- 1, 1, 3 (3 times)
+     │       t10 = take word 8 8 big   0..255, 8 bits
+     │           var t10: uint32 = (word >> (uint32)16) & (uint32)255;
+     │         <- 3, 0, 255 (3 times)
+     │       t11 = mul t10 32          0..8160 step 32, 13 bits
+     │           var t11: uint32 = t10 * (uint32)32;
+     │         <- 96, 0, 8160 (3 times)
+     │       h.size = t11              0..8160 step 32, 13 bits    var h_size: uint32 = t11;
+     │         <- 96, 0, 8160 (3 times)
+     │       t12 = ge h.size 32        yes or no
+     │         <- yes, no, yes (3 times)
+     │       need t12                                              if (h_size >= (uint32)32) {
+     │       t13 = sub h.size 32       0..8128 step 32, 13 bits
+     │           var t13: uint32 = h_size - (uint32)32;
+     │         <- 64, 8128 (2 times)
+     │       t3 = add t13 h.kind       1..8131, 13 bits            t3 = t13 + h_kind;
+     │         <- 65, 8131 (2 times)
+     │       done                                                  break rows4;
+     │     end
+  36 │         otherwise -> 0
+     │     row
+     │       t3 = 0                    0, 1 bit                    t3 = (uint32)0;
+     │         <- 0, 0, 0 (3 times)
+     │       done
+     │     end
+     │   end                                                       }
+     │   ret t3                                                    return t3;
+
+the lines outside every definition
+    takes   at most 267 steps
+  38 │ print baud(0x07000c02), baud(0x07000002), baud(0x07000c12), baud(0x07000c0e)
+     │   t1 = 0x7000c02                117443586, 27 bits
+     │       var t1: uint32 = (uint32)0x7000c02;
+     │     <- 117443586
+     │   t2 = call baud t1             9600, 14 bits               var t2: uint32 = baud_in(t1);
+     │     <- 9600
+     │   t3 = 0x7000002                117440514, 27 bits
+     │       var t3: uint32 = (uint32)0x7000002;
+     │     <- 117440514
+     │   t4 = call baud t3             0, 1 bit                    var t4: uint32 = baud_in(t3);
+     │     <- 0
+     │   t5 = 0x7000c12                117443602, 27 bits
+     │       var t5: uint32 = (uint32)0x7000c12;
+     │     <- 117443602
+     │   t6 = call baud t5             0, 1 bit                    var t6: uint32 = baud_in(t5);
+     │     <- 0
+     │   t7 = 0x7000c0e                117443598, 27 bits
+     │       var t7: uint32 = (uint32)0x7000c0e;
+     │     <- 117443598
+     │   t8 = call baud t7             0, 1 bit                    var t8: uint32 = baud_in(t7);
+     │     <- 0
+     │   print t2 t4 t6 t8
+     │       assay_put((int64)t2); assay_gap(); assay_put((int64)t4); assay_gap(); assay_put((int64)t6); assay_gap(); assay_put((int64)t8); assay_end();
+  39 │ print loose(0x07000c02), loose(-1), loose(0x1_0700_0c02), loose(0xff00_0100)
+     │   t9 = 0x7000c02                117443586, 27 bits
+     │       var t9: uint32 = (uint32)0x7000c02;
+     │     <- 117443586
+     │   t10 = call loose t9           8, 4 bits
+     │       var t10: uint32 = (uint32)(loose_in((int64)t9));
+     │     <- 8
+     │   t11 = -1                      -1, 1 bit                   var t11: int32 = (int32)(-1);
+     │     <- -1
+     │   t12 = call loose t11          -1, 1 bit
+     │       var t12: int32 = loose_in((int64)t11);
+     │     <- -1
+     │   t13 = 0x107000c02             4412410882, 33 bits
+     │       var t13: uint64 = (uint64)0x107000c02;
+     │     <- 4412410882
+     │   t14 = call loose t13          -1, 1 bit
+     │       var t14: int32 = loose_in((int64)t13);
+     │     <- -1
+     │   t15 = 0xff000100              4278190336, 32 bits
+     │       var t15: uint32 = (uint32)0xff000100;
+     │     <- 4278190336
+     │   t16 = call loose t15          255, 8 bits
+     │       var t16: uint32 = (uint32)(loose_in((int64)t15));
+     │     <- 255
+     │   print t10 t12 t14 t16
+     │       assay_put((int64)t10); assay_gap(); assay_put((int64)t12); assay_gap(); assay_put((int64)t14); assay_gap(); assay_put((int64)t16); assay_end();
+  40 │ print body(0x2103abcd), body(0x3103abcd), body(0x2403abcd), body(0x2100abcd), body(0x23ffabcd)
+     │   t17 = 0x2103abcd              553888717, 30 bits
+     │       var t17: uint32 = (uint32)0x2103abcd;
+     │     <- 553888717
+     │   t18 = call body t17           65, 7 bits                  var t18: uint32 = body_in(t17);
+     │     <- 65
+     │   t19 = 0x3103abcd              822324173, 30 bits
+     │       var t19: uint32 = (uint32)0x3103abcd;
+     │     <- 822324173
+     │   t20 = call body t19           0, 1 bit                    var t20: uint32 = body_in(t19);
+     │     <- 0
+     │   t21 = 0x2403abcd              604220365, 30 bits
+     │       var t21: uint32 = (uint32)0x2403abcd;
+     │     <- 604220365
+     │   t22 = call body t21           0, 1 bit                    var t22: uint32 = body_in(t21);
+     │     <- 0
+     │   t23 = 0x2100abcd              553692109, 30 bits
+     │       var t23: uint32 = (uint32)0x2100abcd;
+     │     <- 553692109
+     │   t24 = call body t23           0, 1 bit                    var t24: uint32 = body_in(t23);
+     │     <- 0
+     │   t25 = 0x23ffabcd              603958221, 30 bits
+     │       var t25: uint32 = (uint32)0x23ffabcd;
+     │     <- 603958221
+     │   t26 = call body t25           8131, 13 bits               var t26: uint32 = body_in(t25);
+     │     <- 8131
+     │   print t18 t20 t22 t24 t26
+     │       assay_put((int64)t18); assay_gap(); assay_put((int64)t20); assay_gap(); assay_put((int64)t22); assay_gap(); assay_put((int64)t24); assay_gap(); assay_put((int64)t26); assay_end();
+
+4 definitions, 0 checks proven, 0 tested when run, 2 steps settled before the run

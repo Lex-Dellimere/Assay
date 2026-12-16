@@ -88,6 +88,7 @@ fn errors() {
   failure("unknown_name", "unknown_name.as:1:7: error: unknown name 'total'");
   failure("where_broken", "where_broken.as:5:7: error: this call breaks a where line of half");
   failure("where_unknown", "where_unknown.as:6:5: error: this call can break a where line");
+  failure("word_bits", "this layout reads a run of bits, and 'word' is a number");
   failure("wrap_width", "wrap takes a width from 1 to 62 bits");
 }
 
@@ -109,6 +110,7 @@ fn project() {
   all("ipv4");
   all("lanes");
   all("register");
+  all("words");
   errors();
   for n in 1..26 {
     found(n);
@@ -121,6 +123,7 @@ fn project() {
   proved("layouts", "mettle proved 39 facts");
   proved("lanes", "mettle proved 77 facts");
   proved("register", "mettle proved 25 facts");
+  proved("words", "mettle proved 24 facts");
   var built = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("embed", "sh -c 'sh examples/embed/run.sh {built}'");
   mb_test_set("embed", "expect-output", "hops left: 64");

@@ -406,8 +406,39 @@ fn joined(p: string, base: string, fixed: int64, count: int64, order: int32, ty:
 }
 
 // the statement that reads `width` bits at bit `from` of a run into `dst`
+// a field cut out of a number that holds a whole layout
+fn take_word_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var dst: string = slot_code(e, st->dst);
+  var ty: string = slot_type(e, st->dst);
+  var w: string = slot_type(e, st->a);
+  var word: string = slot_code(e, st->a);
+  var shift: int64 = if (st->aux == BIG) { st->ka - st->kb - st->kc } else { st->kb };
+  var mask: string = literal(((int64)1 << st->kc) - 1, w);
+  var moved: string = if (shift > 0) { "({word} >> {literal(shift, w)})" } else { word };
+  return "{dst} = {cast(ty, w, "{moved} & {mask}")};";
+}
+
+// the size of a layout when the number fits it and else 0
+fn len_word_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var dst: string = slot_code(e, st->dst);
+  var ty: string = slot_type(e, st->dst);
+  var w: string = slot_type(e, st->a);
+  var word: string = slot_code(e, st->a);
+  var top: string = literal(((int64)1 << st->kb) - 1, w);
+  var fits: string = "{word} <= {top}";
+  if (w == "int32" || w == "int64") {
+    fits = "{word} >= {literal(0, w)} && {fits}";
+  }
+  return "{dst} = if ({fits}) {{ {literal(st->kb, ty)} } else {{ {literal(0, ty)} };";
+}
+
 fn take_code(e: Emit*, i: int32) -> string {
   var st: Step* = &e->f->steps.data[i];
+  if (e->inst->hull.data[st->a].kind == V_NUM) {
+    return take_word_code(e, i);
+  }
   var dst: string = slot_code(e, st->dst);
   var ty: string = slot_type(e, st->dst);
   var p: string = "{slot_code(e, st->a)}.p";
@@ -538,6 +569,9 @@ fn step_code(e: Emit*, i: int32) -> string {
   }
   if (op >= OP_ADD && op <= OP_CLAMP) {
     return arithmetic(e, i);
+  }
+  if (op == OP_LEN && e->inst->hull.data[st->a].kind == V_NUM) {
+    return len_word_code(e, i);
   }
   if (op == OP_LEN) {
     var length: string = "{slot_code(e, st->a)}.n";

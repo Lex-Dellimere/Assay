@@ -551,7 +551,9 @@ fn refine(r: Run*, s: State*, slot: int32, d: Desc) {
   }
   var from: AVal* = &s->vals[st->a];
   var now: Desc = v->d;
-  if (st->op == OP_LEN && from->kind == V_BITS) {
+  if (from->kind == V_NUM && (st->op == OP_LEN || st->op == OP_TAKE)) {
+    refine_word(r, s, st, now);
+  } else if (st->op == OP_LEN && from->kind == V_BITS) {
     from->d = d_meet(from->d, now);
     s->dead = s->dead || from->d.empty;
   } else if (st->op == OP_COPY) {
@@ -571,6 +573,29 @@ fn refine(r: Run*, s: State*, slot: int32, d: Desc) {
   } else if (st->op == OP_SUB && st->b == IMM) {
     refine(r, s, st->a, d_add(now, d_const(st->kb)));
   }
+}
+
+// how far a field of a number lies above bit 0
+fn word_shift(st: Step*) -> int64 {
+  return if (st->aux == BIG) { st->ka - st->kb - st->kc } else { st->kb };
+}
+
+// what a field or the size read from a number says about the number
+fn refine_word(r: Run*, s: State*, st: Step*, now: Desc) {
+  if (st->op == OP_LEN) {
+    if (st->kb >= 0 && now.lo != NEG && now.lo > 0) {
+      refine(r, s, st->a, d_range(0, ((int64)1 << st->kb) - 1));
+    }
+    return;
+  }
+  if (!d_single(now) || st->ka < 0 || st->b != IMM) {
+    return;
+  }
+  var shift: int64 = word_shift(st);
+  var mask: uint64 = (((uint64)1 << (uint64)st->kc) - 1) << (uint64)shift;
+  var known: Desc = d_any();
+  known.bits = tnum_of((uint64)now.lo << (uint64)shift, ~mask);
+  refine(r, s, st->a, known);
 }
 
 fn flip_op(op: int32) -> int32 {
@@ -868,8 +893,57 @@ fn run_copy(r: Run*, s: State*, i: int32) {
   }
 }
 
+// a field read from a number that holds a whole layout
+fn run_take_word(r: Run*, s: State*, i: int32) {
+  var st: Step* = step_at(r, i);
+  var word: Desc = s->vals[st->a].d;
+  if (st->ka < 0 || st->b != IMM) {
+    var name: string = slot_name(r, st->a);
+    var why: string = "a layout read from a number has number fields of fixed width, 62 bits in all";
+    fault(r, i, "this layout reads a run of bits, and '{name}' is a number", why);
+    s->dead = true;
+    return;
+  }
+  var low: Desc = d_shr(word, d_const(word_shift(st)));
+  var d: Desc = d_and(low, d_const(((int64)1 << st->kc) - 1));
+  s->src[st->dst] = s->ver[st->a];
+  set(r, s, i, st->dst, num(d));
+  mark(r, i, YES);
+}
+
+// the count of bits a number holds for a layout its size when the number fits and else 0
+fn run_len_word(r: Run*, s: State*, i: int32) {
+  var st: Step* = step_at(r, i);
+  var word: Desc = s->vals[st->a].d;
+  if (st->aux != 1 || st->kb < 0) {
+    var name: string = slot_name(r, st->a);
+    var why: string = "a layout read from a number has number fields of fixed width, 62 bits in all";
+    var what: string = "this layout reads a run of bits";
+    if (st->aux != 1) {
+      what = "len takes a run of bits";
+      why = "";
+    }
+    fault(r, i, "{what}, and '{name}' is a number", why);
+    s->dead = true;
+    return;
+  }
+  var room: Desc = d_range(0, ((int64)1 << st->kb) - 1);
+  var d: Desc = d_join(d_const(0), d_const(st->kb));
+  if (d_holds(room, word)) {
+    d = d_const(st->kb);
+  } else if (d_meet(room, word).empty) {
+    d = d_const(0);
+  }
+  s->src[st->dst] = s->ver[st->a];
+  set(r, s, i, st->dst, num(d));
+}
+
 fn run_take(r: Run*, s: State*, i: int32) {
   var st: Step* = step_at(r, i);
+  if (s->vals[st->a].kind == V_NUM) {
+    run_take_word(r, s, i);
+    return;
+  }
   var length: Desc = bits(r, s, i, st->a);
   var from: Desc = number(r, s, i, st->b, st->kb);
   var end: Desc = d_add(from, d_const(st->kc));
@@ -1637,6 +1711,8 @@ fn run_block(r: Run*, s: State*, from: int32, to: int32, ex: Exits*) -> int64 {
       run_check(r, s, i);
     } else if (op == OP_WHERE) {
       run_where(r, s, i);
+    } else if (op == OP_LEN && s->vals[st->a].kind == V_NUM) {
+      run_len_word(r, s, i);
     } else if (op == OP_LEN) {
       s->src[st->dst] = s->ver[st->a];
       set(r, s, i, st->dst, num(bits(r, s, i, st->a)));
