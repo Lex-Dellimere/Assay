@@ -414,7 +414,12 @@ fn policy_limit(vm: Vm*) -> int64 {
   region_close(h);
   if (held.length > 0) {
     var one: string = if (held == "array") { "an" } else { "a" };
-    return fail(vm, inst, "{one} {held} made in gc.region is still held after the region ends");
+    var msg: string = "{one} {held} made in gc.region is still held after the region ends";
+    if (vm->frames.len > 2) {
+      vm->frames.len = vm->frames.len - 1;
+      return fail(vm, vm->frames.data[vm->frames.len - 1].ip - 1, msg);
+    }
+    return fail(vm, inst, msg);
   }
   return true;
 }

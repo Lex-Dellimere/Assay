@@ -250,10 +250,9 @@ print(len(seen))
 The run stops at the end of the region and prints this, and the last `print` never runs.
 
 ```text
-gc:19:11: error: an array made in gc.region is still held after the region ends
-        _leave(true)
-              ^
-  in region (gc:19)
+broken_region.as:4:10: error: an array made in gc.region is still held after the region ends
+    gc.region(fn () {
+             ^
   in top level (broken_region.as:4)
 ```
 

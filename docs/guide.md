@@ -1750,10 +1750,9 @@ gc.region(fn () { kept.push([1, 2]) })
 ```
 
 ```text
-gc:19:11: error: an array made in gc.region is still held after the region ends
-        _leave(true)
-              ^
-  in region (gc:19)
+region_held.as:4:10: error: an array made in gc.region is still held after the region ends
+    gc.region(fn () { kept.push([1, 2]) })
+             ^
   in top level (region_held.as:4)
 ```
 

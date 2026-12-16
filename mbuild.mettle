@@ -369,7 +369,10 @@ fn project() {
   failure("desc_hidden", "hidden has no pub 'helper'");
   failure("memory_ro", "timer.count is read only");
   failure("memory_wo", "port.data is write only");
-  failure("region_escape", "an array made in gc.region is still held after the region ends");
+  failure(
+    "region_escape",
+    "region_escape.as:5:10: error: an array made in gc.region is still held after the region ends"
+  );
   failure("chain_deep", "this expression is nested too deeply");
   failure("default_later", "this default reads 'b', which gets its value after it");
   failure("task_world_let", "'r' has no value in a task");
