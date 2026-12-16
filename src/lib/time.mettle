@@ -9,6 +9,8 @@ import "../runtime/value";
 
 const MOST_NS: int64 = 9223372036854775807;
 const MOST_YEAR: int64 = 1000000000;
+const MOST_SECONDS: int64 = 31556952000000000;
+const CYCLE_DAYS: int64 = 146097;
 
 fn give_whole(c: NativeCall*, n: int64) -> bool {
   c->out = v_num((float64)n);
@@ -111,27 +113,64 @@ fn date_arg(c: NativeCall*, i: int32, dt: DateTime*) -> bool {
 
 fn time_now_utc_(c: NativeCall*) -> bool = give_date(c, time_now_utc());
 
-fn time_utc_(c: NativeCall*) -> bool {
-  var ns: int64 = 0;
-  if (!whole_arg(c, 0, &ns)) {
+fn seconds_arg(c: NativeCall*, i: int32, out: int64*) -> bool {
+  if (!whole_arg(c, i, out)) {
     return false;
   }
-  return give_date(c, time_utc(ns));
+  if (*out > MOST_SECONDS || *out < -MOST_SECONDS) {
+    return bad(c, "the time must be within a billion years of 1970");
+  }
+  return true;
+}
+
+fn nanos_arg(c: NativeCall*, i: int32, out: int64*) -> bool {
+  *out = 0;
+  if (!has_arg(c, i)) {
+    return true;
+  }
+  if (!whole_arg(c, i, out)) {
+    return false;
+  }
+  if (*out < 0 || *out >= TIME_SECOND) {
+    return bad(c, "argument {i + 1} must be from 0 to 999999999 nanoseconds");
+  }
+  return true;
+}
+
+// a cycle of 400 years holds whole weeks so moving a time by cycles to near 1970 keeps every
+// field but the year and keeps its nanoseconds inside int64
+fn instant(seconds: int64, nanos: int64, offset: int32) -> DateTime {
+  var days: int64 = time_floor_div(seconds, 86400);
+  var cycles: int64 = time_floor_div(days + 73048, CYCLE_DAYS);
+  var near: int64 = seconds - cycles * CYCLE_DAYS * 86400;
+  var dt: DateTime = time_at_offset(near * TIME_SECOND + nanos, offset);
+  dt.year = dt.year + (int32)(cycles * 400);
+  return dt;
+}
+
+fn time_utc_(c: NativeCall*) -> bool {
+  var seconds: int64 = 0;
+  var nanos: int64 = 0;
+  if (!seconds_arg(c, 0, &seconds) || !nanos_arg(c, 1, &nanos)) {
+    return false;
+  }
+  return give_date(c, instant(seconds, nanos, 0));
 }
 
 fn time_at_offset_(c: NativeCall*) -> bool {
-  var ns: int64 = 0;
+  var seconds: int64 = 0;
+  var nanos: int64 = 0;
   var offset = 0;
-  if (!whole_arg(c, 0, &ns) || !int_arg(c, 1, false, 0, &offset)) {
+  if (!seconds_arg(c, 0, &seconds) || !int_arg(c, 1, false, 0, &offset)) {
+    return false;
+  }
+  if (!nanos_arg(c, 2, &nanos)) {
     return false;
   }
   if (offset < -1440 || offset > 1440) {
     return bad(c, "the offset must be from -1440 to 1440 minutes");
   }
-  if (ns > MOST_NS - TIME_DAY || ns < TIME_DAY - MOST_NS) {
-    return bad(c, "argument 1 is out of range");
-  }
-  return give_date(c, time_at_offset(ns, offset));
+  return give_date(c, instant(seconds, nanos, offset));
 }
 
 fn time_to_unix_(c: NativeCall*) -> bool {
@@ -140,17 +179,6 @@ fn time_to_unix_(c: NativeCall*) -> bool {
     return false;
   }
   return give_whole(c, time_to_unix(dt));
-}
-
-fn time_to_unix_ns_(c: NativeCall*) -> bool {
-  var dt: DateTime;
-  if (!date_arg(c, 0, &dt)) {
-    return false;
-  }
-  if (dt.year < 1678 || dt.year > 2261) {
-    return bad(c, "the date is out of the range of nanoseconds in int64");
-  }
-  return give_whole(c, time_to_unix_ns(dt));
 }
 
 fn time_date_(c: NativeCall*) -> bool {
@@ -243,9 +271,15 @@ fn time_format_iso8601_(c: NativeCall*) -> bool {
 }
 
 fn time_format_http_(c: NativeCall*) -> bool {
-  var ns: int64 = 0;
+  var seconds: int64 = 0;
   var buf: uint8[48];
-  return whole_arg(c, 0, &ns) && give_text(c, &buf[0], time_format_http(ns, &buf[0], 48));
+  if (!whole_arg(c, 0, &seconds)) {
+    return false;
+  }
+  if (seconds > MOST_NS / TIME_SECOND || seconds < -(MOST_NS / TIME_SECOND)) {
+    return bad(c, "an http date must fall from 1678 to 2262");
+  }
+  return give_text(c, &buf[0], time_format_http(seconds * TIME_SECOND, &buf[0], 48));
 }
 
 fn time_format_duration_(c: NativeCall*) -> bool {
@@ -276,7 +310,7 @@ fn time_parse_http_(c: NativeCall*) -> bool {
   }
   match (time_parse_http(text)) {
     case Ok(ns): {
-      return give_whole(c, ns);
+      return give_whole(c, time_floor_div(ns, TIME_SECOND));
     }
     case Err(why): {
       return refuse(c, why, why);
@@ -300,7 +334,6 @@ export fn natives_time(p: Program*) {
   member_fn(p, "utc", &time_utc_);
   member_fn(p, "at_offset", &time_at_offset_);
   member_fn(p, "to_unix", &time_to_unix_);
-  member_fn(p, "to_unix_ns", &time_to_unix_ns_);
   member_fn(p, "date", &time_date_);
   member_fn(p, "is_leap_year", &time_is_leap_year_);
   member_fn(p, "days_in_month", &time_days_in_month_);
