@@ -55,6 +55,8 @@ Run one with `assay examples/NAME.as`. What each prints is in
   which names other files see.
 - [host.mettle](host.mettle) is a Mettle program that runs Assay code and gives it a module of
   its own. It builds as `build/linux/release/host`.
+- [hold.mettle](hold.mettle) keeps 2000 values across a call that collects, and releases them
+  with `assay_release`. It builds as `build/linux/release/hold`.
 
 ## Records and the library
 
