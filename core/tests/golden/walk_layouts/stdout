@@ -65,7 +65,7 @@ baud(reg)
 flag(segment)
     segment  0..12000 step 8 bits long
     gives   0..255, 8 bits
-    takes   at most 32 steps
+    takes   at most 28 steps
   42 │     where len(segment) <= 1500 bytes
      │   t1 = len segment              at least 0 step 8
      │       var t1: uint64 = (uint64)(segment.n);
@@ -102,36 +102,24 @@ flag(segment)
      │       t10 = eq t.reserved 0     yes or no
      │         <- yes
      │       need t10                                              if (t_reserved == (uint32)0) {
-     │       t11 = sub t.offset 160    0..320 step 32, 9 bits
-     │           var t11: uint32 = t_offset - (uint32)160;
-     │         <- 0
-     │       t12 = ge t11 0            yes
+     │       t11 = ge t.offset 160     yes
      │         nothing reads this value, so it is not built
      │         <- yes
-     │       need t12                  always
+     │       need t11                  always
      │         the test always holds, so it is not built
-     │       t13 = add 160 t11         160..480 step 32, 9 bits
-     │           var t13: uint32 = (uint32)160 + t11;
+     │       t12 = len segment         160..12000 step 8, 14 bits
+     │           var t12: uint32 = (uint32)(segment.n);
      │         <- 160
-     │       t14 = len segment         160..12000 step 8, 14 bits
-     │           var t14: uint32 = (uint32)(segment.n);
-     │         <- 160
-     │       t15 = sub t14 t.offset    -320..11840 step 8, 15 bits
-     │           var t15: int32 = (int32)t14 - (int32)t_offset;
-     │         <- 0
-     │       t16 = ge t15 0            yes or no
+     │       t13 = ge t12 t.offset     yes or no
      │         <- yes
-     │       need t16                                              if (t15 >= (int32)0) {
-     │       t17 = add t13 t15         160..12320 step 8, 14 bits
-     │           var t17: uint32 = (uint32)((int32)t13 + t15);
-     │         <- 160
-     │       t18 = le t17 t4           yes or no
+     │       need t13                                              if (t12 >= t_offset) {
+     │       t14 = le t12 t4           yes or no
      │         <- yes
-     │       need t18                                              if (t17 <= t4) {
-     │       t19 = take segment 104 8 big  0..255, 8 bits
-     │           var t19: uint32 = (uint32)segment.p[13];
+     │       need t14                                              if (t12 <= t4) {
+     │       t15 = take segment 104 8 big  0..255, 8 bits
+     │           var t15: uint32 = (uint32)segment.p[13];
      │         <- 2
-     │       t3 = and t19 18           0..18 step 2, 5 bits        t3 = t19 & (uint32)18;
+     │       t3 = and t15 18           0..18 step 2, 5 bits        t3 = t15 & (uint32)18;
      │         <- 2
      │       done                                                  break rows3;
      │     end
@@ -147,7 +135,7 @@ flag(segment)
 port_sum(segment)
     segment  0..12000 step 8 bits long
     gives   0..131070, 17 bits
-    takes   at most 38 steps
+    takes   at most 34 steps
   48 │     where len(segment) <= 1500 bytes
      │   t1 = len segment              at least 0 step 8
      │       var t1: uint64 = (uint64)(segment.n);
@@ -184,40 +172,28 @@ port_sum(segment)
      │       t10 = eq t.reserved 0     yes or no
      │         <- yes
      │       need t10                                              if (t_reserved == (uint32)0) {
-     │       t11 = sub t.offset 160    0..320 step 32, 9 bits
-     │           var t11: uint32 = t_offset - (uint32)160;
-     │         <- 0
-     │       t12 = ge t11 0            yes
+     │       t11 = ge t.offset 160     yes
      │         nothing reads this value, so it is not built
      │         <- yes
-     │       need t12                  always
+     │       need t11                  always
      │         the test always holds, so it is not built
-     │       t13 = add 160 t11         160..480 step 32, 9 bits
-     │           var t13: uint32 = (uint32)160 + t11;
+     │       t12 = len segment         160..12000 step 8, 14 bits
+     │           var t12: uint32 = (uint32)(segment.n);
      │         <- 160
-     │       t14 = len segment         160..12000 step 8, 14 bits
-     │           var t14: uint32 = (uint32)(segment.n);
-     │         <- 160
-     │       t15 = sub t14 t.offset    -320..11840 step 8, 15 bits
-     │           var t15: int32 = (int32)t14 - (int32)t_offset;
-     │         <- 0
-     │       t16 = ge t15 0            yes or no
+     │       t13 = ge t12 t.offset     yes or no
      │         <- yes
-     │       need t16                                              if (t15 >= (int32)0) {
-     │       t17 = add t13 t15         160..12320 step 8, 14 bits
-     │           var t17: uint32 = (uint32)((int32)t13 + t15);
-     │         <- 160
-     │       t18 = le t17 t4           yes or no
+     │       need t13                                              if (t12 >= t_offset) {
+     │       t14 = le t12 t4           yes or no
      │         <- yes
-     │       need t18                                              if (t17 <= t4) {
+     │       need t14                                              if (t12 <= t4) {
   51 │             sum = 0
      │       sum = 0                   0, 1 bit                    sum = (uint32)0;
      │         <- 0
   52 │             for port in t.ports by 16 big
-     │       t19 = slice segment 0 32  32 bits long
-     │           var t19: AssayBits = assay_bits(segment.p, (int64)32);
+     │       t15 = slice segment 0 32  32 bits long
+     │           var t15: AssayBits = assay_bits(segment.p, (int64)32);
      │         <- 32
-     │       each port in t19 by 16 big  2 passes                    while (i30 < n30) {
+     │       each port in t15 by 16 big  2 passes                    while (i26 < n26) {
      │         <- 49152, 80 (2 times)
   53 │                 sum = sum + port
      │         sum = add sum port      0..131070, 17 bits          sum = sum + port;
@@ -277,17 +253,17 @@ size(run)
      │         <- yes, yes, yes (3 times)
      │       need t10                  always
      │         the test always holds, so it is not built
-     │       t11 = add 16 r.size       16..2056 step 8, 12 bits
-     │           var t11: uint32 = (uint32)16 + r_size;
-     │         <- 40, 40, 16 (3 times)
-     │       t12 = add t11 8           24..2064 step 8, 12 bits
-     │           var t12: uint32 = t11 + (uint32)8;
+     │       t11 = add 24 r.size       24..2064 step 8, 12 bits
+     │           var t11: uint32 = (uint32)24 + r_size;
      │         <- 48, 48, 24 (3 times)
-     │       t13 = le t12 t4           yes or no
+     │       t12 = le t11 t4           yes or no
      │         <- yes, yes, yes (3 times)
-     │       need t13                                              if (t12 <= t4) {
-     │       t14 = take run t11 8 big  0..255, 8 bits
-     │           var t14: uint32 = (uint32)run.p[(t11 >> 3)];
+     │       need t12                                              if (t11 <= t4) {
+     │       t13 = add 16 r.size       16..2056 step 8, 12 bits
+     │           var t13: uint32 = (uint32)16 + r_size;
+     │         <- 40, 40, 16 (3 times)
+     │       t14 = take run t13 8 big  0..255, 8 bits
+     │           var t14: uint32 = (uint32)run.p[(t13 >> 3)];
      │         <- 255, 0, 255 (3 times)
      │       r.mark = t14              0..255, 8 bits              var r_mark: uint32 = t14;
      │         <- 255, 0, 255 (3 times)
@@ -311,7 +287,7 @@ size(run)
      │   ret t3                                                    return t3;
 
 the lines outside every definition
-    takes   at most 286 steps
+    takes   at most 278 steps
   63 │ print baud(hex "02 0c 00 07"), baud(hex "02 00 00 07"), baud(hex "12 0c 00 07")
      │   t1 = lit 32 bits              32 bits long
      │       var t1: AssayBits = assay_bits(&ASSAY_LIT_0[0], 32);

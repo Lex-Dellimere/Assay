@@ -42,11 +42,19 @@ struct Layout {
   fields: Vec<Field>;
 }
 
+// a count of bits as a constant plus slots, each times a whole number
+struct Sum {
+  k: int64;
+  n: int32;
+  slot: int32[4];
+  times: int64[4];
+}
+
 // where one field of a matched layout lies, and the slot of its number once read
 struct Place {
   value: int32;
-  at: Opnd;
-  width: Opnd;
+  at: Sum;
+  width: Sum;
 }
 
 struct Binding {
@@ -545,6 +553,114 @@ fn sub_opnds(l: Lower*, a: Opnd, b: Opnd) -> Opnd {
   return op2(l, OP_SUB, a, b);
 }
 
+fn sum_of(k: int64) -> Sum {
+  var out: Sum;
+  out.k = k;
+  out.n = 0;
+  return out;
+}
+
+fn sum_add_term(out: Sum*, slot: int32, times: int64) {
+  for i in 0..out->n {
+    if (out->slot[i] == slot) {
+      out->times[i] = out->times[i] + times;
+      return;
+    }
+  }
+  out->slot[out->n] = slot;
+  out->times[out->n] = times;
+  out->n = out->n + 1;
+}
+
+// drops the slots whose count came to zero
+fn sum_tidy(out: Sum*) {
+  var kept: int32 = 0;
+  for i in 0..out->n {
+    if (out->times[i] != 0) {
+      out->slot[kept] = out->slot[i];
+      out->times[kept] = out->times[i];
+      kept = kept + 1;
+    }
+  }
+  out->n = kept;
+}
+
+// a + b * scale, or ok false when it needs more than four slots
+fn sum_plus(a: Sum, b: Sum, scale: int64, ok: bool*) -> Sum {
+  var out: Sum = a;
+  out.k = a.k + b.k * scale;
+  for i in 0..b.n {
+    var known: bool = false;
+    for j in 0..out.n {
+      known = known || out.slot[j] == b.slot[i];
+    }
+    if (!known && out.n == 4) {
+      *ok = false;
+      return a;
+    }
+    sum_add_term(&out, b.slot[i], b.times[i] * scale);
+  }
+  sum_tidy(&out);
+  return out;
+}
+
+// the steps that make the part of a sum whose counts have the sign `sign`
+fn sum_side(l: Lower*, v: Sum, sign: int64) -> Opnd {
+  var out: Opnd = imm(if (v.k * sign > 0) { v.k * sign } else { 0 });
+  for i in 0..v.n {
+    var times: int64 = v.times[i] * sign;
+    if (times <= 0) {
+      continue;
+    }
+    var part: Opnd = in_slot(v.slot[i]);
+    if (times != 1) {
+      part = op2(l, OP_MUL, part, imm(times));
+    }
+    out = add_opnds(l, out, part);
+  }
+  return out;
+}
+
+// the steps that make a sum as one value
+fn sum_value(l: Lower*, v: Sum) -> Opnd {
+  var plus: Opnd = sum_side(l, v, 1);
+  var minus: Opnd = sum_side(l, v, -1);
+  if (minus.slot == IMM && minus.k == 0) {
+    return plus;
+  }
+  return sub_opnds(l, plus, minus);
+}
+
+// a size written with + and - over numbers and number fields, as a sum
+fn size_sum(l: Lower*, id: int32, ok: bool*) -> Sum {
+  var n: Node* = nd(l, id);
+  var fixed: bool = true;
+  var k: int64 = const_eval(l, id, &fixed);
+  if (fixed) {
+    return sum_of(k);
+  }
+  var plain: bool = n->kind == N_BINARY && (n->op == T_PLUS || n->op == T_MINUS);
+  if (plain) {
+    var a: Sum = size_sum(l, n->a, ok);
+    var b: Sum = size_sum(l, n->b, ok);
+    return sum_plus(a, b, if (n->op == T_PLUS) { 1 } else { -1 }, ok);
+  }
+  if (n->kind == N_BINARY && n->op == T_STAR) {
+    var scaled: bool = true;
+    var by: int64 = const_eval(l, n->b, &scaled);
+    if (scaled) {
+      return sum_plus(sum_of(0), size_sum(l, n->a, ok), by, ok);
+    }
+  }
+  var v: Opnd = lower_expr(l, id);
+  if (v.slot == IMM) {
+    return sum_of(v.k);
+  }
+  var out: Sum = sum_of(0);
+  sum_add_term(&out, v.slot, 1);
+  return out;
+}
+
 // the number of a field, read again unless the match already holds it in a slot
 fn field_number(l: Lower*, bi: int32, fi: int32) -> Opnd {
   var b: Binding* = &l->binds.data[bi];
@@ -554,11 +670,12 @@ fn field_number(l: Lower*, bi: int32, fi: int32) -> Opnd {
   }
   var lay: Layout* = &l->layouts.data[b->layout];
   var f: Field = lay->fields.data[fi];
+  var from: Opnd = sum_value(l, p.at);
   var dst: int32 = temp(l);
   var i: int32 = emit(l, OP_TAKE);
   at(l, i)->dst = dst;
-  at(l, i)->a = b->subject;
-  set_b(l, i, p.at);
+  at(l, i)->a = l->binds.data[bi].subject;
+  set_b(l, i, from);
   at(l, i)->kc = f.width;
   at(l, i)->aux = lay->order;
   if (f.scale == 1) {
@@ -585,14 +702,19 @@ fn field_value(l: Lower*, bi: int32, fi: int32, id: int32) -> Opnd {
   if (f.kind == F_NUM) {
     return field_number(l, bi, fi);
   }
+  var subject: int32 = b->subject;
   if (f.kind == F_BITS) {
     var p: Place = b->places.data[fi];
-    return slice(l, b->subject, p.at, p.width);
+    var from: Opnd = sum_value(l, p.at);
+    return slice(l, subject, from, sum_value(l, p.width));
   }
   var first: Place = b->places.data[f.first];
   var last: Place = b->places.data[f.last];
-  var end: Opnd = add_opnds(l, last.at, last.width);
-  return slice(l, l->binds.data[bi].subject, first.at, sub_opnds(l, end, first.at));
+  var ok: bool = true;
+  var end: Sum = sum_plus(last.at, last.width, 1, &ok);
+  var span: Sum = sum_plus(end, first.at, -1, &ok);
+  var from: Opnd = sum_value(l, first.at);
+  return slice(l, subject, from, sum_value(l, span));
 }
 
 fn name_value(l: Lower*, id: int32) -> Opnd {
@@ -995,7 +1117,7 @@ fn lower_fused(l: Lower*, bi: int32, from: int32, count: int32) {
   var t: int32 = emit(l, OP_TAKE);
   at(l, t)->dst = word;
   at(l, t)->a = b->subject;
-  set_b(l, t, b->places.data[from].at);
+  set_b(l, t, imm(b->places.data[from].at.k));
   at(l, t)->kc = total;
   at(l, t)->aux = lay->order;
   var test: Opnd = op2(l, OP_IN, in_slot(word), imm(low));
@@ -1065,7 +1187,7 @@ fn size_ready(l: Lower*, bi: int32, id: int32) -> bool {
 }
 
 // places the fields from `pos` whose sizes are known now, and returns the index after them
-fn place_group(l: Lower*, bi: int32, pos: int32, start: Opnd*) -> int32 {
+fn place_group(l: Lower*, bi: int32, pos: int32, start: Sum*) -> int32 {
   var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
   var i: int32 = pos;
   while (i < lay->fields.len) {
@@ -1077,21 +1199,27 @@ fn place_group(l: Lower*, bi: int32, pos: int32, start: Opnd*) -> int32 {
     if (!f.fixed && !size_ready(l, bi, nd(l, f.node)->a)) {
       break;
     }
-    var width: Opnd = imm(f.width);
+    var width: Sum = sum_of(f.width);
+    var ok: bool = true;
     here(l, f.node);
     if (!f.fixed) {
       var saved: int32 = l->scope;
       l->scope = bi;
-      width = lower_expr(l, nd(l, f.node)->a);
+      width = size_sum(l, nd(l, f.node)->a, &ok);
       l->scope = saved;
       here(l, f.node);
-      if (width.slot != IMM) {
-        need(l, op2(l, OP_GE, width, imm(0)));
+      if (width.n > 0) {
+        need(l, op2(l, OP_GE, sum_side(l, width, 1), sum_side(l, width, -1)));
       }
+    }
+    var end: Sum = sum_plus(*start, width, 1, &ok);
+    if (!ok) {
+      err(l, f.node, "the place of this field depends on more than four earlier fields");
+      return i + 1;
     }
     l->binds.data[bi].places.data[i].at = *start;
     l->binds.data[bi].places.data[i].width = width;
-    *start = add_opnds(l, *start, width);
+    *start = end;
     i = i + 1;
   }
   return i;
@@ -1103,7 +1231,7 @@ fn read_group(l: Lower*, bi: int32, pos: int32, stop: int32) {
   while (i < stop && !l->prog->failed) {
     var lay: Layout* = &l->layouts.data[l->binds.data[bi].layout];
     var f: Field = lay->fields.data[i];
-    var fixed_at: bool = l->binds.data[bi].places.data[i].at.slot == IMM;
+    var fixed_at: bool = l->binds.data[bi].places.data[i].at.n == 0;
     var run: int32 = if (fixed_at) { fused_run(l, lay, i, stop) } else { 0 };
     if (run > 0) {
       lower_fused(l, bi, i, run);
@@ -1136,14 +1264,14 @@ fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
   for i in 0..count {
     var p: Place;
     p.value = NONE;
-    p.at = imm(0);
-    p.width = imm(0);
+    p.at = sum_of(0);
+    p.width = sum_of(0);
     b.places.push(p);
   }
   var bi: int32 = l->binds.push(b);
   here(l, id);
   var size: Opnd = op1(l, OP_LEN, in_slot(subject));
-  var start: Opnd = imm(0);
+  var start: Sum = sum_of(0);
   var pos: int32 = 0;
   while (pos < count && !l->prog->failed) {
     var stop: int32 = place_group(l, bi, pos, &start);
@@ -1152,7 +1280,8 @@ fn lower_match(l: Lower*, subject: int32, li: int32, name: int32, id: int32) {
       return;
     }
     here(l, id);
-    need(l, op2(l, OP_LE, start, size));
+    var end: Opnd = sum_value(l, start);
+    need(l, op2(l, OP_LE, end, size));
     read_group(l, bi, pos, stop);
     pos = stop;
   }

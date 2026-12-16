@@ -59,7 +59,7 @@ sum16(data)
 hops(packet)
     packet  0..12000 step 8 bits long
     gives   0..255, 8 bits
-    takes   at most 118 steps
+    takes   at most 113 steps
   31 │     where len(packet) <= 1500 bytes
      │   t1 = len packet               at least 0 step 8
      │       var t1: uint64 = (uint64)(packet.n);
@@ -107,45 +107,31 @@ hops(packet)
      │       t12 = ge p.length p.ihl   yes or no
      │         <- yes
      │       need t12                                              if (p_length >= p_ihl) {
-     │       t13 = sub p.ihl 160       0..320 step 32, 9 bits
-     │           var t13: uint32 = p_ihl - (uint32)160;
-     │         <- 0
-     │       t14 = ge t13 0            yes
+     │       t13 = ge p.ihl 160        yes
+     │         nothing reads this value, so it is not built
+     │         <- yes
+     │       need t13                  always
+     │         the test always holds, so it is not built
+     │       t14 = ge p.length p.ihl   yes
      │         nothing reads this value, so it is not built
      │         <- yes
      │       need t14                  always
      │         the test always holds, so it is not built
-     │       t15 = add 160 t13         160..480 step 32, 9 bits
-     │           var t15: uint32 = (uint32)160 + t13;
-     │         <- 160
-     │       t16 = sub p.length p.ihl  0..524120 step 8, 19 bits
-     │           var t16: uint32 = p_length - p_ihl;
-     │         <- 0
-     │       t17 = ge t16 0            yes
-     │         nothing reads this value, so it is not built
+     │       t15 = le p.length t4      yes or no
      │         <- yes
-     │       need t17                  always
-     │         the test always holds, so it is not built
-     │       t18 = add t15 t16         160..524600 step 8, 20 bits  var t18: uint32 = t15 + t16;
-     │         <- 160
-     │       t19 = le t18 t4           yes or no
-     │         <- yes
-     │       need t19                                              if (t18 <= t4) {
+     │       need t15                                              if (p_length <= t4) {
   34 │             table sum16(p.header)
-     │       t20 = add 160 t13         160..480 step 32, 9 bits
-     │           var t20: uint32 = (uint32)160 + t13;
+     │       t16 = slice packet 0 p.ihl  160..480 step 32 bits long
+     │           var t16: AssayBits = assay_bits(packet.p, (int64)p_ihl);
      │         <- 160
-     │       t21 = slice packet 0 t20  160..480 step 32 bits long
-     │           var t21: AssayBits = assay_bits(packet.p, (int64)t20);
-     │         <- 160
-     │       t22 = call sum16 t21      0..131071, 17 bits          var t22: uint32 = sum16_in(t21);
+     │       t17 = call sum16 t16      0..131071, 17 bits          var t17: uint32 = sum16_in(t16);
      │         <- 0
      │       rows
   35 │                 0         -> p.ttl
      │         row
-     │           t23 = eq t22 0        yes or no
+     │           t18 = eq t17 0        yes or no
      │             <- yes
-     │           need t23                                          if (t22 == (uint32)0) {
+     │           need t18                                          if (t17 == (uint32)0) {
      │           t3 = take packet 64 8 big  0..255, 8 bits              t3 = (uint32)packet.p[8];
      │             <- 64
      │           done
@@ -168,7 +154,7 @@ hops(packet)
      │   ret t3                                                    return t3;
 
 the lines outside every definition
-    takes   at most 242 steps
+    takes   at most 232 steps
   39 │ good = hex "4500 0014 0000 4000 4011 b8c0 c0a8 0001 c0a8 00c7"
      │   good = lit 160 bits           160 bits long
      │       var good: AssayBits = assay_bits(&ASSAY_LIT_0[0], 160);

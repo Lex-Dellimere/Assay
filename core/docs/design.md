@@ -90,6 +90,9 @@ Each item below shows in the listing at the step it touches.
   `ihl - 20 bytes`, which the rule on `ihl` makes at least 0, and the width of `payload` is
   `length - ihl`, which the rule `length >= ihl` makes at least 0. Neither test is in the
   binary.
+- The place of a field is kept as a constant plus earlier fields, so the end of the IPv4
+  payload, `160 + (ihl - 160) + (length - ihl)`, is `length`, and the test that the packet
+  is long enough is `length <= len(packet)`.
 - A `wrap` or `clamp` of a value already in range is a copy.
 - A value the facts know exactly is written as a constant.
 - A step whose value nothing reads is not built.
@@ -130,14 +133,14 @@ checksum) and return its hop count, 10 240 000 times over 256 headers of 20 to 6
 quarter of them spoiled. The count of instructions comes from valgrind and does not change
 with the load of the machine. Mettle is 0.18.0 and gcc is 14.2.0, on x86-64.
 
-- Assay through Mettle: 2 299 196 982 instructions, 225 a call.
+- Assay through Mettle: 2 254 396 982 instructions, 220 a call.
 - The same work written by hand in Mettle: 2 076 356 976 instructions, 203 a call.
 - The same work in C with gcc -O2: 1 779 040 781 instructions, 174 a call.
 
 The checksum loop takes 1.64 billion instructions in the Assay build and 1.63 billion in the
-hand written Mettle, counted by source line. Outside the loop the Assay build does three
-things the hand written code does not: it tests the `where` line, it keeps sizes in bits and
-turns them back to bytes, and it forms the sum of the field widths.
+hand written Mettle, counted by source line. Outside the loop the Assay build does two
+things the hand written code does not: it tests the `where` line, and it keeps sizes in bits
+and turns them back to bytes.
 
 ## Borrowed and new
 

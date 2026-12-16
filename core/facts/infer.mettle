@@ -269,6 +269,34 @@ fn order_bound(s: State*, st: Step*, d: Desc) -> Desc {
   return out;
 }
 
+// the answer of a comparison between two slots whose order is known, or BOTH
+fn order_verdict(s: State*, st: Step*) -> int32 {
+  if (st->a < 0 || st->b < 0) {
+    return BOTH;
+  }
+  for i in 0..s->ords {
+    var e: Order = s->ord[i];
+    if (s->ver[e.hi] != e.ver_hi || s->ver[e.lo] != e.ver_lo) {
+      continue;
+    }
+    var a_high: bool = e.hi == st->a && e.lo == st->b;
+    var b_high: bool = e.hi == st->b && e.lo == st->a;
+    if (a_high && (st->op == OP_GE || (st->op == OP_GT && e.strict))) {
+      return YES;
+    }
+    if (a_high && (st->op == OP_LT || (st->op == OP_LE && e.strict))) {
+      return NO;
+    }
+    if (b_high && (st->op == OP_LE || (st->op == OP_LT && e.strict))) {
+      return YES;
+    }
+    if (b_high && (st->op == OP_GT || (st->op == OP_GE && e.strict))) {
+      return NO;
+    }
+  }
+  return BOTH;
+}
+
 // joins `other` into `into` and frees `other`
 fn state_join(into: State*, other: State*) {
   if (other->dead) {
@@ -763,6 +791,9 @@ fn run_compare(r: Run*, s: State*, i: int32) {
     }
   } else {
     verdict = compare(st->op, a, number(r, s, i, st->b, st->kb));
+    if (verdict == BOTH) {
+      verdict = order_verdict(s, st);
+    }
   }
   set(r, s, i, st->dst, truth_of(answer(verdict)));
   remember(r, s, i);
