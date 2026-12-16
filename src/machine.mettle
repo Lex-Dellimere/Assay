@@ -27,6 +27,7 @@ export struct Assay {
   running: bool;
   failures: int64;
   error: string;
+  kept: Vec<uint8*>;
 }
 
 const NO_FUEL: int64 = 0x7fffffffffffffff;
@@ -464,6 +465,38 @@ fn exec(m: Assay*, entry: int32, base: int64) -> bool {
         }
         *((uint8*)f[i.a] + n) = (uint8)f[i.c];
       }
+      case OP_ANDI: { f[i.a] = f[i.b] & (int64)i.c; }
+      case OP_ORI: { f[i.a] = f[i.b] | (int64)i.c; }
+      case OP_XORI: { f[i.a] = f[i.b] ^ (int64)i.c; }
+      case OP_SHLI: { f[i.a] = f[i.b] << (int64)i.c; }
+      case OP_SHRI: { f[i.a] = f[i.b] >> (int64)i.c; }
+      case OP_SHRUI: { f[i.a] = (int64)((uint64)f[i.b] >> (uint64)i.c); }
+      case OP_IDXK: {
+        var n: int64 = (int64)i.c;
+        if (n >= f[i.b + 1]) {
+          ok = trap(m, pc - 1, cur, "index {n} is past the length {f[i.b + 1]}");
+          break run;
+        }
+        f[i.a] = (int64)*((uint8*)f[i.b] + n);
+      }
+      case OP_JEQI: {
+        if (f[i.a] == (int64)i.b) { pc = i.c; }
+      }
+      case OP_JNEI: {
+        if (f[i.a] != (int64)i.b) { pc = i.c; }
+      }
+      case OP_JLTI: {
+        if (f[i.a] < (int64)i.b) { pc = i.c; }
+      }
+      case OP_JLEI: {
+        if (f[i.a] <= (int64)i.b) { pc = i.c; }
+      }
+      case OP_JGTI: {
+        if (f[i.a] > (int64)i.b) { pc = i.c; }
+      }
+      case OP_JGEI: {
+        if (f[i.a] >= (int64)i.b) { pc = i.c; }
+      }
       default: {
         ok = trap(m, pc - 1, cur, "the bytecode is broken");
         break run;
@@ -509,7 +542,8 @@ export fn assay_run(raw: rawptr, index: int32, a: int64*) -> bool {
 }
 
 // compiles text and puts it in place of the script the machine holds; a script that fails to
-// compile or to set its globals leaves the old one running
+// compile or to set its globals leaves the old one running, and the strings of every script
+// loaded stay valid until assay_free
 export fn assay_load(m: Assay*, file: string, text: string) -> bool {
   var next: AssayScript;
   var error: string;
@@ -538,6 +572,12 @@ export fn assay_load(m: Assay*, file: string, text: string) -> bool {
       return false;
     }
   }
+  if (old.bytes.data != 0) {
+    m.kept.push(old.bytes.data);
+    old.bytes.data = 0;
+    old.bytes.len = 0;
+    old.bytes.cap = 0;
+  }
   script_release(&old);
   if (old_globals != 0) {
     free(old_globals);
@@ -555,6 +595,10 @@ export fn assay_free(m: Assay*) {
   }
   free(m.stack);
   free(m.frames);
+  for i in 0..m.kept.len {
+    free(m.kept.data[i]);
+  }
+  m.kept.release();
   m.host.gives.release();
   m.host.shapes.release();
   m.host.opens.release();

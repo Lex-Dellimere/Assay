@@ -1,0 +1,61 @@
+// a server reads its settings from a script once at start, then never runs the script again
+import "std/conv";
+import "std/io";
+import "assay/bind";
+import "assay/machine";
+import "assay/program";
+
+type Port = int32 where value >= 1 && value <= 65535;
+type Workers = int32 where value >= 1 && value <= 64;
+
+@shape struct Settings {
+  name: string;
+  port: int32;
+  workers: int32;
+  verbose: bool;
+}
+
+@give fn cores() -> int32 {
+  return 4;
+}
+
+@open fn configure(s: Settings*) {
+}
+
+fn serve(name: string, port: Port, workers: Workers) {
+  println("{name} listens on {port} with {workers} workers");
+}
+
+fn start(file: string, text: string) {
+  var m: Assay = assay_new(256, 8);
+  assay_give(&m, cores__give());
+  assay_shape(&m, Settings__shape());
+  assay_open(&m, configure__open());
+  assay_fuel(&m, 1000);
+  var s: Settings = { name: "default", port: 8080, workers: 1, verbose: false };
+  if (!assay_load(&m, file, text)) {
+    println(assay_error(&m));
+  }
+  configure(&s);
+  var name: string = str_dup(s.name);
+  assay_free(&m);
+  var p: int32 = s.port;
+  if (p < 1 || p > 65535) {
+    println("{file}: port {p} is out of range, keeping 8080");
+    p = 8080;
+  }
+  var w: int32 = s.workers;
+  if (w < 1 || w > 64) {
+    println("{file}: {w} workers is out of range, keeping 1");
+    w = 1;
+  }
+  var port: Port = p;
+  var workers: Workers = w;
+  serve(name, port, workers);
+}
+
+fn main() -> int32 {
+  start("site.as", import_str "site.as");
+  start("wide.as", import_str "wide.as");
+  return 0;
+}

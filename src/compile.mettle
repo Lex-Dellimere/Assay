@@ -781,12 +781,19 @@ fn gen_index(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
     fail(c, n.tok, "a {type_text(b.ty, c.host)} cannot be indexed");
     return bad();
   }
-  var i: int32 = tmp(c, 1);
-  if (!gen_to(c, n.b, TY_I64, i)) {
-    return bad();
+  var kind: int32 = c.nodes.data[n.b].kind;
+  var dst: int32 = -1;
+  if (kind == N_NUM && c.nodes.data[n.b].num >= 0 && c.nodes.data[n.b].num <= 2147483647) {
+    dst = dest(c, want, 1);
+    emit(c, OP_IDXK, dst, b.reg, (int32)c.nodes.data[n.b].num);
+  } else {
+    var i: int32 = tmp(c, 1);
+    if (!gen_to(c, n.b, TY_I64, i)) {
+      return bad();
+    }
+    dst = dest(c, want, 1);
+    emit(c, OP_IDX, dst, b.reg, i);
   }
-  var dst: int32 = dest(c, want, 1);
-  emit(c, OP_IDX, dst, b.reg, i);
   return held(if (b.ty == TY_STR) { TY_CHAR } else { TY_U8 }, dst);
 }
 
@@ -818,11 +825,13 @@ fn is_compare(op: int32) -> bool {
 struct AssaySides {
   ty: int32;
   src: int32;
+  k: bool;
+  num: int64;
   l: int32;
   r: int32;
 }
 
-fn pair(c: AssayComp*, n: AssayNode, arith: bool) -> AssaySides {
+fn pair(c: AssayComp*, n: AssayNode, arith: bool, imm: bool) -> AssaySides {
   var p: AssaySides;
   p.ty = -1;
   var l: AssayVal = gen(c, n.a, -1);
@@ -830,10 +839,18 @@ fn pair(c: AssayComp*, n: AssayNode, arith: bool) -> AssaySides {
   if (c.failed) {
     return p;
   }
-  return pair_of(c, n, l, r, arith);
+  return pair_of(c, n, l, r, arith, imm);
 }
 
-fn pair_of(c: AssayComp*, n: AssayNode, l: AssayVal, r: AssayVal, arith: bool) -> AssaySides {
+// with imm a right side that is a number fitting int32 stays in p.num for an immediate form
+fn pair_of(
+  c: AssayComp*,
+  n: AssayNode,
+  l: AssayVal,
+  r: AssayVal,
+  arith: bool,
+  imm: bool
+) -> AssaySides {
   var p: AssaySides;
   p.ty = -1;
   p.src = -1;
@@ -889,8 +906,22 @@ fn pair_of(c: AssayComp*, n: AssayNode, l: AssayVal, r: AssayVal, arith: bool) -
   p.ty = ty;
   p.src = if (shift) { ls } else if (ls == rs) { ls } else { ty };
   p.l = reg_of(c, l, -1);
+  if (imm && r.lit && !r.big && fits(r.num, TY_I32) && is_int(p.ty)) {
+    p.k = true;
+    p.num = r.num;
+    p.r = -1;
+    return p;
+  }
   p.r = reg_of(c, r, -1);
   return p;
+}
+
+fn sides_reg(c: AssayComp*, p: AssaySides*) {
+  if (p.k) {
+    p.r = tmp(c, 1);
+    load_int(c, p.r, p.num);
+    p.k = false;
+  }
 }
 
 fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
@@ -907,7 +938,9 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
     var v: AssayVal = lit(TY_LIT, fold(c, n.num, a.num, b.num, n.tok));
     return v;
   }
-  var p: AssaySides = pair_of(c, n, a, b, !is_compare(op));
+  var quick: bool = op == T_PLUS || op == T_MINUS || op == T_AMP || op == T_PIPE;
+  quick = quick || op == T_CARET || op == T_SHL || op == T_SHR;
+  var p: AssaySides = pair_of(c, n, a, b, !is_compare(op), quick);
   if (c.failed) {
     return bad();
   }
@@ -960,8 +993,36 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
     };
   }
   var dst: int32 = dest(c, want, 1);
-  emit(c, code, dst, p.l, p.r);
-  narrow(c, ty, dst);
+  if (p.k) {
+    var mask: int64 = if (small) { 31 } else { 63 };
+    var k: int64 = p.num;
+    var icode: int32 = switch (op) {
+      case T_PLUS: OP_ADDI,
+      case T_MINUS: OP_ADDI,
+      case T_AMP: OP_ANDI,
+      case T_PIPE: OP_ORI,
+      case T_CARET: OP_XORI,
+      case T_SHL: OP_SHLI,
+      default: if (u) { OP_SHRUI } else { OP_SHRI },
+    };
+    if (op == T_MINUS) {
+      k = 0 - k;
+    }
+    if (op == T_SHL || op == T_SHR) {
+      k = k & mask;
+    }
+    emit(c, icode, dst, p.l, (int32)k);
+    code = icode;
+  } else {
+    emit(c, code, dst, p.l, p.r);
+  }
+  var keeps: bool = code == OP_AND || code == OP_OR || code == OP_XOR || code == OP_ANDI;
+  keeps = keeps || code == OP_ORI || code == OP_XORI || code == OP_REM || code == OP_REMU;
+  keeps = keeps || code == OP_SHR || code == OP_SHRU || code == OP_SHR32 || code == OP_SHRU32;
+  keeps = keeps || code == OP_SHRI || code == OP_SHRUI;
+  if (!keeps) {
+    narrow(c, ty, dst);
+  }
   var out: AssayVal = held(ty, dst);
   out.src = p.src;
   return out;
@@ -1109,8 +1170,24 @@ fn jump_if(c: AssayComp*, n: int32, sense: bool) {
     return;
   }
   if (x.kind == N_BIN && is_compare(op)) {
-    var p: AssaySides = pair(c, x, false);
+    var p: AssaySides = pair(c, x, false, true);
     if (c.failed) {
+      return;
+    }
+    var ordered: bool = op != T_EQ && op != T_NE;
+    if (p.k && ordered && p.ty == TY_U64) {
+      sides_reg(c, &p);
+    }
+    if (p.k) {
+      var ij: int32 = switch (op) {
+        case T_EQ: if (sense) { OP_JEQI } else { OP_JNEI },
+        case T_NE: if (sense) { OP_JNEI } else { OP_JEQI },
+        case T_LT: if (sense) { OP_JLTI } else { OP_JGEI },
+        case T_LE: if (sense) { OP_JLEI } else { OP_JGTI },
+        case T_GT: if (sense) { OP_JGTI } else { OP_JLEI },
+        default: if (sense) { OP_JGEI } else { OP_JLTI },
+      };
+      c.jumps.push(emit(c, ij, p.l, (int32)p.num, 0));
       return;
     }
     var plain: bool = p.ty != TY_STR && p.ty != TY_BYTES && !is_place(p.ty);

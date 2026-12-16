@@ -5,6 +5,11 @@ fn program(name: string) {
   mb_test_set("program_{name}", "golden", "files,stdout");
 }
 
+fn example(name: string, bin: string) {
+  mb_test_cmd("example_{name}", bin);
+  mb_test_set("example_{name}", "golden", "files,stdout");
+}
+
 fn failure(name: string) {
   mb_test_cmd("fail_{name}", "runner tests/fail/{name}.as");
   mb_test_set("fail_{name}", "golden", "files,stdout");
@@ -28,6 +33,9 @@ fn project() {
   mb_meta("repository", "https://github.com/Lex-Dellimere/Assay");
   mb_import_root("src");
   mb_bin("runner", "tests/host/runner.mettle");
+  mb_bin("patch", "examples/patch/host.mettle");
+  mb_bin("config", "examples/config/host.mettle");
+  mb_bin("router", "examples/filter/host.mettle");
   mb_test_set("*", "matrix", "debug, release");
 
   program("arith");
@@ -37,6 +45,10 @@ fn project() {
   program("globals");
   program("logic");
   program("strings");
+
+  example("patch", "patch");
+  example("config", "config");
+  example("filter", "router");
 
   failure("deep");
   failure("divide");

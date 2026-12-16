@@ -1,0 +1,19 @@
+as shipped
+  order 1: 1000
+  order 2: 3000
+  order 3: 0
+bulk.as loaded
+  order 1: 1000
+  script: bulk discount on order 2
+  order 2: 2280
+  order 3: 0
+typo.as refused, the old pricing stays: typo.as:2:22: Order has no field cent
+  order 1: 1000
+  script: bulk discount on order 2
+  order 2: 2280
+  order 3: 0
+average.as loaded
+  order 1: 1000
+  order 2: 3000
+  order 3: 0
+calls that fell back to the shipped price: 1

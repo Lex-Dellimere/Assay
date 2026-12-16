@@ -1,0 +1,9 @@
+// synthetic IPv4 headers with a TCP or UDP port after them
+export fn make_packet(i: int64, buf: uint8*) {
+  buf[0] = 0x45;
+  buf[8] = (uint8)(i % 7);
+  buf[9] = if (i % 3 == 0) { 17 } else { 6 };
+  var port: int64 = if (i % 5 == 0) { 23 } else { 443 };
+  buf[22] = (uint8)(port >> 8);
+  buf[23] = (uint8)port;
+}

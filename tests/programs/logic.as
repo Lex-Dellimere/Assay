@@ -14,6 +14,14 @@ fn test(p: Pair*) -> int64 {
   say_bool(x < 0);
   say_bool(z > y);
   say_bool(z >= y && y <= z);
+  say_bool(z > 5);
+  if (z > 5) {
+    say("z is large");
+  }
+  var neg: int64 = -7;
+  if (neg < 3 && neg >= -7 && neg != -6) {
+    say("neg in range");
+  }
   var a: int32 = 5;
   var b: int32 = 5;
   say_bool(a == b);

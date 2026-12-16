@@ -1,0 +1,35 @@
+// a router that lets a script decide which packets pass, or passes all of them with no script
+import "std/env";
+import "std/io";
+import "assay/bind";
+import "assay/machine";
+import "assay/program";
+import "packets";
+
+@open fn allow(packet: uint8[]) -> bool {
+  return true;
+}
+
+fn main() -> int32 {
+  var args: string[2];
+  var n: int32 = env_args(&args[0], 2);
+  var m: Assay = assay_new(256, 8);
+  assay_open(&m, allow__open());
+  assay_fuel(&m, 100);
+  if (n < 2 || args[1] != "plain") {
+    if (!assay_load(&m, "filter.as", import_str "filter.as")) {
+      println(assay_error(&m));
+      return 1;
+    }
+  }
+  var buf: uint8[24];
+  var passed: int64 = 0;
+  for i in 0..1000000 {
+    make_packet(i, &buf[0]);
+    if (allow(buf)) {
+      passed = passed + 1;
+    }
+  }
+  println("passed {passed} of 1000000, fell back {assay_failures(&m)} times");
+  return 0;
+}

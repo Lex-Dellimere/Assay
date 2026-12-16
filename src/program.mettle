@@ -80,6 +80,19 @@ export const OP_STBYTES: int32 = 76;
 export const OP_IDX: int32 = 77;
 export const OP_SETIDX: int32 = 78;
 export const OP_END: int32 = 79;
+export const OP_ANDI: int32 = 80;
+export const OP_ORI: int32 = 81;
+export const OP_XORI: int32 = 82;
+export const OP_SHLI: int32 = 83;
+export const OP_SHRI: int32 = 84;
+export const OP_SHRUI: int32 = 85;
+export const OP_IDXK: int32 = 86;
+export const OP_JEQI: int32 = 87;
+export const OP_JNEI: int32 = 88;
+export const OP_JLTI: int32 = 89;
+export const OP_JLEI: int32 = 90;
+export const OP_JGTI: int32 = 91;
+export const OP_JGEI: int32 = 92;
 
 export struct AssayIns {
   op: int32;

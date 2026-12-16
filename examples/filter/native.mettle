@@ -1,0 +1,16 @@
+// the filter script built into the router as Mettle: run.sh appends filter.as to this file
+import "std/io";
+import "packets";
+
+fn main() -> int32 {
+  var buf: uint8[24];
+  var passed: int64 = 0;
+  for i in 0..1000000 {
+    make_packet(i, &buf[0]);
+    if (allow(buf)) {
+      passed = passed + 1;
+    }
+  }
+  println("passed {passed} of 1000000, fell back 0 times");
+  return 0;
+}

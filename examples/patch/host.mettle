@@ -1,0 +1,56 @@
+// a shop that ships with its pricing open to patches and takes three updates while it runs
+import "std/io";
+import "assay/bind";
+import "assay/machine";
+import "assay/program";
+
+@shape struct Order {
+  id: int64;
+  items: int64;
+  cents: int64;
+  member: bool;
+}
+
+@give fn log(text: string, n: int64) {
+  println("  script: {text} {n}");
+}
+
+@open fn price(o: Order*) -> int64 {
+  return o.items * o.cents;
+}
+
+fn bill(orders: Order*, n: int64) {
+  for i in 0..n {
+    println("  order {orders[i].id}: {price(&orders[i])}");
+  }
+}
+
+fn update(m: Assay*, name: string, text: string) {
+  if (assay_load(m, name, text)) {
+    println("{name} loaded");
+  } else {
+    println("{name} refused, the old pricing stays: {assay_error(m)}");
+  }
+}
+
+fn main() -> int32 {
+  var m: Assay = assay_new(1024, 32);
+  assay_give(&m, log__give());
+  assay_shape(&m, Order__shape());
+  assay_open(&m, price__open());
+  assay_fuel(&m, 10000);
+  var orders: Order[3];
+  orders[0] = { id: 1, items: 2, cents: 500, member: false };
+  orders[1] = { id: 2, items: 10, cents: 300, member: true };
+  orders[2] = { id: 3, items: 0, cents: 900, member: true };
+  println("as shipped");
+  bill(&orders[0], 3);
+  update(&m, "bulk.as", import_str "bulk.as");
+  bill(&orders[0], 3);
+  update(&m, "typo.as", import_str "typo.as");
+  bill(&orders[0], 3);
+  update(&m, "average.as", import_str "average.as");
+  bill(&orders[0], 3);
+  println("calls that fell back to the shipped price: {assay_failures(&m)}");
+  return 0;
+}

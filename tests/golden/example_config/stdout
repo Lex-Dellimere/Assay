@@ -1,0 +1,4 @@
+shop listens on 443 with 8 workers
+wide.as: port 70000 is out of range, keeping 8080
+wide.as: 128 workers is out of range, keeping 1
+lab listens on 8080 with 1 workers
