@@ -69,6 +69,7 @@ fn errors() {
   failure("lane_carry", "this value is not known to fit the 8 bits of its field");
   failure("loop_grows", "loop_grows.as:5:13: error: this can pass 63 bits");
   failure("mod_any", "mod takes a number at least 0 on the left");
+  failure("neg_edge", "neg_edge.as:1:7: error: this passes 63 bits");
   failure("no_layout_row", "this table has no row for some values");
   failure("no_path", "no_path.as:6:5: error: 'bonus' has no value on some path to here");
   failure("no_row", "no row takes the value when it is 3");
@@ -106,7 +107,7 @@ fn project() {
   all("ipv4");
   all("lanes");
   errors();
-  for n in 1..15 {
+  for n in 1..17 {
     found(n);
   }
   proved("crc", "mettle proved 13 facts");

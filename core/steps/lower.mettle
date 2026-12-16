@@ -10,6 +10,7 @@ import "front/ast";
 import "step";
 
 const MOST: int64 = (int64)0x7FFFFFFFFFFFFFFE;
+const LEAST: int64 = (int64)0x8000000000000001;
 const F_NUM: int32 = 0;
 const F_BITS: int32 = 1;
 const F_SPAN: int32 = 2;
@@ -288,7 +289,7 @@ fn checked_add(a: int64, b: int64, ok: bool*) -> int64 {
   if ((a >= 0) == (b >= 0) && (s >= 0) != (a >= 0)) {
     *ok = false;
   }
-  if (s > MOST || s < -MOST) {
+  if (s > MOST || s < LEAST) {
     *ok = false;
   }
   return s;
@@ -299,7 +300,7 @@ fn checked_mul(a: int64, b: int64, ok: bool*) -> int64 {
     return 0;
   }
   var p: int64 = (int64)((uint64)a * (uint64)b);
-  if (a < -MOST || b < -MOST || p / b != a || p > MOST || p < -MOST) {
+  if (a < LEAST || b < LEAST || p / b != a || p > MOST || p < LEAST) {
     *ok = false;
   }
   return p;
@@ -340,7 +341,7 @@ fn fold(op: int32, a: int64, b: int64, ok: bool*) -> int64 {
       return a >> b;
     }
     var moved: int64 = (int64)((uint64)a << (uint64)b);
-    if ((moved >> b) != a || moved > MOST || moved < -MOST) {
+    if ((moved >> b) != a || moved > MOST || moved < LEAST) {
       *ok = false;
     }
     return moved;
@@ -375,7 +376,12 @@ fn const_eval(l: Lower*, id: int32, ok: bool*) -> int64 {
     return const_name(l, n->name, ok);
   }
   if (n->kind == N_UNARY && n->op == T_MINUS) {
-    return -const_eval(l, n->a, ok);
+    var inner: int64 = const_eval(l, n->a, ok);
+    if (inner <= LEAST) {
+      *ok = false;
+      return 0;
+    }
+    return -inner;
   }
   if (n->kind == N_UNARY && n->op == T_TILDE) {
     return ~const_eval(l, n->a, ok);

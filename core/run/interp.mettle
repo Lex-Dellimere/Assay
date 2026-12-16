@@ -11,6 +11,7 @@ import "facts/desc";
 import "facts/infer";
 
 const MOST: int64 = (int64)0x7FFFFFFFFFFFFFFE;
+const LEAST: int64 = (int64)0x8000000000000001;
 const SHOWN: int32 = 6;
 
 export struct Value {
@@ -83,7 +84,7 @@ fn broken(m: Machine*, f: Func*, i: int32, what: string) {
 fn add(m: Machine*, f: Func*, i: int32, a: int64, b: int64) -> int64 {
   var s: int64 = (int64)((uint64)a + (uint64)b);
   var crossed: bool = (a >= 0) == (b >= 0) && (s >= 0) != (a >= 0);
-  if (crossed || s > MOST || s < -MOST) {
+  if (crossed || s > MOST || s < LEAST) {
     broken(m, f, i, "a sum passed 63 bits");
   }
   return s;
@@ -94,7 +95,7 @@ fn mul(m: Machine*, f: Func*, i: int32, a: int64, b: int64) -> int64 {
     return 0;
   }
   var p: int64 = (int64)((uint64)a * (uint64)b);
-  if (a < -MOST || b < -MOST || p / b != a || p > MOST || p < -MOST) {
+  if (a < LEAST || b < LEAST || p / b != a || p > MOST || p < LEAST) {
     broken(m, f, i, "a product passed 63 bits");
     return 0;
   }
@@ -143,7 +144,7 @@ fn calc(m: Machine*, f: Func*, i: int32, a: int64, b: int64) -> int64 {
       return a >> b;
     }
     var moved: int64 = (int64)((uint64)a << (uint64)b);
-    if ((moved >> b) != a || moved > MOST || moved < -MOST) {
+    if ((moved >> b) != a || moved > MOST || moved < LEAST) {
       broken(m, f, i, "a shift passed 63 bits");
     }
     return moved;

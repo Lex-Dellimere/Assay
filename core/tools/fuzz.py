@@ -111,8 +111,6 @@ class Gen:
         self.counter = 0
         self.rets = []
         self.bits = None
-        self.stats = collections.Counter()
-        self.p_big = rng.choice([0.1, 0.3, 0.6])
         self.avoid = rng.random() < 0.6
         self.bool_names = []
 
@@ -277,6 +275,8 @@ class Gen:
                     b = self.fit(b, max(1, lim // max(1, ma)))
             elif op == '<<':
                 a = self.fit(a, max(1, lim >> max(1, b[1][1])))
+            elif op in ('/', 'mod'):
+                a = self.nonneg(self.fit(a, lim), lim)
             else:
                 a = self.fit(a, lim)
                 b = self.fit(b, lim)
@@ -301,7 +301,6 @@ class Gen:
         for (lo, hi) in d['ranges']:
             e = self.expr(scope, depth - 1, lim)
             args.append(self.to_range(e, lo, hi)[0])
-        self.stats['call'] += 1
         return (['call', d['name'], args], d['ret'])
 
     def expr(self, scope, depth, lim):
@@ -450,7 +449,6 @@ class Gen:
         r = self.rng
         ctx = ctx or {'loops': 0, 'mult': 1}
         form = r.choices(['num', 'bool', 'tests'], [5, 2, 3])[0]
-        self.stats['table'] += 1
         if form == 'num':
             s = self.expr(scope, 2, self.lim)
             if s[1][1] - s[1][0] > 40 and r.random() < 0.6:
@@ -535,7 +533,6 @@ class Gen:
 
     def loop(self, scope, can, depth, ctx, force=None):
         r = self.rng
-        self.stats['loop'] += 1
         mult = ctx['mult']
         kinds = ['for', 'for', 'rep']
         if self.bits:
@@ -551,7 +548,7 @@ class Gen:
             lo_x, hi_x = self.loop_bounds(scope)
             K = max(0, hi_x[1][1] - lo_x[1][0] + 1)
             var = self.fresh('i')
-            var_iv = (lo_x[1][0], hi_x[1][1])
+            var_iv = (lo_x[1][0], max(lo_x[1][0], hi_x[1][1]))
             header = ['for', var, lo_x[0], hi_x[0]]
         elif kind == 'rep':
             c = self.rng.choice([0, 1, 2, 3, 5, 8, 10, 20, 40, 100])
@@ -860,7 +857,6 @@ class Gen:
             iv = union(iv, x)
         d = {'name': name, 'params': params, 'ranges': ranges, 'ret': iv, 'kind': meta['kind']}
         node = ['def', name, params, wheres, body, meta]
-        self.bits_saved = self.bits
         self.bits = None
         return node, d
 
@@ -1850,7 +1846,7 @@ def tally(stats, prog, res, do_build):
         stats.built += 1
 
 
-def handle(i, seed, stats, total):
+def handle(i, seed, stats):
     edge = i % 4 == 3
     if edge:
         prog = make_edge_program(seed, i)
@@ -1925,10 +1921,12 @@ def main():
     stats = Stats()
     start = time.time()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(handle, i, seed, stats, count) for i in range(count)]
+        futures = [pool.submit(handle, i, seed, stats) for i in range(count)]
         for f in futures:
             f.result()
-    print('seed %s: %d programs in %.0f s' % (seed, stats.generated, time.time() - start))
+    built_at = time.strftime('%H:%M:%S', time.localtime(os.path.getmtime(SOURCE)))
+    print('seed %s: %d programs in %.0f s, binary built %s' % (seed, stats.generated,
+                                                              time.time() - start, built_at))
     print('accepted %d (%.1f%%), built %d' % (stats.accepted,
                                               100.0 * stats.accepted / max(1, stats.generated),
                                               stats.built))

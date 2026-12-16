@@ -512,6 +512,9 @@ fn step_code(e: Emit*, i: int32) -> string {
   if (op == OP_TRUTH) {
     return if (st->ka != 0) { "{dst} = true;" } else { "{dst} = false;" };
   }
+  if (op == OP_COPY && st->a == st->dst) {
+    return "";
+  }
   if (op == OP_COPY) {
     if (st->a != IMM && e->inst->hull.data[st->a].kind != V_NUM) {
       return "{dst} = {slot_code(e, st->a)};";

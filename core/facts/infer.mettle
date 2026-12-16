@@ -181,6 +181,7 @@ fn state_new(n: int32) -> State {
   for i in 0..n {
     s.vals[i] = none();
     s.cause[i].step = -1;
+    s.src[i] = -1;
   }
   return s;
 }
@@ -530,7 +531,7 @@ fn refine(r: Run*, s: State*, slot: int32, d: Desc) {
     return;
   }
   var st: Step* = step_at(r, def);
-  if (st->a < 0 || s->src[slot] != s->ver[st->a]) {
+  if (st->a < 0 || st->a == slot || s->src[slot] != s->ver[st->a]) {
     return;
   }
   var from: AVal* = &s->vals[st->a];
@@ -696,6 +697,9 @@ fn compare(op: int32, a: Desc, b: Desc) -> int32 {
 fn side_note(r: Run*, st: Step*, a: Desc, b: Desc) -> string {
   var left: string = operand_text(r->fx->prog, r->f, st->a, st->ka);
   var right: string = operand_text(r->fx->prog, r->f, st->b, st->kb);
+  if (st->a == IMM && (st->b == NONE || st->b == IMM)) {
+    return "";
+  }
   if (st->b == NONE || st->b == IMM) {
     return "{left} is {desc_text(a)}";
   }
@@ -762,7 +766,12 @@ fn run_arithmetic(r: Run*, s: State*, i: int32) {
     var a: Desc = number(r, s, i, st->a, st->ka);
     var b: Desc = if (st->b == NONE) { d_const(0) } else { number(r, s, i, st->b, st->kb) };
     var fix: string = "write wrap or clamp here, or bound the inputs with a where line";
-    fault(r, i, "this can pass 63 bits: {side_note(r, st, a, b)}", fix);
+    var sides: string = side_note(r, st, a, b);
+    var what: string = "this passes 63 bits";
+    if (sides.length > 0) {
+      what = "this can pass 63 bits: {sides}";
+    }
+    fault(r, i, what, fix);
   }
   s->src[st->dst] = if (st->a >= 0) { s->ver[st->a] } else { 0 };
   if (st->op == OP_WRAP || st->op == OP_CLAMP) {
@@ -1635,7 +1644,8 @@ fn analyse(
     }
     var seen: AVal = inst->hull.data[slot];
     var both: bool = seen.kind == inst->given.data[i].kind && seen.kind != V_ANY;
-    inst->hull.data[slot] = if (both) { join_val(seen, inst->given.data[i]) } else { inst->given.data[i] };
+    var given: AVal = inst->given.data[i];
+    inst->hull.data[slot] = if (both) { join_val(seen, given) } else { given };
   }
   state_free(&s);
   inst->busy = false;
