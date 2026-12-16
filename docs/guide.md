@@ -1092,7 +1092,7 @@ sign checked with 13 calls
 answer not tried, it has no parameters
 same not tried, the parameter 'x' is any
 coverage.as:3:9: no call reached this when arm
-checked 1 functions and 0 checks with 14 calls
+checked 1 function and 0 checks with 14 calls
 ```
 
 - `sign checked with 13 calls` says the check pass called `sign` 13 times. The body writes 0, 7,

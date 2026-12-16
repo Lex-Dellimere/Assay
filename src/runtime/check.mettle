@@ -977,12 +977,16 @@ fn untried_reason(ck: Checker*, f: Value) -> string {
   return "a parameter has no small values";
 }
 
+fn count_of(n: int32, one: string, many: string) -> string {
+  return if (n == 1) { "1 {one}" } else { "{n} {many}" };
+}
+
 fn function_line(ck: Checker*, i: int32, got: int32, calls: int32) -> string {
   var p: Program* = ck->vm->prog;
   var slot: int32 = p->checked.data[i].slot;
   var name: string = p->names.text(p->global_names.data[slot]);
   if (got == TRY_RAN) {
-    return "{name} checked with {calls} calls";
+    return "{name} checked with {count_of(calls, "call", "calls")}";
   }
   if (got == TRY_STOPPED) {
     return "{name} set aside, it needs the world outside the program";
@@ -1092,7 +1096,9 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
     var unit: int32 = vm->prog->protos.data[proto].unit;
     list_functions(&ck, from, unit, &outcomes);
     list_arms(&ck, from, unit, &outcomes);
-    println("checked {ck.functions} functions and {ck.claims} checks with {ck.calls} calls");
+    var fns: string = count_of(ck.functions, "function", "functions");
+    var claims: string = count_of(ck.claims, "check", "checks");
+    println("checked {fns} and {claims} with {count_of(ck.calls, "call", "calls")}");
   }
   outcomes.release();
   vm->native = native;

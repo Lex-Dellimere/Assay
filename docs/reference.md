@@ -543,7 +543,7 @@ answer not tried, it has no parameters
 same not tried, the parameter 'x' is any
 load set aside, it needs the world outside the program
 coverage.as:7:9: no call reached this when arm
-checked 1 functions and 0 checks with 11 calls
+checked 1 function and 0 checks with 11 calls
 ```
 
 `check` states a fact about the program. It stands at the top level and is skipped when the
