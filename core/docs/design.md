@@ -18,6 +18,33 @@ the Mettle, so each use is straight code with no search when it runs.
 A file can also hold definitions, tables, loops and `print`, and can run alone. The tests use
 that to run a description in the interpreter and to compare it with the build.
 
+## What Mettle does alone
+
+`examples/in_mettle/wire.mettle` is one Mettle file with no Assay in it. A generator of 40
+lines, written in Mettle with `@generate`, reads a struct whose field types state their
+widths and takes a rule as an argument of its decorator. It writes the fit test, the declared
+type for bytes that passed it and a reader for each field. The program prints what the module
+Assay writes for the same header prints, and its fit test refuses a byte that breaks the
+rule. `mbuild test` runs it.
+
+So the part of Assay that a Mettle program uses can be a Mettle package of generators. Mettle's
+own aims refuse a second language where Mettle can do the work (section 4 of its ideology
+page). Assay as a language with its own compiler has no use that Mettle lacks.
+
+What this folder still gives such a package:
+
+- The shape Mettle accepts and enforces: `type T = uint8[] where fits(value)`, readers that
+  take the address of the typed slice, bytes joined with `*` and `+`.
+- The way to solve a length field from the sizes given, and to fold two rules on one byte
+  into one range test.
+- The comparison with `std/http2`, with its instruction counts.
+- The two prior work searches.
+
+The module Assay writes is also unfinished. A fuzzer that was stopped before it was reviewed
+(`notes/fuzz_wire.py`, outside git) kept 11 layouts whose module Mettle refuses to build.
+Mettle could not prove the declared type of a field wider than 32 bits, and of some fields
+with a lower bound from a rule. None of the 11 is fixed.
+
 ## One description for the wire and for every value
 
 A description is a set of whole numbers: a range, and the bits that are known. A layout field

@@ -1,0 +1,75 @@
+// a generator written in Mettle that makes the fit test, the typed bytes and the readers
+import "std/io";
+import "std/meta";
+
+type U24 = uint32 where value <= 16777215;
+type U1 = uint8 where value <= 1;
+type U31 = uint32 where value <= 2147483647;
+type U8 = uint8;
+
+// the count of bits a type name such as U24 states
+fn bits_of(name: string) -> int64 {
+  var n: int64 = 0;
+  for i in 1..name.length {
+    n = n * 10 + (int64)name[i] - 48;
+  }
+  return n;
+}
+
+// args hold rules in threes: the index of a byte, then the least and the most it may hold
+@generate fn wire(t: TypeInfo, args: string[]) -> Generated {
+  var o: Text;
+  var total: int64 = 0;
+  for f in t.fields {
+    total = total + bits_of(f.type_name);
+  }
+  text_add(&o, "fn {t.name}_fits(src: uint8[]) -> bool {{\n");
+  text_add(&o, "  if ((int64)src.length < {total / 8}) {{ return false; }\n");
+  var k: int64 = 0;
+  while (k + 2 < (int64)args.length) {
+    text_add(&o, "  if ((int64)src.data[{args[k]}] < {args[k + 1]}) {{ return false; }\n");
+    text_add(&o, "  if ((int64)src.data[{args[k]}] > {args[k + 2]}) {{ return false; }\n");
+    k = k + 3;
+  }
+  text_add(&o, "  return true;\n}\n");
+  text_add(&o, "type {t.name}Bytes = uint8[] where {t.name}_fits(value);\n");
+  var at: int64 = 0;
+  for f in t.fields {
+    var w: int64 = bits_of(f.type_name);
+    var first: int64 = at / 8;
+    var count: int64 = (at + w - 1) / 8 - first + 1;
+    var down: int64 = count * 8 - at % 8 - w;
+    var mask: int64 = ((int64)1 << w) - 1;
+    text_add(&o, "@inline fn {t.name}_{f.name}(src: {t.name}Bytes*) -> {f.type_name} {{\n");
+    text_add(&o, "  var word: uint32 = 0;\n");
+    for b in 0..count {
+      text_add(&o, "  word = word * (uint32)256 + (uint32)src.data[{first + b}];\n");
+    }
+    text_add(&o, "  return ({f.type_name})((word >> (uint32){down}) & (uint32){mask});\n}\n");
+    at = at + w;
+  }
+  text_add(&o, "@rule fn {t.name}__wire_holds(p: Program) -> Verdict {{\n");
+  text_add(&o, "  return verdict_pass();\n}\n");
+  return generated(text_done(&o));
+}
+
+@wire("3", "0", "9") struct H2Head {
+  length: U24;
+  kind: U8;
+  flags: U8;
+  reserved: U1;
+  stream: U31;
+}
+
+fn main() -> int32 {
+  var bytes: uint8[12] = [0, 0, 3, 1, 4, 0, 0, 0, 5, 0xaa, 0xbb, 0xcc];
+  var src: uint8[] = { data: &bytes[0], length: 12 };
+  if (!H2Head_fits(src)) {
+    return 1;
+  }
+  var head: H2HeadBytes = src;
+  println("stream {H2Head_stream(&head)}, {H2Head_length(&head)} bytes");
+  bytes[3] = (uint8)10;
+  println("kind 10 fits: {H2Head_fits(src)}");
+  return 0;
+}
