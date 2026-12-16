@@ -24,7 +24,9 @@ check len(examples("text")) == 0
 check examples("a\n```assay\nlet x = 1\n```\nb")[0] == ["let x = 1\n", nil]
 check examples("```assay\nprint(1)\n```\n\n```output\n1\n```\n")[0][1] == "1\n"
 
-let pages = ["README.md", "docs/reference.md", "docs/guide.md", "docs/embedding.md"]
+let pages = [
+    "README.md", "docs/overview.md", "docs/reference.md", "docs/guide.md", "docs/embedding.md"
+]
 for name in fs.list("docs/lib") { pages.push("docs/lib/" + name) }
 
 fs.make_dir(folder)

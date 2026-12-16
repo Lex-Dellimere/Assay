@@ -102,6 +102,7 @@ than Node in six. [docs/benchmarks.md](docs/benchmarks.md) has every program and
 
 ## Documentation
 
+- [Types and semantics](docs/overview.md)
 - [Guide](docs/guide.md)
 - [Language reference](docs/reference.md)
 - [Library](docs/lib/README.md)
