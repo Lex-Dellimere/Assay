@@ -98,9 +98,21 @@ export fn assay_call(a: Assay*, name: string, args: Value*, argc: int32) -> bool
   return false;
 }
 
-export fn assay_result(a: Assay*) -> Value = a->vm->result;
+export fn assay_result(a: Assay*) -> Value {
+  a->vm->held.push(a->vm->result);
+  return a->vm->result;
+}
 
-export fn assay_text(a: Assay*, text: string) -> Value = str_new_text(&a->vm->heap, text);
+export fn assay_text(a: Assay*, text: string) -> Value {
+  var v: Value = str_new_text(&a->vm->heap, text);
+  a->vm->held.push(v);
+  return v;
+}
+
+// lets the collector free every value that assay_result and assay_text gave the host
+export fn assay_release(a: Assay*) {
+  a->vm->held.len = 0;
+}
 
 // the text of a string value that stays valid until the next call into assay
 export fn assay_view(a: Assay*, v: Value) -> string = str_view(&a->vm->heap, v);

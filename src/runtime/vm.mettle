@@ -82,6 +82,7 @@ export struct Vm {
   bail_frames: int32;
   result: Value;
   kept: Value;
+  held: Vec<Value>;
   native: bool;
 }
 
@@ -357,6 +358,9 @@ fn mark_roots(vm: Vm*, top: int32) {
   mark_value(h, vm->error);
   mark_value(h, vm->result);
   mark_value(h, vm->kept);
+  for i in 0..vm->held.len {
+    mark_value(h, vm->held.data[i]);
+  }
   trace_all(h, &vm->prog->shapes);
 }
 

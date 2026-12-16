@@ -21,8 +21,14 @@ a `NativeCall*`, reads its arguments with `str_arg`, `num_arg` and the other rea
   that a loaded piece defines at its top level.
 - `assay_result(a: Assay*) -> Value` gives the value of the last call.
 - `assay_text(a: Assay*, text: string) -> Value` makes a string value to pass as an argument.
+- `assay_release(a: Assay*)` lets the machine free every value that `assay_result` and
+  `assay_text` gave out. The host must not use those values after it.
 - `assay_view(a: Assay*, v: Value) -> string` gives the text of a string value. It stays valid
   until the next load or call.
+
+A value from `assay_result` or `assay_text` stays valid across later loads and calls until the
+host calls `assay_release`, so a host that makes many values releases them once it is done.
+[examples/hold.mettle](../examples/hold.mettle) keeps 2000 values across a call that collects.
 
 `v_num`, `as_num`, `v_bool`, `is_str` and the other value functions come from
 `assay/runtime/value`. A failed load or call prints its error with its place to stderr.

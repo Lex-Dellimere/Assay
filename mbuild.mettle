@@ -130,6 +130,7 @@ fn cli_tests() {
   cli("missing_file", "assay tests/none.as", "2", "cannot read tests/none.as");
   cli("version", "assay -v", "0", "assay 0.4.0");
   cli("host", "host", "0", "area 42.0\nhello world!");
+  cli("hold", "hold", "0", "wrong 0");
   cli("prompt", "sh -c 'printf \"let x = 20\\nx + 1\\n\" | {piped} -i'", "0", "21");
   cli("docs", "sh -c '{piped} tests/docs.as {piped}'", "0", "examples ran");
   cli("native", "sh -c '{piped} tests/native.as {piped}'", "0", "files ran the same both ways");
@@ -164,6 +165,7 @@ fn project() {
   mb_import_root("src");
   mb_bin("assay", "src/main.mettle");
   mb_bin("host", "examples/host.mettle");
+  mb_bin("hold", "examples/hold.mettle");
   mb_profile("release");
   mb_set("crash-report", "false");
   mb_test_set("*", "matrix", "debug, release");
