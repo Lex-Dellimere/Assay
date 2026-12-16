@@ -1,4 +1,4 @@
-// The sys module: facts about the machine and the process.
+// the sys module over std process and std fs, and the proc files of the kernel
 import "std/conv";
 import "std/fs";
 import "std/mem";
@@ -13,7 +13,6 @@ import "sys";
 import "sysnum_x86_64" if x86_64;
 import "sysnum_aarch64" if aarch64;
 
-// Reads a small file. A true result means `out` is a block that the caller frees.
 fn slurp(path: string, out: string*) -> bool {
   match (read_file(path)) {
     case Ok(text): {
@@ -26,6 +25,14 @@ fn slurp(path: string, out: string*) -> bool {
   }
 }
 
+fn charge(c: NativeCall*, text: string) -> bool {
+  if (spend(c, text.length)) {
+    return true;
+  }
+  free(text.chars);
+  return false;
+}
+
 @noinline fn unreadable(c: NativeCall*, path: string) -> bool {
   return refuse(c, "io", "cannot read {path}");
 }
@@ -34,6 +41,9 @@ fn give_file(c: NativeCall*, path: string) -> bool {
   var text = "";
   if (!slurp(path, &text)) {
     return unreadable(c, path);
+  }
+  if (!charge(c, text)) {
+    return false;
   }
   c->out = str_new_text(c->heap, str_trim(text));
   free(text.chars);
@@ -64,6 +74,9 @@ fn mach_cpus(c: NativeCall*) -> bool {
   if (!slurp("/proc/cpuinfo", &text)) {
     return unreadable(c, "/proc/cpuinfo");
   }
+  if (!charge(c, text)) {
+    return false;
+  }
   var count = 0;
   var line = true;
   for i in 0..text.length {
@@ -77,7 +90,6 @@ fn mach_cpus(c: NativeCall*) -> bool {
   return true;
 }
 
-// The number that follows `key` in meminfo text, in kilobytes, or -1.
 fn field_kb(text: string, key: string) -> int64 {
   var at: int64 = 0;
   var line = true;
@@ -107,6 +119,9 @@ fn mach_memory(c: NativeCall*) -> bool {
   if (!slurp("/proc/meminfo", &text)) {
     return unreadable(c, "/proc/meminfo");
   }
+  if (!charge(c, text)) {
+    return false;
+  }
   var total: int64 = field_kb(text, "MemTotal:");
   var free_kb: int64 = field_kb(text, "MemAvailable:");
   if (free_kb < 0) {
@@ -122,11 +137,13 @@ fn mach_memory(c: NativeCall*) -> bool {
   return true;
 }
 
-// The first `count` numbers of a file of space separated words, as an array.
 fn numbers_of(c: NativeCall*, path: string, count: int32) -> bool {
   var text = "";
   if (!slurp(path, &text)) {
     return unreadable(c, path);
+  }
+  if (!charge(c, text)) {
+    return false;
   }
   var out: int32 = new_array(c->heap, count);
   var start: int64 = 0;
@@ -156,7 +173,6 @@ fn mach_uptime(c: NativeCall*) -> bool {
 
 fn mach_load(c: NativeCall*) -> bool = numbers_of(c, "/proc/loadavg", 3);
 
-// The name of a user id in the text of /etc/passwd, or "".
 fn passwd_name(text: string, uid: int64) -> string {
   var start: int64 = 0;
   for i in 0..text.length + 1 {
@@ -185,6 +201,9 @@ fn mach_user(c: NativeCall*) -> bool {
   var uid: int64 = syscall(SYS_GETEUID);
   var text = "";
   if (slurp("/etc/passwd", &text)) {
+    if (!charge(c, text)) {
+      return false;
+    }
     var name: string = passwd_name(text, uid);
     c->out = str_new_text(c->heap, if (name.length > 0) { name } else { "{uid}" });
     free(text.chars);
