@@ -32,15 +32,23 @@ prints the same. The test `same_as_mettle` checks this.
 
 The checker follows Mettle's integer rules.
 
-- An integer literal with no other type near it is `int32`.
-- Arithmetic on types narrower than 32 bits runs as `int32`. A result stores back into its own
-  narrow type, so `u = u + 10` works on a `uint8`.
+- An unmarked number is `int32`, or `int64` when it does not fit.
+- Two values of one type give that type, so `int8 + int8` wraps at 8 bits.
+- Two widths give the wider type, so `uint8 + 1` is `int32`.
+- `char` arithmetic is `int32`.
+- A shift keeps the type of its left side and masks the count to that width, so an `int8`
+  shifted by 9 shifts by 1.
+- A result stores back into the type of its operands, so `u = u + 10` works on a `uint8`.
 - A narrower value widens into a wider type on its own. An unsigned value widens into a wider
   signed type. A signed value never widens into an unsigned one.
-- Mixing signed and unsigned of one width needs a cast.
+- Mixing signed and unsigned of one width takes the left side's type when one side is a number,
+  and needs a cast otherwise.
 - A `char` passes where `uint8` is expected, because Mettle reports `char` parameters and fields
   of host code as `uint8`.
-- `{` in a string is written `{{`.
+- `{` in a string is written `{{`, and `--` and `++` are refused as Mettle refuses them.
+
+`tests/fuzz.py` writes random integer programs and checks that Assay prints what Mettle prints for
+each. 210 programs agreed after the rules above.
 
 Mettle refuses a division unless it can prove the divisor is not zero. A script may divide by any
 value, and a zero divisor fails that call.

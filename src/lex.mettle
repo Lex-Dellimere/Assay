@@ -208,6 +208,9 @@ fn character(src: string, i: int64, t: AssayTok*, x: AssayLexed*) -> int64 {
 fn punct(src: string, i: int64, t: AssayTok*) -> int64 {
   var c: char = src[i];
   var d: char = if (i + 1 < src.length) { src[i + 1] } else { '\0' };
+  if ((c == '-' || c == '+') && d == c) {
+    return -1;
+  }
   if (c == '.' && d == '.') { t.kind = T_DOTS; return i + 2; }
   if (c == '-' && d == '>') { t.kind = T_ARROW; return i + 2; }
   if (c == '=' && d == '=') { t.kind = T_EQ; return i + 2; }
@@ -298,6 +301,10 @@ export fn lex(src: string, x: AssayLexed*) -> bool {
     } else {
       j = punct(src, i, &t);
       if (j < 0) {
+        var two: bool = i + 1 < src.length && (c == '-' || c == '+') && src[i + 1] == c;
+        if (two) {
+          return fail(x, t.line, t.col, "Mettle has no {c}{c}; put the sign in parentheses");
+        }
         return fail(x, t.line, t.col, "a character no token starts with");
       }
     }

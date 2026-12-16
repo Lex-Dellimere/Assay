@@ -179,6 +179,12 @@ fn exec(m: Assay*, entry: int32, base: int64) -> bool {
       case OP_SHL32: { f[i.a] = f[i.b] << (f[i.c] & 31); }
       case OP_SHR32: { f[i.a] = f[i.b] >> (f[i.c] & 31); }
       case OP_SHRU32: { f[i.a] = (int64)((uint64)f[i.b] >> (uint64)(f[i.c] & 31)); }
+      case OP_SHL8: { f[i.a] = f[i.b] << (f[i.c] & 7); }
+      case OP_SHL16: { f[i.a] = f[i.b] << (f[i.c] & 15); }
+      case OP_SHR8: { f[i.a] = f[i.b] >> (f[i.c] & 7); }
+      case OP_SHR16: { f[i.a] = f[i.b] >> (f[i.c] & 15); }
+      case OP_SHRU8: { f[i.a] = (int64)((uint64)f[i.b] >> (uint64)(f[i.c] & 7)); }
+      case OP_SHRU16: { f[i.a] = (int64)((uint64)f[i.b] >> (uint64)(f[i.c] & 15)); }
       case OP_ADDI: { f[i.a] = f[i.b] + (int64)i.c; }
       case OP_NEG: { f[i.a] = 0 - f[i.b]; }
       case OP_BNOT: { f[i.a] = ~f[i.b]; }

@@ -93,6 +93,12 @@ export const OP_JLTI: int32 = 89;
 export const OP_JLEI: int32 = 90;
 export const OP_JGTI: int32 = 91;
 export const OP_JGEI: int32 = 92;
+export const OP_SHL8: int32 = 93;
+export const OP_SHL16: int32 = 94;
+export const OP_SHR8: int32 = 95;
+export const OP_SHR16: int32 = 96;
+export const OP_SHRU8: int32 = 97;
+export const OP_SHRU16: int32 = 98;
 
 export struct AssayIns {
   op: int32;

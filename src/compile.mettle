@@ -436,10 +436,7 @@ fn widens(from: int32, to: int32) -> bool {
   return is_signed(to) || !is_signed(from);
 }
 
-// integers narrower than 32 bits compute as int32
-fn promote(t: int32) -> int32 {
-  return if (is_int(t) && bits(t) < 32) { TY_I32 } else { t };
-}
+
 
 // evaluates a node of a known type into dst
 fn gen_to(c: AssayComp*, n: int32, ty: int32, dst: int32) -> bool {
@@ -842,6 +839,14 @@ fn pair(c: AssayComp*, n: AssayNode, arith: bool, imm: bool) -> AssaySides {
   return pair_of(c, n, l, r, arith, imm);
 }
 
+// the type an unmarked number has on its own, as in Mettle
+fn number_type(v: AssayVal) -> int32 {
+  if (v.big) {
+    return TY_U64;
+  }
+  return if (fits(v.num, TY_I32)) { TY_I32 } else { TY_I64 };
+}
+
 // with imm a right side that is a number fitting int32 stays in p.num for an immediate form
 fn pair_of(
   c: AssayComp*,
@@ -857,30 +862,19 @@ fn pair_of(
   var shift: bool = n.num == (int64)T_SHL || n.num == (int64)T_SHR;
   var ls: int32 = l.src;
   var rs: int32 = r.src;
-  if (is_int(l.ty) || l.ty == TY_LIT) {
-    l.ty = promote(l.ty);
-  }
-  if (is_int(r.ty) || r.ty == TY_LIT) {
-    r.ty = promote(r.ty);
-  }
-  if (l.ty == TY_LIT && r.ty != TY_LIT && !shift) {
-    if (!settle(c, &l, r.ty, n.tok)) {
-      return p;
-    }
-    ls = rs;
-  }
-  if (r.ty == TY_LIT && l.ty != TY_LIT) {
-    if (!settle(c, &r, if (shift) { TY_I64 } else { l.ty }, n.tok)) {
-      return p;
-    }
-    rs = ls;
-  }
   if (l.ty == TY_LIT) {
-    settle(c, &l, TY_I32, n.tok);
-    if (r.ty == TY_LIT) {
-      settle(c, &r, TY_I32, n.tok);
-    }
-    ls = TY_I32;
+    ls = rs;
+    settle(c, &l, number_type(l), n.tok);
+  }
+  if (r.ty == TY_LIT) {
+    rs = ls;
+    settle(c, &r, number_type(r), n.tok);
+  }
+  if (arith && l.ty == TY_CHAR) {
+    l.ty = TY_I32;
+  }
+  if (arith && r.ty == TY_CHAR) {
+    r.ty = TY_I32;
   }
   if (c.failed) {
     return p;
@@ -898,6 +892,8 @@ fn pair_of(
       r.ty = l.ty;
     } else if (is_int(l.ty) && is_int(r.ty) && bits(l.ty) != bits(r.ty)) {
       ty = if (bits(l.ty) > bits(r.ty)) { l.ty } else { r.ty };
+    } else if (is_int(l.ty) && is_int(r.ty) && (l.lit || r.lit)) {
+      ty = l.ty;
     } else {
       fail(c, n.tok, "the two sides are {both}; cast one to the other");
       return p;
@@ -982,19 +978,19 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
     case T_AMP: OP_AND,
     case T_PIPE: OP_OR,
     case T_CARET: OP_XOR,
-    case T_SHL: if (small) { OP_SHL32 } else { OP_SHL },
+    case T_SHL: shift_op(OP_SHL8, OP_SHL16, OP_SHL32, OP_SHL, bits(ty)),
     default: 0,
   };
   if (op == T_SHR) {
     code = if (u) {
-      if (small) { OP_SHRU32 } else { OP_SHRU }
+      shift_op(OP_SHRU8, OP_SHRU16, OP_SHRU32, OP_SHRU, bits(ty))
     } else {
-      if (small) { OP_SHR32 } else { OP_SHR }
+      shift_op(OP_SHR8, OP_SHR16, OP_SHR32, OP_SHR, bits(ty))
     };
   }
   var dst: int32 = dest(c, want, 1);
   if (p.k) {
-    var mask: int64 = if (small) { 31 } else { 63 };
+    var mask: int64 = (int64)bits(ty) - 1;
     var k: int64 = p.num;
     var icode: int32 = switch (op) {
       case T_PLUS: OP_ADDI,
@@ -1019,6 +1015,7 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
   var keeps: bool = code == OP_AND || code == OP_OR || code == OP_XOR || code == OP_ANDI;
   keeps = keeps || code == OP_ORI || code == OP_XORI || code == OP_REM || code == OP_REMU;
   keeps = keeps || code == OP_SHR || code == OP_SHRU || code == OP_SHR32 || code == OP_SHRU32;
+  keeps = keeps || code == OP_SHR8 || code == OP_SHRU8 || code == OP_SHR16 || code == OP_SHRU16;
   keeps = keeps || code == OP_SHRI || code == OP_SHRUI;
   if (!keeps) {
     narrow(c, ty, dst);
@@ -1026,6 +1023,15 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
   var out: AssayVal = held(ty, dst);
   out.src = p.src;
   return out;
+}
+
+fn shift_op(a: int32, b: int32, c: int32, d: int32, width: int32) -> int32 {
+  return switch (width) {
+    case 8: a,
+    case 16: b,
+    case 32: c,
+    default: d,
+  };
 }
 
 fn gen_logic(c: AssayComp*, n: int32, want: int32) -> AssayVal {
@@ -1063,7 +1069,7 @@ fn gen_unary(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
     r.big = v.big && op == T_TILDE;
     return r;
   }
-  var ty: int32 = promote(v.ty);
+  var ty: int32 = if (v.ty == TY_CHAR) { TY_I32 } else { v.ty };
   if (!is_int(ty)) {
     fail(c, n.tok, "{type_text(v.ty, c.host)} has no sign or bits to flip");
     return bad();

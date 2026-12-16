@@ -30,5 +30,14 @@ fn test(p: Pair*) -> int64 {
   say_char((char)(c + 1));
   say_int((int64)~0b1010);
   say_int((int64)(int8)300);
+  var x8: int8 = 100;
+  say_int((int64)(x8 + x8));
+  say_int((int64)(x8 * 2));
+  say_int((int64)(x8 << 3));
+  var y16: uint16 = 3;
+  say_int((int64)(y16 << 15));
+  say_int((int64)(-x8));
+  var u32: uint32 = 3;
+  say_int((int64)(u32 + 1));
   return a * 100 + 5;
 }
