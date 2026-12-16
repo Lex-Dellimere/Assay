@@ -128,14 +128,27 @@ fn close(p: Parser*, id: int32) {
   }
 }
 
+// one value of a call, which is name: value when a layout packs its fields
+fn arg(p: Parser*) -> int32 {
+  if (kind(p) != T_NAME || ahead(p, 1) != T_COLON) {
+    return expr(p);
+  }
+  var id: int32 = make(p, N_NAMED, cur(p));
+  node(p, id)->name = name_here(p, "");
+  advance(p);
+  node(p, id)->a = expr(p);
+  close(p, id);
+  return id;
+}
+
 fn args(p: Parser*, owner: int32) {
   var last: int32 = -1;
   if (take(p, T_RPAREN)) {
     return;
   }
-  append(p, owner, &last, expr(p));
+  append(p, owner, &last, arg(p));
   while (take(p, T_COMMA)) {
-    append(p, owner, &last, expr(p));
+    append(p, owner, &last, arg(p));
   }
   expect(p, T_RPAREN, "expected ')' to close this call");
 }
@@ -215,6 +228,14 @@ fn postfix(p: Parser*) -> int32 {
       node(p, id)->name = name_here(p, "expected a field name after '.'");
       close(p, id);
       left = id;
+      if (take(p, T_LPAREN)) {
+        var pick: int32 = make_from(p, N_PICK, left);
+        node(p, pick)->a = left;
+        node(p, pick)->b = expr(p);
+        expect(p, T_RPAREN, "expected ')' after the number the field is read from");
+        close(p, pick);
+        left = pick;
+      }
     } else if (kind(p) == K_BYTES) {
       advance(p);
       var eight: int32 = make(p, N_NUM, t);

@@ -48,13 +48,14 @@ export const OP_ROWS: int32 = 43;
 export const OP_ROW: int32 = 44;
 export const OP_NEED: int32 = 45;
 export const OP_DONE: int32 = 46;
-export const OP_LAST: int32 = 46;
+export const OP_MUST: int32 = 47;
+export const OP_LAST: int32 = 47;
 
-const NAMES: string[47] = [
+const NAMES: string[48] = [
   "", "const", "copy", "add", "sub", "mul", "div", "mod", "and", "or", "xor", "shl", "shr",
   "neg", "not", "wrap", "clamp", "eq", "ne", "lt", "le", "gt", "ge", "lnot", "if", "else",
   "end", "for", "each", "repeat", "next", "ret", "call", "check", "print", "len", "lit",
-  "take", "slice", "miss", "where", "truth", "in", "rows", "row", "need", "done"
+  "take", "slice", "miss", "where", "truth", "in", "rows", "row", "need", "done", "must"
 ];
 
 export fn op_name(op: int32) -> string {

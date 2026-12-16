@@ -199,6 +199,34 @@ The row fits when the bits are long enough for every field, every rule holds and
 below 0. Inside the row `p.FIELD` reads a field. There is no other way to index bits, so a
 read cannot leave its bits.
 
+## A layout in one number
+
+A layout whose fields are numbers with no unit and no rule, 62 bits at most in all, also
+describes one number. `LAYOUT.field(number)` reads a field out of a number, and
+`LAYOUT(field: value, ...)` makes the number from its fields. Each value must be known to fit
+its field.
+
+```assay
+layout counts big
+    a 8
+    b 8
+    c 8
+    d 8
+
+add4(x, y) =
+    where x >= 0 and x <= 0xffffffff and x & 0x80808080 = 0
+    where y >= 0 and y <= 0xffffffff and y & 0x80808080 = 0
+    counts(
+        a: counts.a(x) + counts.a(y),
+        b: counts.b(x) + counts.b(y),
+        c: counts.c(x) + counts.c(y),
+        d: counts.d(x) + counts.d(y))
+```
+
+When every field is the same operator (`+`, `&`, `|` or `^`) on that field of the same two
+numbers, the build uses one operation on the whole numbers. The `where` lines above keep each
+count at most 127, so no sum passes 8 bits, and `add4` is built as `x + y`.
+
 ## check
 
 `check TEST` states a fact. Assay proves it before the run when it can. A check it cannot

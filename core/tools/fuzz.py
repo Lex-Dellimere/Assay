@@ -113,9 +113,14 @@ class Gen:
         self.bits = None
         self.stats = collections.Counter()
         self.p_big = rng.choice([0.1, 0.3, 0.6])
+        self.avoid = rng.random() < 0.6
+        self.bool_names = []
 
     def fresh(self, prefix):
         self.counter += 1
+        if self.avoid:
+            prefix = {'x': 'val', 't': 'tab', 'r': 'sel', 'b': 'nb', 'a': 'acc', 'i': 'idx',
+                      'p': 'piece', 'f': 'flag'}.get(prefix, prefix)
         return '%s%d' % (prefix, self.counter)
 
     def fmt(self):
@@ -170,6 +175,8 @@ class Gen:
         lo = r.choice([0, -lim, -(lim // 2), -(lim // 1000), 1, -1])
         lo = max(-lim, lo)
         hi = r.choice([lim, lim // 2, lim // 1000, 255, 1 << 20, 1])
+        if self.avoid:
+            hi = min(hi, 2 ** 31 - 1)
         hi = min(lim, max(hi, lo))
         a = min(max(iv[0], lo), hi)
         b = min(max(iv[1], lo), hi)
@@ -185,6 +192,8 @@ class Gen:
             return (['wrap', x[0], n], (0, (1 << n) - 1))
         if t < 0.7:
             hi = max(1, min(lim, max(x[1][1], 1) if r.random() < 0.5 else 2 ** r.randint(1, 30)))
+            if self.avoid:
+                hi = min(hi, 2 ** 31 - 1)
             return (['clamp', x[0], lit(0), lit(hi)], (0, min(max(x[1][1], 0), hi)))
         k = r.randint(1, min(40, max(1, lim.bit_length() - 1)))
         mask = (1 << k) - 1
@@ -214,6 +223,8 @@ class Gen:
     def gen_shift(self, scope, kmax, depth):
         r = self.rng
         kmax = max(0, min(kmax, 62))
+        if self.avoid:
+            kmax = min(kmax, 31)
         t = r.random()
         if t < 0.4 or kmax == 0:
             v = r.randint(0, kmax) if r.random() < 0.7 else r.choice([0, kmax])
@@ -248,7 +259,7 @@ class Gen:
                     m = max(1, mag(a))
                 kmax = (lim // m).bit_length() - 1
             else:
-                kmax = 62
+                kmax = 31 if self.avoid else 62
             b = self.gen_shift(scope, kmax, depth)
         for _ in range(8):
             iv = ivop(op, a[1], b[1])
@@ -313,6 +324,8 @@ class Gen:
             x = self.expr(scope, depth - 1, lim)
             lo = r.choice([0, 0, 1, -1, -5, 10, -100, 255, -(2 ** 20)])
             hi = lo + r.choice([0, 1, 5, 100, 255, 65535, 2 ** 24, 2 ** 40])
+            if self.avoid:
+                hi = min(hi, 2 ** 31 - 1)
             hi = min(hi, lim)
             lo = max(lo, -lim)
             lo = min(lo, hi)
@@ -328,6 +341,9 @@ class Gen:
     def test(self, scope, depth):
         r = self.rng
         t = r.random()
+        if self.bool_names and r.random() < 0.15:
+            e = ['name', r.choice(self.bool_names)]
+            return ['not', e] if r.random() < 0.3 else e
         if depth <= 0 or t < 0.55:
             a = self.expr(scope, 2, self.lim)
             if r.random() < 0.3:
@@ -353,6 +369,8 @@ class Gen:
         r = self.rng
         lo, hi = iv
         heads = []
+        if hi < lo:
+            return [['other']]
         size = hi - lo + 1
         if size <= 14 and r.random() < 0.75:
             i = lo
@@ -455,7 +473,7 @@ class Gen:
             heads = []
             for _ in range(r.randint(1, 3)):
                 heads.append(['test', self.test(scope, 2)])
-            if r.random() < 0.15:
+            if r.random() < 0.05:
                 t0 = self.test(scope, 1)
                 heads = [['test', t0], ['test', ['not', t0]]]
             else:
@@ -589,6 +607,8 @@ class Gen:
             else:
                 lo = r.choice([0, -100, 5, -1, -2 ** 20])
                 hi = lo + r.choice([0, 1, 255, 1000, 2 ** 20, 2 ** 40])
+                if self.avoid:
+                    hi = min(hi, 2 ** 31 - 1)
                 hi = min(hi, self.lim)
                 c['lo'] = lo
                 c['hi'] = hi
@@ -820,11 +840,17 @@ class Gen:
         self.rets = []
         can = set()
         for p in params:
-            if scope.get(p) and r.random() < 0.08:
+            if scope.get(p) and not self.avoid and r.random() < 0.08:
                 can.add(p)
         body = []
         ctx = {'loops': 0, 'mult': 1}
+        self.bool_names = []
         for _ in range(r.choice([1, 2, 2, 3, 3, 4, 5, 6])):
+            if r.random() < 0.12:
+                n = self.fresh('f')
+                body.append(['bind', n, self.test(scope, 2)])
+                self.bool_names.append(n)
+                continue
             body += self.stmt(scope, can, 3, ctx)
         if self.bits and not any(s[0] == 'bits' for s in body) and r.random() < 0.7:
             body += self.loop_forced_bits(scope, can, ctx)

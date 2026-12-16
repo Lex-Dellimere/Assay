@@ -58,6 +58,7 @@ fn errors() {
   failure("each_whole", "the length of 'data' is not known to be a multiple of 24 bits");
   failure("field_twice", "the layout already has a field named 'a'");
   failure("keyword_name", "'bytes' is a word of the language");
+  failure("lane_carry", "this value is not known to fit the 8 bits of its field");
   failure("loop_grows", "loop_grows.as:5:13: error: this can pass 63 bits");
   failure("mod_any", "mod takes a number at least 0 on the left");
   failure("no_layout_row", "this table has no row for some values");
@@ -95,12 +96,14 @@ fn project() {
   all("crc");
   all("sum");
   all("ipv4");
+  all("lanes");
   errors();
   proved("crc", "mettle proved 13 facts");
   proved("sum", "mettle proved 13 facts");
   proved("tables", "mettle proved 4 facts");
-  proved("ipv4", "mettle proved 23 facts");
-  proved("layouts", "mettle proved 34 facts");
+  proved("ipv4", "mettle proved 25 facts");
+  proved("layouts", "mettle proved 39 facts");
+  proved("lanes", "mettle proved 77 facts");
   var built = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
   mb_test_cmd("embed", "sh -c 'sh examples/embed/run.sh {built}'");
   mb_test_set("embed", "expect-output", "hops left: 64");

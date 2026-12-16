@@ -32,6 +32,8 @@ export const N_WRAP: int32 = 37;
 export const N_CLAMP: int32 = 38;
 export const N_CALL: int32 = 39;
 export const N_FIELD: int32 = 40;
+export const N_NAMED: int32 = 41;
+export const N_PICK: int32 = 42;
 
 // a row whose pattern is a..b has op ROW_RANGE, and otherwise has a of -1
 export const ROW_PLAIN: int32 = 0;

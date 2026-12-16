@@ -474,6 +474,10 @@ export fn run_inst(m: Machine*, id: int32, args: Value*) -> Value {
       if (frame[st->a].n == 0) {
         stop(m, f, i, "this check fails", check_note(m, id, f, i, frame));
       }
+    } else if (op == OP_MUST) {
+      if (frame[st->a].n == 0) {
+        broken(m, f, i, "a value did not fit its field");
+      }
     } else if (op == OP_WHERE) {
       if (frame[st->a].n == 0) {
         stop(m, f, i, "this where line does not hold for the values given", "");

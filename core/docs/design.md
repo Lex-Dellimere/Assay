@@ -93,6 +93,11 @@ Each item below shows in the listing at the step it touches.
 - The place of a field is kept as a constant plus earlier fields, so the end of the IPv4
   payload, `160 + (ihl - 160) + (length - ihl)`, is `length`, and the test that the packet
   is long enough is `length <= len(packet)`.
+- Fields packed in one number are worked on together. When each field of the result is the
+  same operator on that field of the same two numbers, and each result is known to fit its
+  field, the build is one operation on the whole numbers. Four sums of 8 bit counts are built
+  as `x + y`. gcc 14.2 and clang 20.1 keep four masked sums for the same C (see
+  [prior work](prior-work.md), idea 5).
 - A `wrap` or `clamp` of a value already in range is a copy.
 - A value the facts know exactly is written as a constant.
 - A step whose value nothing reads is not built.
@@ -128,9 +133,10 @@ Every claim in this document rests on one of these checks, and each check is in 
   of a fact. Each definition first tests that the values given lie where the analysis took
   them to lie. Each fact of a step is a `prove` line. Each call is preceded by `prove` lines
   for the range and the step of each value it gives, and the range of its result is proven at
-  each `return` of the definition called. Each loop starts with an `invariant` line. Mettle
-  proves 13 facts of `crc.as`, 13 of `sum.as`, 4 of `tables.as`, 23 of `ipv4.as` and 34 of
-  `layouts.as` under `tests/programs`, and these are tests of the suite. A wrong fact is
+  each `return` of the definition called. Each loop starts with an `invariant` line. A test
+  that the fast build drops is a `prove` line here. Mettle proves 13 facts of `crc.as`, 13 of
+  `sum.as`, 4 of `tables.as`, 25 of `ipv4.as`, 39 of `layouts.as` and 77 of `lanes.as` under
+  `tests/programs`, 171 in all, and these are tests of the suite. A wrong fact is
   refused with the value that breaks it: with the bound of one step lowered by 1, Mettle
   answers `prove in step_3 does not hold; it fails at c = 255`. The proof covers ranges and
   the steps of lengths. A `where` line that states more than a range is checked at a call by
@@ -163,6 +169,10 @@ bytes, it tests the `where` line, and it keeps sizes in bits and turns them back
 - Fusing equal tests on adjacent fields comes from DPF (Engler and Kaashoek 1996), and gcc and
   LLVM do it for bit fields. A fixed field beside a range field as one range test was found
   in no work read and in neither compiler tested.
+- Arithmetic on several fields inside one register is Lamport 1975, done by hand, and SWARC
+  (Fisher and Dietz 1998) has it as a language feature with masks. Dropping the masks because
+  the ranges prove that no carry crosses a field was found in no work read and in neither
+  compiler tested.
 - Writing inferred facts for the prover of the target is the certifying compiler of Necula
   and Lee 1998.
 - An error that names the condition that separates failing inputs is Extrapolate (Braquehais
@@ -176,7 +186,6 @@ bytes, it tests the `where` line, and it keeps sizes in bits and turns them back
 - Reactions to a port or a timer, and a deadline checked against the step count.
 - Registers at an address with read and write rules.
 - Writing bits through a layout.
-- Several fields of one word added by one instruction when the ranges allow.
 - `assay prove` for a loop that Assay solved pass by pass and for a name that two nested
   loops both move. Mettle does not prove those from the lines Assay writes today.
 - Numbers of 64 bits without a sign.

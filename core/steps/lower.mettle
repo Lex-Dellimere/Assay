@@ -764,6 +764,166 @@ fn field_access(l: Lower*, id: int32) -> Opnd {
   return field_value(l, bi, fi, id);
 }
 
+fn has_named(l: Lower*, id: int32) -> bool {
+  var first: int32 = nd(l, id)->first;
+  return first >= 0 && nd(l, first)->kind == N_NAMED;
+}
+
+// the bits of a word below a field, when every field is a number of fixed width and no rule
+fn word_shift(l: Lower*, li: int32, fi: int32, id: int32, total: int64*) -> int64 {
+  var lay: Layout* = &l->layouts.data[li];
+  var below: int64 = 0;
+  *total = 0;
+  for i in 0..lay->fields.len {
+    var f: Field = lay->fields.data[i];
+    var plain: bool = f.kind == F_NUM && f.fixed && f.scale == 1 && nd(l, f.node)->op == 0;
+    if (!plain) {
+      err(l, id, "a layout packed in one number has number fields with no unit and no rule");
+      return 0;
+    }
+    *total = *total + f.width;
+    if ((lay->order == BIG) == (i > fi)) {
+      below = below + f.width;
+    }
+  }
+  if (*total > 62) {
+    err(l, id, "a layout packed in one number is at most 62 bits wide");
+  }
+  return below;
+}
+
+// LAYOUT.field(number): the field cut out of a number that holds the whole layout
+fn pick(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var field: Node* = nd(l, n->a);
+  var owner: Node* = nd(l, field->a);
+  var li: int32 = if (owner->kind == N_NAME) { find_layout(l, owner->name) } else { -1 };
+  var fi: int32 = if (li >= 0) { find_field(&l->layouts.data[li], field->name) } else { -1 };
+  if (fi < 0) {
+    err(l, n->a, "write LAYOUT.field(number) to read a field out of a number");
+    return imm(0);
+  }
+  var total: int64 = 0;
+  var shift: int64 = word_shift(l, li, fi, id, &total);
+  var word: Opnd = lower_expr(l, n->b);
+  here(l, id);
+  var moved: Opnd = if (shift > 0) { op2(l, OP_SHR, word, imm(shift)) } else { word };
+  var width: int64 = l->layouts.data[li].fields.data[fi].width;
+  return op2(l, OP_AND, moved, imm(((int64)1 << width) - 1));
+}
+
+fn same_text(l: Lower*, a: int32, b: int32) -> bool {
+  var x: Node* = nd(l, a);
+  var y: Node* = nd(l, b);
+  var one: string = str_slice(source_line(l->ast->src, x->line), (int64)x->col - 1, (int64)x->len);
+  var two: string = str_slice(source_line(l->ast->src, y->line), (int64)y->col - 1, (int64)y->len);
+  return x->line > 0 && one == two;
+}
+
+// the number a pick reads from when it reads field `fi` of layout `li`, or -1
+fn picked_from(l: Lower*, id: int32, li: int32, fi: int32) -> int32 {
+  var n: Node* = nd(l, id);
+  if (n->kind != N_PICK) {
+    return -1;
+  }
+  var field: Node* = nd(l, n->a);
+  var owner: Node* = nd(l, field->a);
+  var same: bool = owner->kind == N_NAME && find_layout(l, owner->name) == li;
+  if (!same || find_field(&l->layouts.data[li], field->name) != fi) {
+    return -1;
+  }
+  return n->b;
+}
+
+fn is_lane_op(op: int32) -> bool {
+  return op == T_PLUS || op == T_AMP || op == T_PIPE || op == T_CARET;
+}
+
+// true when every field is the same operator on that field of the same two numbers
+fn is_lanes(l: Lower*, id: int32, li: int32, x: int32*, y: int32*, op: int32*) -> bool {
+  var arg: int32 = nd(l, id)->first;
+  var first: bool = true;
+  while (arg >= 0) {
+    var fi: int32 = find_field(&l->layouts.data[li], nd(l, arg)->name);
+    var value: Node* = nd(l, nd(l, arg)->a);
+    if (fi < 0 || value->kind != N_BINARY || !is_lane_op(value->op)) {
+      return false;
+    }
+    var left: int32 = picked_from(l, value->a, li, fi);
+    var right: int32 = picked_from(l, value->b, li, fi);
+    if (left < 0 || right < 0) {
+      return false;
+    }
+    if (first) {
+      *x = left;
+      *y = right;
+      *op = value->op;
+    } else if (!same_text(l, left, *x) || !same_text(l, right, *y) || value->op != *op) {
+      return false;
+    }
+    first = false;
+    arg = nd(l, arg)->next;
+  }
+  return !first;
+}
+
+// the test that a value fits its field, which the facts must prove
+fn must_fit(l: Lower*, value: Opnd, width: int64) {
+  var test: Opnd = op2(l, OP_IN, value, imm(0));
+  at(l, l->f->steps.len - 1)->kc = ((int64)1 << width) - 1;
+  var i: int32 = emit(l, OP_MUST);
+  at(l, i)->a = in_a_slot(l, test);
+  at(l, i)->kb = width;
+}
+
+// LAYOUT(field: value, ...): a number that holds every field
+fn pack(l: Lower*, id: int32) -> Opnd {
+  var n: Node* = nd(l, id);
+  var li: int32 = find_layout(l, n->name);
+  var lay: Layout* = &l->layouts.data[li];
+  var count: int32 = 0;
+  var arg: int32 = n->first;
+  while (arg >= 0) {
+    var named_ok: bool = nd(l, arg)->kind == N_NAMED;
+    if (!named_ok || find_field(lay, nd(l, arg)->name) < 0) {
+      err(l, arg, "name each field of the layout once, as in field: value");
+      return imm(0);
+    }
+    count = count + 1;
+    arg = nd(l, arg)->next;
+  }
+  if (count != lay->fields.len) {
+    err(l, id, "this gives {count} fields, and the layout has {lay->fields.len}");
+    return imm(0);
+  }
+  var x: int32 = -1;
+  var y: int32 = -1;
+  var op: int32 = 0;
+  var lanes: bool = is_lanes(l, id, li, &x, &y, &op);
+  var out: Opnd = imm(0);
+  arg = n->first;
+  while (arg >= 0 && !l->prog->failed) {
+    var fi: int32 = find_field(lay, nd(l, arg)->name);
+    var total: int64 = 0;
+    var shift: int64 = word_shift(l, li, fi, arg, &total);
+    var value: Opnd = lower_expr(l, nd(l, arg)->a);
+    here(l, arg);
+    must_fit(l, value, lay->fields.data[fi].width);
+    if (!lanes) {
+      var moved: Opnd = if (shift > 0) { op2(l, OP_SHL, value, imm(shift)) } else { value };
+      out = if (out.slot == IMM && out.k == 0) { moved } else { op2(l, OP_OR, out, moved) };
+    }
+    arg = nd(l, arg)->next;
+  }
+  if (!lanes) {
+    return out;
+  }
+  var left: Opnd = lower_expr(l, x);
+  var right: Opnd = lower_expr(l, y);
+  here(l, id);
+  return op2(l, binary_op(op), left, right);
+}
+
 fn lower_expr(l: Lower*, id: int32) -> Opnd {
   if (id < 0 || l->prog->failed) {
     return imm(0);
@@ -788,6 +948,12 @@ fn lower_expr(l: Lower*, id: int32) -> Opnd {
   }
   if (n->kind == N_FIELD) {
     return field_access(l, id);
+  }
+  if (n->kind == N_PICK) {
+    return pick(l, id);
+  }
+  if (n->kind == N_CALL && find_layout(l, n->name) >= 0 && has_named(l, id)) {
+    return pack(l, id);
   }
   if (n->kind == N_CALL) {
     return call(l, id);
@@ -1540,24 +1706,19 @@ fn lower_statement(l: Lower*, id: int32) {
   } else if (n->kind == N_PRINT) {
     lower_print(l, id);
   } else if (n->kind == N_RULE) {
-    var first: bool = l->f != l->prog->funcs.data[l->prog->main];
-    for i in 0..l->f->steps.len {
-      var op: int32 = l->f->steps.data[i].op;
-      var guard: bool = op == OP_WHERE || op == OP_LEN || op == OP_MOD || is_compare(op);
-      first = first && (guard || op == OP_IN || op == OP_CONST);
-    }
-    if (!first) {
-      err(l, id, "where lines are the first lines of a definition");
-      return;
-    }
-    lower_where(l, n->a);
+    err(l, id, "where lines are the first lines of a definition");
   } else if (n->kind != N_NOTHING) {
     err(l, id, "this value is not used");
   }
 }
 
 fn lower_block(l: Lower*, id: int32, result: int32, tail: int32) {
-  var k: int32 = nd(l, id)->first;
+  lower_list(l, id, nd(l, id)->first, result, tail);
+}
+
+// the statements of a block from `first` on
+fn lower_list(l: Lower*, id: int32, first: int32, result: int32, tail: int32) {
+  var k: int32 = first;
   if (k < 0 && tail != TAIL_NONE) {
     err(l, id, "this block ends without a value, write the value on its last line");
   }
@@ -1635,7 +1796,13 @@ fn lower_def(l: Lower*, d: Def) {
     l->f->params.push(named(l, nd(l, p)->name));
     p = nd(l, p)->next;
   }
-  lower_block(l, n->b, NONE, TAIL_RET);
+  var k: int32 = nd(l, n->b)->first;
+  while (k >= 0 && nd(l, k)->kind == N_RULE && !l->prog->failed) {
+    here(l, k);
+    lower_where(l, nd(l, k)->a);
+    k = nd(l, k)->next;
+  }
+  lower_list(l, n->b, k, NONE, TAIL_RET);
   link(l->f);
 }
 

@@ -1488,6 +1488,13 @@ fn run_block(r: Run*, s: State*, from: int32, to: int32, ex: Exits*) -> int64 {
       run_arithmetic(r, s, i);
     } else if (op == OP_CALL) {
       spent = run_call(r, s, i);
+    } else if (op == OP_MUST) {
+      var fits: Desc = truth(r, s, i, st->a);
+      mark(r, i, if (d_single(fits)) { (int32)fits.lo } else { BOTH });
+      if (!d_single(fits) || fits.lo != 1) {
+        var why: string = "bound the parts, or wrap the value to the width of the field";
+        fault(r, i, "this value is not known to fit the {st->kb} bits of its field", why);
+      }
     } else if (op == OP_CHECK) {
       run_check(r, s, i);
     } else if (op == OP_WHERE) {

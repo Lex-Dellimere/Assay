@@ -104,6 +104,9 @@ fn fact_text(w: Walk*, inst: Inst*, f: Func*, i: int32) -> string {
   if (op == OP_WHERE) {
     return if (verdict == YES) { "proven" } else { "given" };
   }
+  if (op == OP_MUST) {
+    return "proven";
+  }
   if (st->dst < 0) {
     return "";
   }
