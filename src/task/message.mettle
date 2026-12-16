@@ -264,8 +264,8 @@ fn seen_number(s: Seen*, v: Value) -> int32 {
   return -1;
 }
 
-// Appends a copy of a value. Returns the empty string, or what cannot leave its machine. A
-// container that the value holds twice is copied once and then named by its number.
+// gives the empty string or what cannot leave its machine
+// a container held twice is copied once and then named by its number
 export fn msg_add(h: Heap*, m: Msg*, v: Value, depth: int32) -> string {
   var s: Seen;
   s.cap = 0;
@@ -356,7 +356,7 @@ fn add_value(h: Heap*, m: Msg*, s: Seen*, v: Value, depth: int32) -> string {
   return why;
 }
 
-// the state of one value being built from a message, which stops at bytes that end too soon
+// one value built from a message which stops at bytes that end too soon
 struct Taker {
   c: NativeCall*;
   m: Msg*;

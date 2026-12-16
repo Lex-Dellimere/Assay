@@ -264,7 +264,7 @@ fn default_out(file: string) -> string {
   return if (ends) { str_slice(file, 0, file.length - 3) } else { "{file}.out" };
 }
 
-// checks the program, writes it as mettle and builds it
+// checks the program then writes it as mettle and builds it
 fn run_build(args: string*, n: int32) -> int32 {
   var out = "";
   var target = "";

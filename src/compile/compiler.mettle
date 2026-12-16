@@ -1418,7 +1418,7 @@ fn compile_thunk(c: Compiler*, b: BindingNode) {
   fs->locals.data[find_local(fs, b.name)].ready = true;
 }
 
-// the check pass makes each lazy once, which shows a fault in it before the run
+// the check pass makes each lazy once so a fault in it shows before the run
 fn try_lazy(c: Compiler*, b: BindingNode) {
   var at: int32 = place(b.line, b.col);
   var top: FuncState* = cur(c);
@@ -1968,7 +1968,7 @@ fn dir_of(path: string) -> string {
   return str_slice(path, 0, cut);
 }
 
-// Drops each "name/../", "./" and empty part from a path, so one file has one spelling.
+// drops each name/../ and ./ and empty part so one file has one spelling
 fn tidy_path(path: string) -> string {
   var parts: Vec<string>;
   var start: int64 = 0;

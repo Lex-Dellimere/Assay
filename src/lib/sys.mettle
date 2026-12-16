@@ -264,8 +264,8 @@ fn time_sleep(c: NativeCall*) -> bool {
   return true;
 }
 
-// The UTC date of a time in seconds since 1970, which is now when none is given. The date
-// moves by whole cycles of 400 years, which repeat, so that the nanoseconds fit in int64.
+// the utc date of a time in seconds since 1970 or of now
+// it moves by whole cycles of 400 years which repeat so the nanoseconds fit in int64
 fn date_of(c: NativeCall*, out: DateTime*) -> bool {
   var seconds: float64 = (float64)time_unix_ns() / 1000000000.0;
   if (has_arg(c, 0) && !num_arg(c, 0, &seconds)) {

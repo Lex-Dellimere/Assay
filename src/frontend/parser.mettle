@@ -2026,7 +2026,7 @@ fn at_timed(p: Parser*) -> int32 {
   return if (fits) { timing } else { BIND_LET };
 }
 
-// macro name(...) { } is a function that runs at load on the text of the arguments of a call
+// a macro is a function that runs at load on the text of the arguments of a call
 fn parse_macro(p: Parser*) -> int32 {
   if (p->depth != 1) {
     report(p, p->cur.line, p->cur.col, "a macro stands at the top level of a file");
@@ -2449,8 +2449,7 @@ fn alt_is(p: Parser*, alt: AltNode) -> int32 {
   return add(p, Node.Binary(same), alt.line, alt.col);
 }
 
-// The test that `it` is the number of one of the alternatives, split in halves so that a
-// long choice makes a shallow tree.
+// the test that it is the number of an alternative split in halves so a long choice stays shallow
 fn choice_test(p: Parser*, alts: Span) -> int32 {
   if (alts.count == 0) {
     return -1;

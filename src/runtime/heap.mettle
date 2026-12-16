@@ -600,8 +600,8 @@ export fn trace_all(h: Heap*, shapes: Shapes*) {
   }
 }
 
-// Frees everything unmarked and returns how many cells survive. `let_go` gives back the record
-// that a task or channel value points to through `items`.
+// frees everything unmarked and gives how many cells survive
+// let_go gives back the record that a task or channel value holds in items
 export fn sweep(h: Heap*, let_go: fn(rawptr) -> void) -> int32 {
   var objs = 0;
   var other = 0;

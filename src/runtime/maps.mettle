@@ -5,7 +5,7 @@ import "value";
 
 const MIN_CAP: int32 = 8;
 
-// keys spread by a mix with the seed of the heap, so no one can choose keys that crowd a map
+// keys spread by a mix with the seed of the heap so no one can choose keys that crowd a map
 fn hash_value(h: Heap*, v: Value) -> uint32 {
   var bits: uint64 = if (is_num(v) && as_num(v) == 0.0) { 0 } else { bits_of(v) };
   var x: uint64 = if (is_str(v)) { (uint64)str_hash(h, v) } else { bits };
@@ -199,7 +199,7 @@ export fn map_next(h: Heap*, map: Value, from: int32) -> int32 {
 
 export fn map_key_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].keys[e];
 
-// the entry after the key a loop met last, which a rebuild may have moved from `pos - 1`
+// the entry after the key a loop met last which a rebuild may have moved from pos minus 1
 export fn map_resume(h: Heap*, map: Value, pos: int32, last: Value) -> int32 {
   var m = &h->maps.data[id_of(map)];
   if (pos - 1 < m->count && bits_of(m->keys[pos - 1]) == bits_of(last)) {
@@ -244,7 +244,7 @@ fn pairs_clear(h: Heap*, size: int32) {
   h->pairs_used = 0;
 }
 
-// true when the pair was met before in this comparison, which then holds unless a part differs
+// true when the pair was met before in this comparison and holds unless a part differs
 fn pair_seen(h: Heap*, a: Value, b: Value) -> bool {
   if (h->pairs_used * 2 >= h->pairs.len / 2) {
     var old: Vec<uint64> = h->pairs;
@@ -271,10 +271,8 @@ fn pair_seen(h: Heap*, a: Value, b: Value) -> bool {
   return false;
 }
 
-// True when two arrays hold equal items in order, or two maps hold equal values under equal
-// keys. A pair of values met again during one comparison counts as equal, so shared parts are
-// compared once and values that hold themselves compare by shape. Values nested deeper than
-// 1000 levels compare as different.
+// a pair met again in one comparison counts as equal so shared parts compare once
+// and values nested deeper than 1000 levels differ
 @noinline export fn deep_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
   if (is_num(a) || depth > 1000) {
     return false;

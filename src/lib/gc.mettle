@@ -1,4 +1,4 @@
-// the gc module: what the collector holds and the rule that says when it runs
+// the gc module with what the collector holds and the rule that says when it runs
 import "../compile/bytecode";
 import "../runtime/heap";
 import "../runtime/maps";

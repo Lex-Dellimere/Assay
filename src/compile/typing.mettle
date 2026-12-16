@@ -773,8 +773,7 @@ fn text_node(t: Typing*, at: int32, text: string) -> int32 {
   return node_at(t, Node.StrLit(t->prog->strings.intern(text)), at);
 }
 
-// `when { #type(subject) -> #.r, else -> error(...) }`, the failure of a decoded value that
-// breaks the test of its type.
+// the failure of a decoded value that breaks the test of its type
 fn decoded_or_failure(t: Typing*, at: int32, maker: int32, result: int32, subject: int32) -> int32 {
   var args: Vec<int32>;
   var fail: Vec<int32>;
@@ -819,7 +818,7 @@ fn tested_part(t: Typing*, at: int32, result: int32, pair: bool) -> int32 {
   return node_at(t, Node.Index({ a: whole, b: int_node(t, at, 0) }), at);
 }
 
-// `{ let #.r = call; when { ... } }` for a type with a test.
+// the body of a decoder for a type with a test
 fn tested_body(t: Typing*, index: int32, call: int32, pair: bool) -> int32 {
   var d: TypeDef = t->prog->types.data[index];
   var result: int32 = hidden(t, "#.r");
