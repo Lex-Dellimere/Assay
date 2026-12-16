@@ -96,9 +96,11 @@ fn project() {
   all("sum");
   all("ipv4");
   errors();
-  proved("crc", "mettle proved 12 facts");
-  proved("sum", "mettle proved 12 facts");
-  proved("tables", "mettle proved 1 fact");
+  proved("crc", "mettle proved 13 facts");
+  proved("sum", "mettle proved 13 facts");
+  proved("tables", "mettle proved 4 facts");
+  proved("ipv4", "mettle proved 23 facts");
+  proved("layouts", "mettle proved 34 facts");
   mb_test_cmd("facts", "mettle run -I . tests/facts_test.mettle");
   mb_test_set("facts", "expect-output", "facts: 35 checks, 0 failures");
   mb_test_set("facts", "matrix", "debug");

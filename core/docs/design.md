@@ -122,13 +122,17 @@ Every claim in this document rests on one of these checks, and each check is in 
   sources is in [prior work](prior-work.md).
 
 - `assay prove FILE` has Mettle's prover check the facts again. It writes a second form of
-  the program in which every number is 64 bits wide, each definition first tests that the
-  values given lie where the analysis took them to lie, each fact of a step is a `prove`
-  line, each call is preceded by `prove` lines for what it gives, and each loop starts with an
-  `invariant` line. Mettle proves all 12 facts of `tests/programs/crc.as` and all 12 of
-  `tests/programs/sum.as`, the checksum with its running total included, and these are tests
-  of the suite. A wrong fact is refused with the value that breaks it: with the bound of one
-  step lowered by 1, Mettle answers `prove in step_3 does not hold; it fails at c = 255`.
+  the program in which every number is 64 bits wide and nothing is removed on the strength
+  of a fact. Each definition first tests that the values given lie where the analysis took
+  them to lie. Each fact of a step is a `prove` line. Each call is preceded by `prove` lines
+  for the range and the step of each value it gives, and the range of its result is proven at
+  each `return` of the definition called. Each loop starts with an `invariant` line. Mettle
+  proves 13 facts of `crc.as`, 13 of `sum.as`, 4 of `tables.as`, 23 of `ipv4.as` and 34 of
+  `layouts.as` under `tests/programs`, and these are tests of the suite. A wrong fact is
+  refused with the value that breaks it: with the bound of one step lowered by 1, Mettle
+  answers `prove in step_3 does not hold; it fails at c = 255`. The proof covers ranges and
+  the steps of lengths. A `where` line that states more than a range is checked at a call by
+  Assay alone.
 
 ## Measurements
 
@@ -171,7 +175,6 @@ and turns them back to bytes.
 - Registers at an address with read and write rules.
 - Writing bits through a layout.
 - Several fields of one word added by one instruction when the ranges allow.
-- `assay prove` for a loop that Assay solved pass by pass, for a name that two nested loops
-  both move, and for a call to a definition that holds a loop. Mettle does not prove those
-  from the lines Assay writes today.
+- `assay prove` for a loop that Assay solved pass by pass and for a name that two nested
+  loops both move. Mettle does not prove those from the lines Assay writes today.
 - Numbers of 64 bits without a sign.

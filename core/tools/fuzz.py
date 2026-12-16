@@ -2,6 +2,7 @@
 # random program fuzzer for the assay tool: python3 fuzz.py COUNT SEED
 import collections
 import copy
+import itertools
 import os
 import random
 import re
@@ -1714,21 +1715,32 @@ def shrink(prog, kind, detail, path, deadline, tag):
         mode = tag
     else:
         mode = None
+    width = 6
+
+    def attempt(cand, k):
+        part = path[:-3] + '_%d.as' % k
+        try:
+            return has(analyze(cand, part, mode, phases), kind, key)
+        except Exception:
+            return False
+
     cur = prog
     progress = True
-    while progress and time.time() < deadline:
-        progress = False
-        for cand in candidates(cur):
-            if time.time() > deadline:
-                break
-            try:
-                r = analyze(cand, path, mode, phases)
-            except Exception:
-                continue
-            if has(r, kind, key):
-                cur = cand
-                progress = True
-                break
+    with ThreadPoolExecutor(max_workers=width) as ex:
+        while progress and time.time() < deadline:
+            progress = False
+            gen = candidates(cur)
+            while time.time() < deadline and not progress:
+                batch = list(itertools.islice(gen, width))
+                if not batch:
+                    break
+                futs = [ex.submit(attempt, c, k) for k, c in enumerate(batch)]
+                results = [f.result() for f in futs]
+                for k, ok in enumerate(results):
+                    if ok:
+                        cur = batch[k]
+                        progress = True
+                        break
     return cur, mode
 
 

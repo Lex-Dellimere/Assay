@@ -478,13 +478,15 @@ fn step_code(e: Emit*, i: int32) -> string {
     }
     var width: string = operand(e, st->c, st->kc, "int64");
     var base: string = "{slot_code(e, st->a)}.p";
-    if (st->b == IMM && st->kb == 0) {
-      return "{dst} = assay_bits({base}, {width});";
+    if (st->b == IMM && st->kb != 0) {
+      base = "{base} + {st->kb / 8}";
+    } else if (st->b != IMM) {
+      base = "{base} + ({operand(e, st->b, st->kb, "int64")} >> 3)";
     }
-    if (st->b == IMM) {
-      return "{dst} = assay_bits({base} + {st->kb / 8}, {width});";
+    if (e->prove) {
+      return "{dst}.p = {base}; {dst}.n = {width};";
     }
-    return "{dst} = assay_bits({base} + ({operand(e, st->b, st->kb, "int64")} >> 3), {width});";
+    return "{dst} = assay_bits({base}, {width});";
   }
   if (op == OP_CALL) {
     return call_code(e, i);
@@ -652,6 +654,9 @@ fn find_locals(e: Emit*) {
     if (def < 0 || is_param || !e->live[def] || !(is_plain(op) || op == OP_CALL)) {
       continue;
     }
+    if (e->prove && op == OP_SLICE) {
+      continue;
+    }
     e->local[slot] = reads_stay_inside(e, slot, def);
   }
 }
@@ -734,10 +739,26 @@ fn certify(e: Emit*, i: int32) {
   var v: AVal = e->inst->facts.data[i];
   var made: bool = st->op == OP_CALL || st->op == OP_TAKE || st->op == OP_LEN;
   made = made || (st->op >= OP_ADD && st->op <= OP_CLAMP);
-  if (!e->prove || st->dst < 0 || v.kind != V_NUM || !made || e->f->steps.len == 0) {
+  if (!e->prove || st->dst < 0 || v.kind != V_NUM || !made) {
     return;
   }
   var test: string = range_test(slot_code(e, st->dst), v.d);
+  if (test.length > 0 && st->op == OP_CALL) {
+    line(e, "if (!({test})) {{ return {zero(e)}; }");
+  } else if (test.length > 0) {
+    line(e, "prove({test});");
+    e->proofs = e->proofs + 1;
+  }
+}
+
+// before a return, proves that the value lies in the range the definition is known to give
+fn certify_ret(e: Emit*, i: int32) {
+  var st: Step* = &e->f->steps.data[i];
+  var result: AVal = e->inst->result;
+  if (!e->prove || st->op != OP_RET || result.kind != V_NUM || st->a == IMM) {
+    return;
+  }
+  var test: string = range_test(slot_code(e, st->a), result.d);
   if (test.length > 0) {
     line(e, "prove({test});");
     e->proofs = e->proofs + 1;
@@ -750,15 +771,31 @@ fn certify_args(e: Emit*, i: int32) {
   if (!e->prove || st->op != OP_CALL) {
     return;
   }
-  var callee: Inst* = e->fx->insts.data[built_for(e->fx, e->inst->target.data[i])];
+  var target: int32 = built_for(e->fx, e->inst->target.data[i]);
+  var callee: Inst* = e->fx->insts.data[target];
   for k in 0..st->c {
     var given: AVal = callee->given.data[k];
-    var test: string = range_test(slot_code(e, e->f->args.data[st->b + k]), given.d);
-    if (given.kind == V_NUM && test.length > 0) {
+    var name: string = slot_code(e, e->f->args.data[st->b + k]);
+    var test: string = "";
+    if (given.kind == V_BITS) {
+      test = "{range_test("{name}.n", given.d)} && ({name}.n & {whole_step(given.d) - 1}) == 0";
+    } else if (given.kind == V_NUM) {
+      test = range_test(name, given.d);
+    }
+    if (test.length > 0) {
       line(e, "prove({test});");
       e->proofs = e->proofs + 1;
     }
   }
+}
+
+// the power of two that a length is known to be a multiple of
+fn whole_step(d: Desc) -> int64 {
+  var whole: int64 = 1;
+  while (whole < 4096 && ((d.bits.mask | d.bits.value) & (uint64)whole) == 0) {
+    whole = whole * 2;
+  }
+  return whole;
 }
 
 // the guards a proof build puts first: each value given lies where the analysis took it to lie
@@ -768,10 +805,7 @@ fn proof_guards(e: Emit*) {
     var given: AVal = e->inst->given.data[p];
     var entry: bool = e->fx->entry.data[e->inst->func] == e->id;
     if (given.kind == V_BITS) {
-      var whole: int64 = 1;
-      while (whole < 64 && ((given.d.bits.mask | given.d.bits.value) & (uint64)whole) == 0) {
-        whole = whole * 2;
-      }
+      var whole: int64 = whole_step(given.d);
       var test: string = if (entry) { "{name}.n >= 0" } else { range_test("{name}.n", given.d) };
       line(e, "if (!({test} && ({name}.n & {whole - 1}) == 0)) {{ return {zero(e)}; }");
     } else if (given.kind == V_NUM && !entry) {
@@ -972,6 +1006,7 @@ fn block(e: Emit*, from: int32, to: int32) {
         keep(e, i, declared(e, i, settled_code(e, i)));
       } else {
         certify_args(e, i);
+        certify_ret(e, i);
         keep(e, i, declared(e, i, step_code(e, i)));
         certify(e, i);
       }
