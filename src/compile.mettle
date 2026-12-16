@@ -19,6 +19,7 @@ const N_INDEX: int32 = 11;
 
 struct AssayNode {
   kind: int32;
+  deep: int32;
   tok: int32;
   a: int32;
   b: int32;
@@ -72,9 +73,13 @@ struct AssayComp {
   top: int32;
   most: int32;
   ret: int32;
+  nest: int32;
   failed: bool;
   error: string;
 }
+
+// how deep expressions and blocks may nest, which bounds the compiler's own recursion
+const MOST_NEST: int32 = 256;
 
 fn fail(c: AssayComp*, at: int32, msg: string) {
   if (c.failed) {
@@ -161,6 +166,16 @@ fn node(c: AssayComp*, kind: int32, tok: int32, a: int32, b: int32) -> int32 {
   n.a = a;
   n.b = b;
   n.next = -1;
+  n.deep = 1;
+  if (a >= 0 && c.nodes.data[a].deep >= n.deep) {
+    n.deep = c.nodes.data[a].deep + 1;
+  }
+  if (b >= 0 && c.nodes.data[b].deep >= n.deep) {
+    n.deep = c.nodes.data[b].deep + 1;
+  }
+  if (n.deep > MOST_NEST) {
+    fail(c, tok, "an expression nested deeper than {MOST_NEST}");
+  }
   return c.nodes.push(n);
 }
 
@@ -184,6 +199,33 @@ fn parse_type(c: AssayComp*) -> int32 {
     return -1;
   }
   return t;
+}
+
+fn deeper(c: AssayComp*) -> bool {
+  c.nest = c.nest + 1;
+  if (c.nest > MOST_NEST) {
+    fail(c, c.pos, "code nested deeper than {MOST_NEST}");
+    return false;
+  }
+  return true;
+}
+
+fn parse_expr(c: AssayComp*, least: int32) -> int32 {
+  var n: int32 = if (deeper(c)) { parse_level(c, least) } else { -1 };
+  c.nest = c.nest - 1;
+  return n;
+}
+
+fn unary(c: AssayComp*) -> int32 {
+  var n: int32 = if (deeper(c)) { unary_level(c) } else { -1 };
+  c.nest = c.nest - 1;
+  return n;
+}
+
+fn block(c: AssayComp*) -> bool {
+  var done: bool = if (deeper(c)) { block_level(c) } else { false };
+  c.nest = c.nest - 1;
+  return done;
 }
 
 fn prec(kind: int32) -> int32 {
@@ -303,7 +345,7 @@ fn postfix(c: AssayComp*) -> int32 {
   return n;
 }
 
-fn unary(c: AssayComp*) -> int32 {
+fn unary_level(c: AssayComp*) -> int32 {
   var at: int32 = c.pos;
   var k: int32 = peek(c);
   if (k == T_MINUS || k == T_BANG || k == T_TILDE) {
@@ -330,7 +372,7 @@ fn unary(c: AssayComp*) -> int32 {
   return postfix(c);
 }
 
-fn parse_expr(c: AssayComp*, least: int32) -> int32 {
+fn parse_level(c: AssayComp*, least: int32) -> int32 {
   var left: int32 = unary(c);
   while (left >= 0 && !c.failed) {
     var k: int32 = peek(c);
@@ -1221,7 +1263,7 @@ fn jump_if(c: AssayComp*, n: int32, sense: bool) {
   c.jumps.push(emit(c, if (sense) { OP_JT } else { OP_JF }, r, 0, 0));
 }
 
-fn block(c: AssayComp*) -> bool {
+fn block_level(c: AssayComp*) -> bool {
   if (!expect(c, T_LBRACE, "{{")) {
     return false;
   }

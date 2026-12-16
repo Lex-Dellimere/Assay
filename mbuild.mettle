@@ -71,6 +71,8 @@ fn project() {
   refused("bad_char");
   refused("break_outside");
   refused("dead_code");
+  refused("deep_blocks");
+  refused("deep_parens");
   refused("double_minus");
   refused("fixed");
   refused("float_field");
