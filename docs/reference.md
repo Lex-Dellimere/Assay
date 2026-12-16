@@ -855,11 +855,11 @@ type point = { x: i16, y: i16 }
 type shape = { count: u8, points: [point; count] } big
 
 let f = frame { head: head { kind: 1, length: 3 }, body: "abc", tail: 9 }
-print(frame.size, frame.min_size, bytes.hex(frame.encode(f)))
+print(frame.size, frame.min_size, bytes.hex_encode(frame.encode(f)))
 print(try frame.decode("\x01\x00\x09abc\x07") catch e { e.data })
 
 let s = shape { count: 2, points: [point { x: 1, y: -2 }, point { x: 3, y: 4 }] }
-print(bytes.hex(shape.encode(s)), shape.decode(shape.encode(s)) == s)
+print(bytes.hex_encode(shape.encode(s)), shape.decode(shape.encode(s)) == s)
 ```
 
 ```output
@@ -923,7 +923,7 @@ type kind = u8 where it < 4
 type packet = { kind: kind, seq: u16 } big
 
 let wire = packet.encode(packet { kind: 2, seq: 258 })
-print(bytes.hex(wire), packet.decode(wire))
+print(bytes.hex_encode(wire), packet.decode(wire))
 print(try packet.decode("\x09\x00\x01") catch e { e.data })
 print(try packet.decode("\x02") catch e { e.data })
 ```
@@ -934,10 +934,10 @@ range
 size
 ```
 
-`wire` holds `kind` 2 as `02` and `seq` 258 as `0102`, so `bytes.hex` gives `020102` and `decode`
-gives the record back. The second `print` decodes a first byte of 9, which breaks the `where`
-test of `kind`, so the data is `range`. The third decodes 1 byte where 3 are needed, so the data
-is `size`.
+`wire` holds `kind` 2 as `02` and `seq` 258 as `0102`, so `bytes.hex_encode` gives `020102` and
+`decode` gives the record back. The second `print` decodes a first byte of 9, which breaks the
+`where` test of `kind`, so the data is `range`. The third decodes 1 byte where 3 are needed, so
+the data is `size`.
 
 ```assay
 type frame = { size: u8, body: bytes(size) }

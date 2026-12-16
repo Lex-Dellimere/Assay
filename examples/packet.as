@@ -13,12 +13,12 @@ fn describe(m: move) -> str {
 
 let sent = move { head: header { version: 1, flags: 0, kind: 2, seq: 300 }, x: -5, y: 12 }
 let wire = move.encode(sent)
-print(move.size, bytes.hex(wire))
+print(move.size, bytes.hex_encode(wire))
 
-let received = move.decode(bytes.unhex("1002012cfffb000c"))
+let received = move.decode(bytes.hex_decode("1002012cfffb000c"))
 print(received.describe())
 print(received == sent)
 
-let corrupt = try move.decode(bytes.unhex("1009012cfffb000c")) catch e { e.data }
+let corrupt = try move.decode(bytes.hex_decode("1009012cfffb000c")) catch e { e.data }
 let short = try move.decode("\x10\x02") catch e { e.data }
 print(corrupt, short)

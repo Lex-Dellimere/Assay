@@ -11,7 +11,7 @@ Each function takes a string and hashes its bytes.
   checksum that zip and gzip use.
 - `hash.hmac(key, s)` returns the 32 byte HMAC of `s` under `key` with SHA-256, as raw bytes.
 
-`bytes.hex` turns a digest into text.
+`bytes.hex_encode` turns a digest into text.
 
 ## Example
 
@@ -19,10 +19,10 @@ Each function takes a string and hashes its bytes.
 use hash
 use bytes
 
-print(bytes.hex(hash.sha256("abc")))
-print(bytes.hex(hash.sha1("abc")))
-print(bytes.hex(hash.md5("abc")))
+print(bytes.hex_encode(hash.sha256("abc")))
+print(bytes.hex_encode(hash.sha1("abc")))
+print(bytes.hex_encode(hash.md5("abc")))
 print(hash.crc32("123456789"))
-print(bytes.hex(hash.hmac("Jefe", "what do ya want for nothing?")))
+print(bytes.hex_encode(hash.hmac("Jefe", "what do ya want for nothing?")))
 assert(len(hash.sha256("")) == 32, "Expected a digest of 32 bytes")
 ```

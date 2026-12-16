@@ -55,8 +55,8 @@ type uart = {
 let port = memory.at(uart, 4096)
 print(port.status)
 print(port.flags)
-print(bytes.hex(memory.read(4096, 3)))
-print(bytes.hex(memory.read(4099, 1)))
+print(bytes.hex_encode(memory.read(4096, 3)))
+print(bytes.hex_encode(memory.read(4099, 1)))
 ```
 
 ```output
@@ -66,7 +66,7 @@ print(bytes.hex(memory.read(4099, 1)))
 00
 ```
 
-- `use memory` and `use bytes` bring in the pointers and `bytes.hex`.
+- `use memory` and `use bytes` bring in the pointers and `bytes.hex_encode`.
 - `type uart` is a record of three fields of one byte each. `data` is `wo` and has no `reset`,
   so it starts at 0. `status` is `ro` and starts at 96. `flags` is `w1c` and starts at 255.
   The word `little` after the braces names a byte order, which these one byte fields do not
@@ -76,8 +76,8 @@ print(bytes.hex(memory.read(4099, 1)))
   4096 to 4098.
 - `print(port.status)` reads the field from byte 4097 and prints `96`.
 - `print(port.flags)` reads byte 4098 and prints `255`.
-- `bytes.hex(memory.read(4096, 3))` reads the three bytes of the record and prints them as hex
-  text. The bytes are 0 for `data`, 0x60 for `status` and 0xff for `flags`, so it prints
+- `bytes.hex_encode(memory.read(4096, 3))` reads the three bytes of the record and prints them
+  as hex text. The bytes are 0 for `data`, 0x60 for `status` and 0xff for `flags`, so it prints
   `0060ff`.
 - The last line reads the byte at 4099, which is past the record and was never written. It
   holds 0 and prints `00`.
@@ -100,8 +100,8 @@ b.count = 258
 a.limit = 1000
 b.limit = 1000
 print(a.count, b.count)
-print(bytes.hex(memory.read(4096, 4)))
-print(bytes.hex(memory.read(8192, 4)))
+print(bytes.hex_encode(memory.read(4096, 4)))
+print(bytes.hex_encode(memory.read(8192, 4)))
 ```
 
 ```output
@@ -226,7 +226,7 @@ p.a = 9
 print(q.a)
 q.b = 5
 print(p.b)
-print(bytes.hex(memory.read(4096, 2)))
+print(bytes.hex_encode(memory.read(4096, 2)))
 let r = memory.at(pair, 4098)
 print(p == r)
 ```

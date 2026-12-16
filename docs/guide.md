@@ -1217,7 +1217,7 @@ type header = { version: u4, flags: u4, kind: kind, length: u16 } big
 
 let wire = header.encode(header { version: 1, flags: 0, kind: 2, length: 300 })
 print(header.size, header.fields)
-print(bytes.hex(wire))
+print(bytes.hex_encode(wire))
 print(header.decode(wire))
 print(try header.decode("\x10\x09\x00\x01") catch e { e.data })
 print(try header.decode("\x10") catch e { e.data })
@@ -1231,7 +1231,7 @@ range
 size
 ```
 
-- Line 1 loads the `bytes` module, which has `bytes.hex`.
+- Line 1 loads the `bytes` module, which has `bytes.hex_encode`.
 - Line 3 defines `kind`, a `u8` that must be below 4.
 - Line 4 defines `header` with a 4 bit version, a 4 bit flags field, a `kind` and a 16 bit
   length, in big endian order.
@@ -1291,7 +1291,7 @@ type frame = { head: head, body: bytes(head.length), tail: u8 }
 let f = frame { head: head { kind: 1, length: 3 }, body: "abc", tail: 9 }
 let wire = frame.encode(f)
 print(frame.size, frame.min_size)
-print(bytes.hex(wire))
+print(bytes.hex_encode(wire))
 print(frame.decode(wire) == f)
 print(try frame.decode("\x01\x00\x09abc\x07") catch e { e.data })
 ```
@@ -1778,12 +1778,12 @@ type uart = {
 } little
 
 let port = memory.at(uart, 268435456)
-print(bytes.hex(memory.read(268435456, 3)))
+print(bytes.hex_encode(memory.read(268435456, 3)))
 port.data = 65
 port.flags = 15
 print(port.status)
 print(port.flags)
-print(bytes.hex(memory.read(268435456, 3)))
+print(bytes.hex_encode(memory.read(268435456, 3)))
 print(memory.at(uart, 268435456) == port)
 print(port)
 ```

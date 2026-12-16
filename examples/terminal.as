@@ -71,5 +71,5 @@ let wire = [
 ]
 
 for hex in wire {
-    print(try settle(request.decode(bytes.unhex(hex))) catch e { "refused, {e.data}" })
+    print(try settle(request.decode(bytes.hex_decode(hex))) catch e { "refused, {e.data}" })
 }

@@ -8,21 +8,21 @@ assert(header.fields == ["version", "flags", "kind", "size", "gain"], "expected 
 let h = header { version: 15, flags: 1, kind: 3, size: 513, gain: 0.5 }
 let wire = header.encode(h)
 assert(
-    bytes.hex(wire) == "f10302013f000000",
+    bytes.hex_encode(wire) == "f10302013f000000",
     "expected bit fields from the high bit, then big endian"
 )
 assert(header.decode(wire) == h, "expected the bytes to decode to the record")
 
 type pair = { a: u16, b: u16 little, c: i32 } big
 let p = pair { a: 258, b: 258, c: -2 }
-assert(bytes.hex(pair.encode(p)) == "01020201fffffffe", "expected the order of each field")
+assert(bytes.hex_encode(pair.encode(p)) == "01020201fffffffe", "expected the order of each field")
 assert(pair.decode(pair.encode(p)) == p, "expected a mixed record to round trip")
 
 type tail = { a: u8, b: u16 }
 type nest = { x: tail, y: u8 } little
 let n = nest { x: tail { a: 1, b: 2 }, y: 3 }
 assert(
-    bytes.hex(nest.encode(n)) == "01020003",
+    bytes.hex_encode(nest.encode(n)) == "01020003",
     "expected a nested record to take its parent's order"
 )
 assert(nest.decode(nest.encode(n)) == n, "expected a nested record to round trip")
@@ -52,7 +52,7 @@ type part = { a: u16, b: u8 }
 type whole = { x: part little, y: part, z: u16 } big
 let w = whole { x: part { a: 1, b: 2 }, y: part { a: 1, b: 2 }, z: 3 }
 assert(
-    bytes.hex(whole.encode(w)) == "0100020001020003",
+    bytes.hex_encode(whole.encode(w)) == "0100020001020003",
     "expected a field to override the order it inherits"
 )
 assert(whole.decode(whole.encode(w)) == w, "expected parts of both orders to round trip")
@@ -61,5 +61,5 @@ type nibbles = { hi: u4, lo: u4 }
 type pair_of = { f: nibbles, g: nibbles, h: u8 }
 let np = pair_of { f: nibbles { hi: 1, lo: 2 }, g: nibbles { hi: 3, lo: 4 }, h: 5 }
 assert(pair_of.size == 3, "expected the nibbles to fill whole bytes")
-assert(bytes.hex(pair_of.encode(np)) == "123405", "expected whole bytes inline")
+assert(bytes.hex_encode(pair_of.encode(np)) == "123405", "expected whole bytes inline")
 assert(pair_of.decode("\x12\x34\x05") == np, "expected inline parts to decode")

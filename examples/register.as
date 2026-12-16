@@ -9,8 +9,8 @@ fn describe(s: status) -> str {
 }
 
 for raw in ["\x83", "\x40", "\x2f"] {
-    print(bytes.hex(raw), status.decode(raw).describe())
+    print(bytes.hex_encode(raw), status.decode(raw).describe())
 }
 
 let written = status.encode(status { ready: 1, error: 0, mode: 2, count: 5 })
-print(status.size, bytes.hex(written))
+print(status.size, bytes.hex_encode(written))

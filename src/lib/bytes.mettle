@@ -1,4 +1,4 @@
-// The bytes module: hex, base64, pack and unpack.
+// the bytes module: hex and base64 over std encoding, then pack and unpack
 import "std/encoding";
 import "std/math";
 import "std/mem";
@@ -15,85 +15,65 @@ const WORD_U64: int32 = 6;
 const TWO_63: float64 = 9223372036854775808.0;
 const TWO_64: float64 = 18446744073709551616.0;
 
-fn bytes_hex(c: NativeCall*) -> bool {
+fn give_text(c: NativeCall*, buf: cstring, result: Result<string, string>) -> bool {
+  match (result) {
+    case Ok(done): {
+      c->out = str_new_text(c->heap, done);
+      free(buf);
+      return true;
+    }
+    case Err(why): {
+      free(buf);
+      return refuse(c, why, why);
+    }
+  }
+}
+
+fn bytes_hex_encode(c: NativeCall*) -> bool {
   var text = "";
   if (!str_arg(c, 0, &text)) {
     return false;
   }
   var cap: int64 = text.length * 2;
-  var buf: cstring = grab(cap + 1);
-  match (hex_encode(text, buf, cap)) {
-    case Ok(done): {
-      c->out = str_new_text(c->heap, done);
-      free(buf);
-      return true;
-    }
-    case Err(why): {
-      free(buf);
-      return bad(c, why);
-    }
+  if (!room(c, cap)) {
+    return false;
   }
+  var buf: cstring = grab(cap + 1);
+  return give_text(c, buf, hex_encode(text, buf, cap));
 }
 
-@noinline fn decode_fail(c: NativeCall*, why: string) -> bool = refuse(c, "syntax", why);
-
-fn bytes_unhex(c: NativeCall*) -> bool {
+fn bytes_hex_decode(c: NativeCall*) -> bool {
   var text = "";
   if (!str_arg(c, 0, &text)) {
     return false;
   }
   var buf: cstring = grab(text.length + 1);
-  match (hex_decode(text, buf, text.length)) {
-    case Ok(done): {
-      c->out = str_new_text(c->heap, done);
-      free(buf);
-      return true;
-    }
-    case Err(why): {
-      free(buf);
-      return decode_fail(c, why);
-    }
-  }
+  return give_text(c, buf, hex_decode(text, buf, text.length));
 }
 
-fn bytes_base64(c: NativeCall*) -> bool {
+fn bytes_base64_encode(c: NativeCall*) -> bool {
   var text = "";
   if (!str_arg(c, 0, &text)) {
     return false;
   }
   var cap: int64 = (text.length + 2) / 3 * 4;
-  var buf: cstring = grab(cap + 1);
-  match (base64_encode(text, buf, cap)) {
-    case Ok(done): {
-      c->out = str_new_text(c->heap, done);
-      free(buf);
-      return true;
-    }
-    case Err(why): {
-      free(buf);
-      return bad(c, why);
-    }
+  if (!room(c, cap)) {
+    return false;
   }
+  var buf: cstring = grab(cap + 1);
+  return give_text(c, buf, base64_encode(text, buf, cap));
 }
 
-fn bytes_unbase64(c: NativeCall*) -> bool {
+fn bytes_base64_decode(c: NativeCall*) -> bool {
   var text = "";
   if (!str_arg(c, 0, &text)) {
     return false;
   }
   var buf: cstring = grab(text.length + 1);
-  match (base64_decode(text, buf, text.length)) {
-    case Ok(done): {
-      c->out = str_new_text(c->heap, done);
-      free(buf);
-      return true;
-    }
-    case Err(why): {
-      free(buf);
-      return decode_fail(c, why);
-    }
-  }
+  return give_text(c, buf, base64_decode(text, buf, text.length));
 }
+
+@noinline fn decode_fail(c: NativeCall*, why: string) -> bool = refuse(c, "syntax", why);
 
 fn is_unsigned(word: int32) -> bool = word < WORD_F32 && word % 2 == 0;
 
@@ -285,10 +265,10 @@ fn bytes_unpack(c: NativeCall*) -> bool {
 
 export fn natives_bytes(p: Program*) {
   module_add(p, "bytes");
-  member_fn(p, "hex", &bytes_hex);
-  member_fn(p, "unhex", &bytes_unhex);
-  member_fn(p, "base64", &bytes_base64);
-  member_fn(p, "unbase64", &bytes_unbase64);
+  member_fn(p, "hex_encode", &bytes_hex_encode);
+  member_fn(p, "hex_decode", &bytes_hex_decode);
+  member_fn(p, "base64_encode", &bytes_base64_encode);
+  member_fn(p, "base64_decode", &bytes_base64_decode);
   member_fn(p, "pack", &bytes_pack);
   member_fn(p, "unpack", &bytes_unpack);
 }

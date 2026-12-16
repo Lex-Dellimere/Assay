@@ -36,7 +36,7 @@ let stream = frame.encode(make(ping, ""))
     + frame.encode(make(data, "hello"))
     + frame.encode(make(quit, "bye"))
 print(len(stream), "bytes,", frame.min_size, "of them fixed")
-print(bytes.hex(stream))
+print(bytes.hex_encode(stream))
 
 var at = 0
 for at < len(stream) {
