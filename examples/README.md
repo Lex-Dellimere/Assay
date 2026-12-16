@@ -11,6 +11,9 @@ Run one with `assay examples/NAME.as`. What each prints is in
 - [turnstile.as](turnstile.as) is a state machine over choices with every case answered.
 - [rules.as](rules.as) is a firewall rule set made once at load with `static`, with a `lazy`
   count and a `check all` over every port.
+- [terminal.as](terminal.as) is a card terminal that uses every check the loader runs: refined
+  types, `where` and `gives`, a wire record with its laws, a `when` over every case, a `once`
+  card hold, a `static` fee table and `check all` rules about money.
 
 ## Data on the wire
 

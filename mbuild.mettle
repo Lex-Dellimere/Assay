@@ -259,6 +259,7 @@ fn project() {
   example("requests");
   example("names");
   example("rules");
+  example("terminal");
   example("bank");
 
   formatted("messy");
