@@ -955,19 +955,18 @@ print(clamp(1, 8, top))
 clamp_where.as:2:11: error: clamp needs lo <= hi
    │
  2 │     where lo <= hi
-   │           │  │  │
-   │           │  │  5
-   │           │  false
-   │           8
+   │           ^^^^^^^^
    ┆
  8 │ print(clamp(1, 8, top))
    │       ----- called here
+   │
+    lo is 8 and hi is 5
   in clamp (clamp_where.as:2)
   in top level (clamp_where.as:8)
 ```
 
-Line 8 passes `lo` as 8 and `hi` as 5, so `lo <= hi` is `false`. The values under the test give
-each part of it, and the label `called here` marks the call.
+Line 8 passes `lo` as 8 and `hi` as 5, so `lo <= hi` is `false`. The note under the excerpt gives
+the value of each side of the comparison, and the label `called here` marks the call.
 
 A result that breaks the `gives` is an error at the start of its test.
 
@@ -985,22 +984,18 @@ print(clamp(15, 0, 10))
 clamp_gives.as:2:14: error: the result of clamp breaks lo <= r and r <= hi
    │
  1 │ fn clamp(x: num, lo: num, hi: num) -> num
-   │    ----- the check pass called clamp(-1, 0, 0)
+   │    ----- the check pass called clamp(0, 1, 1)
  2 │     gives r: lo <= r and r <= hi
-   │              │  │  │ │   │ │  │
-   │              │  │  │ │   │ │  0
-   │              │  │  │ │   │ false
-   │              │  │  │ │   1
-   │              │  │  │ false
-   │              │  │  1
-   │              │  true
-   │              0
+   │              ^^^^^^^^^^^^^^^^^^^
+   │
+    r is 2 and hi is 1
   in clamp (clamp_gives.as:2)
 ```
 
 The arm for a small `x` gives `lo + 1`, which is above `hi` when `lo` equals `hi`. The check
-pass tries `clamp(-1, 0, 0)`, and the label on the name `clamp` shows that call. The values
-under the test give each part of it.
+pass tries `clamp(0, 1, 1)`, the smallest failing call it found, and the label on the name
+`clamp` shows that call. The note under the excerpt gives the value of `r` and of `hi` in the
+comparison `r <= hi` that failed.
 
 ## What happens before the program runs
 

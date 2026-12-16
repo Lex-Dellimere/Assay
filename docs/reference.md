@@ -467,12 +467,17 @@ it gives 0. The `where` test holds for both calls and the `gives` test holds for
 so the `print` call writes the output line.
 
 - A call that breaks the `where` is a fault at the test in the function, as in
-  `clamp needs lo <= hi`, with the label `called here` on the call. The values of the parts
-  of the test stand under it. The check pass skips the combinations of small values that break
-  it.
+  `clamp needs lo <= hi`, with the label `called here` on the call. A note under the test
+  says `lo is 5 and hi is 0`, the source text and the value of each side of the comparison that
+  failed. A test that is no comparison gives the value of the test and of each call and name
+  in it, shortest first. The check pass skips the combinations of small values that break it.
 - `gives r: test` names the result `r`. A result that breaks the test is a fault at the start
-  of the test, as in `the result of clamp breaks lo <= r and r <= hi`, with the values of its
-  parts under it. The test runs at each
+  of the test, as in `the result of clamp breaks lo <= r and r <= hi`, with the same note under
+  it. The check pass shows the smallest failing call it found. When one condition on the
+  parameters holds in each failing call and in no passing call, the first line names it, as in
+  `transfer breaks its gives test when from and to are equal`. The conditions it tries, in this
+  order, are two parameters that are equal, a parameter that is 0, empty, false or nil or
+  negative, and a number that is less than another. The test runs at each
   `return` and at the end of the body, and may read the parameters. The name `r` follows the
   rules of every name: no name that is already visible may be used for it.
 - A test must be `true` or `false`.
@@ -486,13 +491,12 @@ The call `clamp(1, 5, 0)` breaks the `where` test and stops at the test:
 clamp.as:2:11: error: clamp needs lo <= hi
    │
  2 │     where lo <= hi
-   │           │  │  │
-   │           │  │  0
-   │           │  false
-   │           5
+   │           ^^^^^^^^
    ┆
  8 │ print(clamp(1, 5, 0))
    │       ----- called here
+   │
+    lo is 5 and hi is 0
   in clamp (clamp.as:2)
   in top level (clamp.as:8)
 ```
@@ -605,11 +609,12 @@ run in the check pass and are skipped when the program runs. The `print` call is
 that makes output, and it writes 10 factorial.
 
 - `check expression` fails unless the expression gives `true`. The error reads
-  `this check does not hold` at the start of the claim, with the value of each part of it
-  under it.
+  `this check does not hold` at the start of the claim, with a note under it that gives the
+  value of each side of the comparison that failed.
 - `check all a: type, b: type -> expression` fails unless the expression gives `true` for
-  every combination of the small values of the types. The error names the first combination
-  that fails, as in `this check does not hold for a = 10, b = 0`.
+  every combination of the small values of the types. The error names the smallest combination
+  that fails, as in `this check does not hold for a = 10, b = 0`, or the condition that the
+  failing combinations share, as in `this check does not hold when a is less than b`.
 
 With the type `n: int` in place of `n: nat`, the same program does not start:
 
@@ -1371,7 +1376,8 @@ An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`. Unde
 stands an excerpt of the source with a number for each line. A `^` underlines the token at the
 place of the error, and a `-` underlines a second place that has a label with its own text,
 such as `called here`. A gap between two lines of the excerpt shows as `┆`. When the error is a
-failed `where`, `gives` or `check` test, the value of each part of the test stands under it. A
+failed `where`, `gives` or `check` test, the test is underlined with a `^` and a note under the
+excerpt gives the value of each side of the comparison that failed. A
 note may follow, such as `the check pass called fact(-1) before the program started`. The
 last lines hold one line for each active call, innermost first.
 
