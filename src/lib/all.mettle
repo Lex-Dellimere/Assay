@@ -5,6 +5,7 @@ import "core";
 import "csv";
 import "env";
 import "hash";
+import "./json";
 import "machine";
 import "math";
 import "regex";
@@ -18,7 +19,6 @@ import "utf8";
 
 const CLI_TEXT: string = import_str "cli.as";
 const HTTP_TEXT: string = import_str "http.as";
-const JSON_TEXT: string = import_str "json.as";
 const URL_TEXT: string = import_str "url.as";
 
 export fn natives_std(p: Program*) {
@@ -36,8 +36,7 @@ export fn natives_std(p: Program*) {
   natives_term(p);
   natives_net(p);
   module_text(p, "cli", CLI_TEXT);
-  var json: int32 = natives_json(p);
-  p->modules.data[json].source = JSON_TEXT;
+  natives_json(p);
   module_text(p, "http", HTTP_TEXT);
   module_text(p, "url", URL_TEXT);
 }

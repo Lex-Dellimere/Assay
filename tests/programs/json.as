@@ -42,15 +42,15 @@ assert(
     "Expected an open array to fail"
 )
 assert(
-    reason("\{\"a\" 1}") == "json.parse: expected ':' after a key at byte 5",
+    reason("\{\"a\" 1}") == "json.parse: unexpected byte at byte 5",
     "Expected a missing colon"
 )
-assert(reason("[1] 2") == "json.parse: text after the value at byte 4", "Expected one value")
+assert(reason("[1] 2") == "json.parse: unexpected byte at byte 4", "Expected one value")
 assert(
-    reason("\"open") == "json.parse: a string does not end at byte 5",
+    reason("\"open") == "json.parse: the text ends early at byte 5",
     "Expected an open string"
 )
-assert(reason("tru") == "json.parse: unknown word at byte 0", "Expected a bad word to fail")
+assert(reason("tru") == "json.parse: unexpected byte at byte 0", "Expected a bad word to fail")
 assert(
     reason("[".repeat(100000)).starts("json.parse: nested too deeply"),
     "Expected deep text to fail"
@@ -81,3 +81,24 @@ selfish.push(selfish)
 assert((try json.text(selfish) catch e { e.data }) == "bad_value", "Expected a cycle to fail")
 assert(json.text(-0.0) == "-0", "Expected negative zero as json text")
 assert(1 / json.parse("-0") < 0, "Expected json to read negative zero back")
+
+let twice = json.parse("\{\"a\": 1, \"b\": 2, \"a\": 3}")
+assert(twice.keys().join() == "ab" and twice["a"] == 3, "Expected the last duplicate to win")
+assert(
+    reason("1e400") == "json.parse: a number too large at byte 5",
+    "Expected a huge number to fail"
+)
+assert(json.parse("1e-400") == 0, "Expected a tiny number to read as 0")
+assert(json.parse("9007199254740993") == 9007199254740992, "Expected the nearest float")
+assert(json.text([1e30, 100, 0.5, 1e-7]) == "[1e30,100,0.5,1e-7]", "Expected numbers in short form")
+let deep = "[".repeat(128) + "]".repeat(128)
+assert(json.text(json.parse(deep)) == deep, "Expected 128 levels to read back")
+assert(
+    reason("[".repeat(129) + "]".repeat(129)) == "json.parse: nested too deeply at byte 128",
+    "Expected 129 levels to fail"
+)
+assert(
+    (try json.text("\xff") catch e { e.data }) == "bad_value",
+    "Expected text that is not utf8 to fail"
+)
+assert(json.text("a\tb\r") == "\"a\\tb\\r\"", "Expected short escapes")

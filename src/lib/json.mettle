@@ -1,0 +1,231 @@
+// the json module over the json reader and the codec writer
+import "json/json";
+import "codec/core/buf";
+import "codec/core/status";
+import "codec/json/write";
+import "../common/numtext";
+import "../common/vec";
+import "../compile/bytecode";
+import "../runtime/heap";
+import "../runtime/maps";
+import "../runtime/natives";
+import "../runtime/value";
+
+const MOST_TEXT: int64 = 1073741824;
+const MOST_DEPTH: int32 = 200;
+const SEEN_MASK: int32 = 255;
+
+fn parse_failed(c: NativeCall*, r: JsonReader*, text: string) -> bool {
+  var at: int64 = json_error_offset(r);
+  var why = "unexpected byte";
+  if (at >= text.length) {
+    why = "the text ends early";
+  } else if (r->depth >= JSON_MAX_DEPTH && (text[at] == '[' || text[at] == '{')) {
+    why = "nested too deeply";
+  }
+  return refuse(c, "syntax", "{why} at byte {at}");
+}
+
+fn give_string(c: NativeCall*, r: JsonReader*) -> Value {
+  var plain = true;
+  var i: int64 = r->start;
+  while (i < r->stop && plain) {
+    plain = r->text[i] != '\\';
+    i = i + 1;
+  }
+  if (plain) {
+    return new_str(c->heap, r->text + r->start, (int32)(r->stop - r->start));
+  }
+  var n: int64 = json_string_length(r);
+  var block: uint8* = grab(n);
+  json_string_copy(r, block, n);
+  return adopt_str(c->heap, block, (int32)n);
+}
+
+fn place(h: Heap*, parent: Value, key: Value, v: Value) {
+  if (is_map(parent)) {
+    map_set(h, parent, key, v);
+  } else {
+    array_push(h, id_of(parent), v);
+  }
+}
+
+fn json_parse_(c: NativeCall*) -> bool {
+  var text = "";
+  if (!str_arg(c, 0, &text) || !spend(c, text.length >> 6)) {
+    return false;
+  }
+  var r: JsonReader;
+  json_begin(&r, text);
+  var open: Value[130];
+  var depth: int32 = 0;
+  var key: Value = v_nil();
+  var root: Value = v_nil();
+  var seen: int32 = 0;
+  var event: int32 = json_next(&r);
+  while (event != JSON_END) {
+    if (event == JSON_ERROR) {
+      return parse_failed(c, &r, text);
+    }
+    seen = seen + 1;
+    if ((seen & SEEN_MASK) == 0 && !room(c, 0)) {
+      return false;
+    }
+    if (event == JSON_KEY) {
+      key = give_string(c, &r);
+    } else if (event == JSON_OBJECT_END || event == JSON_ARRAY_END) {
+      depth = depth - 1;
+    } else {
+      var made: Value = v_nil();
+      var kind: int32 = event;
+      if (kind == JSON_OBJECT_START) {
+        made = new_map(c->heap);
+      } else if (kind == JSON_ARRAY_START) {
+        made = v_obj(new_array(c->heap, 0));
+      } else if (kind == JSON_STRING) {
+        made = give_string(c, &r);
+      } else if (kind == JSON_NUMBER) {
+        var x: float64 = json_read_float64(&r);
+        if (x - x != 0.0) {
+          return refuse(c, "syntax", "a number too large at byte {r.stop}");
+        }
+        made = v_num(x);
+      } else if (kind == JSON_TRUE) {
+        made = v_bool(true);
+      } else if (kind == JSON_FALSE) {
+        made = v_bool(false);
+      }
+      if (depth == 0) {
+        root = made;
+      } else {
+        place(c->heap, open[depth - 1], key, made);
+      }
+      if (kind == JSON_OBJECT_START || kind == JSON_ARRAY_START) {
+        open[depth] = made;
+        depth = depth + 1;
+      }
+    }
+    event = json_next(&r);
+  }
+  c->out = root;
+  return true;
+}
+
+fn broken(w: CodecJson*) -> bool = w->err != CODEC_OK || w->out->err != CODEC_OK;
+
+fn write_failed(c: NativeCall*, w: CodecJson*, limit: int64) -> bool {
+  var err: int32 = if (w->err != CODEC_OK) { w->err } else { w->out->err };
+  if (err == CODEC_ERR_UTF8) {
+    return refuse(c, "bad_value", "a string is not valid utf8");
+  }
+  if (err == CODEC_ERR_LIMIT) {
+    if (!room(c, limit + 1)) {
+      return false;
+    }
+    return bad(c, "the text is more than {MOST_TEXT} bytes");
+  }
+  if (err == CODEC_ERR_NOMEM) {
+    return bad(c, "out of memory");
+  }
+  return refuse(c, "bad_value", "{codec_error_name(err)}");
+}
+
+fn put_value(c: NativeCall*, w: CodecJson*, v: Value, depth: int32, limit: int64) -> bool {
+  if (depth > MOST_DEPTH) {
+    return refuse(
+      c,
+      "bad_value",
+      "a value nested more than 200 levels or that holds itself"
+    );
+  }
+  if (!spend(c, 1)) {
+    return false;
+  }
+  var h: Heap* = c->heap;
+  if (is_nil(v)) {
+    codec_json_null(w);
+  } else if (is_bool(v)) {
+    codec_json_bool(w, as_bool(v));
+  } else if (is_str(v)) {
+    codec_json_string(w, str_view(h, v));
+  } else if (is_num(v)) {
+    var x: float64 = as_num(v);
+    if (x - x != 0.0) {
+      return refuse(c, "bad_value", "cannot write {num_text(x)}");
+    }
+    codec_json_raw(w, num_text(x));
+  } else if (is_map(v)) {
+    codec_json_object(w);
+    var e: int32 = map_next(h, v, 0);
+    while (e >= 0 && !broken(w)) {
+      var name: Value = map_key_at(h, v, e);
+      if (!is_str(name)) {
+        return refuse(c, "bad_value", "a key must be a string");
+      }
+      codec_json_key(w, str_view(h, name));
+      if (!put_value(c, w, map_value_at(h, v, e), depth + 1, limit)) {
+        return false;
+      }
+      e = map_next(h, v, e + 1);
+    }
+    codec_json_end(w);
+  } else if (is_array(h, v)) {
+    codec_json_array(w);
+    var i: int32 = 0;
+    while (i < h->objs.data[id_of(v)].item_len && !broken(w)) {
+      if (!put_value(c, w, h->objs.data[id_of(v)].items[i], depth + 1, limit)) {
+        return false;
+      }
+      i = i + 1;
+    }
+    codec_json_end(w);
+  } else {
+    return refuse(c, "bad_value", "cannot write {type_of(h, v)}");
+  }
+  return !broken(w) || write_failed(c, w, limit);
+}
+
+fn json_text_(c: NativeCall*) -> bool {
+  if (c->argc < 1) {
+    return bad(c, "needs a value");
+  }
+  var indent = 0;
+  if (!int_arg(c, 1, true, 0, &indent)) {
+    return false;
+  }
+  var limit: int64 = MOST_TEXT;
+  if (c->heap->max_bytes < NO_LIMIT) {
+    limit = c->heap->max_bytes - heap_bytes(c->heap);
+    if (limit > MOST_TEXT) {
+      limit = MOST_TEXT;
+    }
+    if (limit < 1) {
+      limit = 1;
+    }
+  }
+  var b: CodecBuf;
+  codec_buf_init(&b, 256);
+  b.limit = limit;
+  var w: CodecJson;
+  codec_json_init(&w, &b);
+  if (indent > 0) {
+    codec_json_pretty(&w, indent);
+  }
+  var ok: bool = put_value(c, &w, c->args[0], 0, limit);
+  if (ok && codec_json_finish(&w) != CODEC_OK) {
+    ok = write_failed(c, &w, limit);
+  }
+  if (ok && spend(c, b.len >> 6) && room(c, b.len)) {
+    c->out = new_str(c->heap, b.data, (int32)b.len);
+  } else {
+    ok = false;
+  }
+  codec_buf_free(&b);
+  return ok;
+}
+
+export fn natives_json(p: Program*) {
+  module_add(p, "json");
+  member_fn(p, "parse", &json_parse_);
+  member_fn(p, "text", &json_text_);
+}
