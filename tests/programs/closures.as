@@ -74,3 +74,16 @@ assert(
     counters[0]() == 2 and counters[2]() == 3,
     "Expected each closure to keep its own variable"
 )
+
+let made = []
+for x in [1, 2, 3] {
+    made.push(fn () { x })
+    when { x > 0 -> continue, else -> nil }
+}
+assert(made.map(fn (f: fn) -> any { f() }) == [1, 2, 3], "Expected continue to keep each item")
+let named = []
+for k, v in ["a": 1, "b": 2] {
+    named.push(fn () { k })
+    when { v > 0 -> continue, else -> nil }
+}
+assert(named.map(fn (f: fn) -> any { f() }) == ["a", "b"], "Expected continue to keep each key")

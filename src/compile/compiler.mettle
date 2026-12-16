@@ -46,6 +46,7 @@ struct Local {
   thunk: int32;
   touch: int32;
   macro: bool;
+  waits: bool;
 }
 
 // `closes` are the Close instructions before the jumps out of the loop body, which become
@@ -335,6 +336,7 @@ fn declare(c: Compiler*, at: int32, name: int32, constant: bool) -> int32 {
   l.thunk = -1;
   l.touch = 0;
   l.macro = false;
+  l.waits = false;
   l.ready = true;
   l.global = fs->top && fs->block == 0 && fs->locals.len > 0;
   if (l.global) {
@@ -443,6 +445,8 @@ struct Place {
       var line: int32 = owner->line;
       report_place(c, at, "'{name_text(c, name)}' is used before its definition on line {line}");
     }
+  } else if (owner->waits && level == c->funcs.len - 1) {
+    report_place(c, at, "this default reads '{name_text(c, name)}', which gets its value after it");
   } else if (level < c->funcs.len - 1) {
     p.load = Op.LoadUp;
     p.store = Op.StoreUp;
@@ -1148,6 +1152,7 @@ fn compile_for(c: Compiler*, id: int32, f: ForNode) {
     declare(c, at, f.key, true);
   }
   enter_loop(c, acc, false);
+  fs->loops.data[fs->loops.len - 1].first_slot = first;
   var head: int32 = emit(c, step, 0, seq, at);
   fs->code.data[head].c = first;
   var body: int32 = here(c);
@@ -1883,11 +1888,18 @@ fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
     }
   }
   guards[f.params.count] = fs->result;
+  var base: int32 = fs->locals.len - f.params.count;
   for i in 0..f.params.count {
     var p: ParamNode = c->ast->params.data[f.params.first + i];
     if (p.init >= 0) {
       var given: int32 = emit(c, Op.Default, 0, i + 1, at);
+      for k in i..f.params.count {
+        fs->locals.data[base + k].waits = true;
+      }
       expr(c, p.init);
+      for k in i..f.params.count {
+        fs->locals.data[base + k].waits = false;
+      }
       emit(c, Op.StoreLocal, i + 1, 0, at);
       emit(c, Op.Pop, 0, 0, at);
       patch(c, given);

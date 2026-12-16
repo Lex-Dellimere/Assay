@@ -235,7 +235,7 @@ fn brief(vm: Vm*, v: Value) -> string {
     return fail(vm, inst, "the result of {who} must be {want}, not {brief(vm, v)}");
   }
   var param: string = names->text(proto->params[inst->a - 1]);
-  if (param[0] == '#') {
+  while (param.length > 0 && (param[0] == '#' || param[0] == '.')) {
     param = str_slice(param, 1, (int64)param.length - 1);
   }
   var msg: string = "'{param}' of {who} must be {want}, not {brief(vm, v)}";

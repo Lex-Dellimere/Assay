@@ -37,3 +37,7 @@ type inner = { a: u16 }
 type outer = { part: inner, b: u16 } big
 let o = outer { part: inner { a: 1 }, b: 2 }
 assert(o.b == 2, "expected a record to take the order it sits in")
+
+type r = { x: u8, y: u8 } where it.x > 0
+assert(r.decode(r.encode(r { x: 1, y: 2 })) == r { x: 1, y: 2 }, "Expected a tested record named r")
+assert((try r.decode("\x00\x02") catch e { e.data }) == "range", "Expected the test on decode")
