@@ -23,8 +23,9 @@ as hex digits.
 
 There are three kinds of value. Assay finds the kind of each name from its use.
 
-- A number is a whole number. Arithmetic gives the exact result. A number holds at most 63
-  bits, and Assay refuses a program in which some value could pass that.
+- A number is a whole number from -9223372036854775807 to 9223372036854775806. Arithmetic
+  gives the exact result, and Assay refuses a program in which some value could leave that
+  range.
 - The answer of a test is `yes` or `no`.
 - A run of bits has a length in bits. `"text"` is the bytes of the text, and `hex "45 00 ff"`
   is the bytes written as hex digits.

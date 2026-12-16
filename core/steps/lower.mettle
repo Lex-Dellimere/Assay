@@ -323,14 +323,12 @@ fn fold(op: int32, a: int64, b: int64, ok: bool*) -> int64 {
     }
     return if (op == T_SLASH) { a / b } else { a % b };
   }
-  if (op == T_AMP) {
-    return a & b;
-  }
-  if (op == T_PIPE) {
-    return a | b;
-  }
-  if (op == T_CARET) {
-    return a ^ b;
+  if (op == T_AMP || op == T_PIPE || op == T_CARET) {
+    var joined: int64 = if (op == T_AMP) { a & b } else if (op == T_PIPE) { a | b } else { a ^ b };
+    if (joined > MOST || joined < LEAST) {
+      *ok = false;
+    }
+    return joined;
   }
   if (op == T_SHL || op == T_SHR) {
     if (b < 0 || b > 62) {

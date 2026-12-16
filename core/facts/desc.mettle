@@ -359,6 +359,9 @@ export fn d_mod(a: Desc, b: Desc) -> Desc {
   if (a.hi != POS && a.hi < b.lo) {
     return a;
   }
+  if (d_single(b) && a.hi != POS && a.lo / b.lo == a.hi / b.lo) {
+    return d_range(a.lo % b.lo, a.hi % b.lo);
+  }
   var d: Desc = d_any();
   d.lo = 0;
   d.hi = if (b.hi == POS) { a.hi } else { b.hi - 1 };

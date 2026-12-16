@@ -124,12 +124,15 @@ Every claim in this document rests on one of these checks, and each check is in 
   same. The build must give no warning from Mettle. The same programs are built for riscv64
   and run under qemu.
 - A fuzzer in `tools/fuzz.py` writes random programs, compares the interpreter with the build,
-  and compares both with its own evaluator. Its runs found nine faults: seven
-  in the Mettle writer, one in the folding of constants and one in the facts pass, which ran
-  without end on a name copied to itself. One of the seven gave a wrong answer in the built
-  program: a table row whose second test never holds was written as a plain `if` and `else`,
-  so the row after it was skipped. Each fault is fixed and each program is a test under
-  `tests/found`. After the fixes 750 fresh programs gave no finding.
+  and compares both with its own evaluator. It found twelve faults. Three gave a wrong
+  answer in the built program while the interpreter was right: a table row whose second test
+  never holds was written as a plain `if` and `else`, so the row after it was skipped; a shift
+  by 32 or more ran in a 32 bit register; and a clamp was written at the width of its operand
+  with a bound that width cannot hold. One was in the facts pass, which ran without end on a
+  name copied to itself. Two let a constant leave the range of a number unnoticed. One
+  refused a valid call whose `where` line takes `mod 3`. The rest broke the build of the
+  written Mettle. Each is fixed, and 23 of its programs are tests under `tests/found`. After
+  the fixes 1 000 fresh programs gave no finding.
 - Each idea was searched in published work before it was called new, and the search with its
   sources is in [prior work](prior-work.md).
 

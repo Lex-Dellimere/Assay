@@ -65,6 +65,8 @@ fn errors() {
   failure("divide", "total is 0..1000 and people is 0..10");
   failure("each_whole", "the length of 'data' is not known to be a multiple of 24 bits");
   failure("field_twice", "the layout already has a field named 'a'");
+  failure("fold_and", "fold_and.as:1:11: error: this passes 63 bits");
+  failure("fold_or", "fold_or.as:1:7: error: this passes 63 bits");
   failure("keyword_name", "'bytes' is a word of the language");
   failure("lane_carry", "this value is not known to fit the 8 bits of its field");
   failure("loop_grows", "loop_grows.as:5:13: error: this can pass 63 bits");
@@ -108,7 +110,7 @@ fn project() {
   all("lanes");
   all("register");
   errors();
-  for n in 1..17 {
+  for n in 1..24 {
     found(n);
   }
   proved("crc", "mettle proved 13 facts");

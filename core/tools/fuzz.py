@@ -1071,7 +1071,7 @@ class Ev:
             raise Dom('steps')
 
     def chk(self, v):
-        if abs(v) > MAXV:
+        if v < -2 ** 63 or v > 2 ** 63 - 1:
             raise Dom('overflow')
         return v
 
@@ -1264,6 +1264,7 @@ def expected_lines(prog):
     env = {}
     lines = []
     for s in prog[2]:
+        ev.steps = 0
         if s[0] == 'bind':
             env[s[1]] = ev.ev(s[2], env)
         elif s[0] == 'check':
@@ -1372,10 +1373,11 @@ def build_top(prog, gen, rng):
     checks = []
     for c in rng.sample(calls, min(len(calls), rng.choice([0, 1, 2]))):
         env = {}
-        for s in top:
-            if s[0] == 'bind':
-                env[s[1]] = ev.ev(s[2], env)
+        ev.steps = 0
         try:
+            for s in top:
+                if s[0] == 'bind':
+                    env[s[1]] = ev.ev(s[2], env)
             v = ev.ev(c, env)
         except Dom:
             continue
@@ -1390,6 +1392,11 @@ def edge_pair(rng):
                     2 ** 32])
     big = lit(v) if rng.random() < 0.5 else lit(-v)
     small = lit(rng.choice([0, 1, 1, 2, 3, 7]))
+    if rng.random() < 0.4:
+        w = rng.choice([MAXV, MAXV - 1, 2 ** 62, 2 ** 62 - 1, 2 ** 32 - 1, 2 ** 31, 3, 5])
+        other = lit(w) if rng.random() < 0.5 else lit(-w)
+        mix = ['bin', rng.choice(['&', '|', '^', '&', '|']), big, other]
+        return ['bin', rng.choice(['+', '-']), small, mix]
     op = rng.choice(['+', '-', '*', '+', '-', '<<', '>>', '&', '|', '^'])
     if rng.random() < 0.5:
         e = ['bin', op, big, small]
@@ -1847,7 +1854,7 @@ def tally(stats, prog, res, do_build):
 
 
 def handle(i, seed, stats):
-    edge = i % 4 == 3
+    edge = i % 4 == 3 or os.environ.get('FUZZ_EDGE') == 'all'
     if edge:
         prog = make_edge_program(seed, i)
     else:
@@ -1937,6 +1944,7 @@ def main():
     print('findings by kind:', dict(stats.findings))
     for no, kind, detail, base in stats.saved:
         print('  finding_%d %s: %s' % (no, kind, detail[:100]))
+    os.remove(BIN)
 
 
 if __name__ == '__main__':
