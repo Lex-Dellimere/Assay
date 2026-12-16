@@ -1389,7 +1389,29 @@ def build_top(prog, gen, rng):
     return prog
 
 
+def edge_pair(rng):
+    v = rng.choice([MAXV, MAXV - 1, MAXV - 2, 2 ** 62, 2 ** 62 - 1, 2 ** 62 + 1, 2 ** 31,
+                    2 ** 32])
+    big = lit(v) if rng.random() < 0.5 else lit(-v)
+    small = lit(rng.choice([0, 1, 1, 2, 3, 7]))
+    op = rng.choice(['+', '-', '*', '+', '-', '<<', '>>', '&', '|', '^'])
+    if rng.random() < 0.5:
+        e = ['bin', op, big, small]
+    else:
+        e = ['bin', op, small, big]
+    t = rng.random()
+    if t < 0.15:
+        e = ['neg', e]
+    elif t < 0.3:
+        e = ['inv', e]
+    elif t < 0.4:
+        e = ['bin', rng.choice(['+', '-']), e, lit(rng.choice([1, 2]))]
+    return e
+
+
 def edge_expr(rng, depth):
+    if depth >= 2 and rng.random() < 0.5:
+        return edge_pair(rng)
     pool = [MAXV, MAXV - 1, 2 ** 62, 2 ** 62 - 1, 2 ** 62 + 1, 2 ** 31, 2 ** 32 - 1, 1, 0, 2, 3,
             63, 62]
     if depth <= 0 or rng.random() < 0.3:

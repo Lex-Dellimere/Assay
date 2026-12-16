@@ -5,12 +5,29 @@ import "common/vec";
 import "common/interner";
 import "step";
 
+// a name the tool makes up, with _ added until no name of the definition is the same
+export fn made_name(prog: Program*, f: Func*, base: string) -> string {
+  var name: string = base;
+  var clash: bool = true;
+  while (clash) {
+    clash = false;
+    for i in 0..f->slots.len {
+      var id: int32 = f->slots.data[i].name;
+      clash = clash || (id >= 0 && prog->names->text(id) == name);
+    }
+    if (clash) {
+      name = "{name}_";
+    }
+  }
+  return name;
+}
+
 export fn slot_text(prog: Program*, f: Func*, slot: int32) -> string {
   var s: Slot = f->slots.data[slot];
   if (s.name >= 0) {
     return prog->names->text(s.name);
   }
-  return "t{s.temp}";
+  return made_name(prog, f, "t{s.temp}");
 }
 
 fn number_text(k: int64) -> string {

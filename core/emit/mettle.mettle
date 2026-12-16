@@ -30,6 +30,7 @@ export struct Emit {
   local: bool*;
   chain: bool*;
   last_row: bool;
+  broke: bool;
   opened: int32;
   limit: int32;
   inner: bool;
@@ -87,9 +88,34 @@ fn safe_name(e: Emit*, raw: string) -> string {
 fn slot_code(e: Emit*, slot: int32) -> string {
   var s: Slot = e->f->slots.data[slot];
   if (s.name < 0) {
-    return "t{s.temp}";
+    return made_name(e->prog, e->f, "t{s.temp}");
   }
   return safe_name(e, e->prog->names->text(s.name));
+}
+
+// the names of the counter, the bound, the first value and the labels of the step at `i`
+fn ci(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "i{i}");
+}
+
+fn cn(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "n{i}");
+}
+
+fn cr(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "r{i}");
+}
+
+fn cf(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "f{i}");
+}
+
+fn crows(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "rows{i}");
+}
+
+fn cdone(e: Emit*, i: int32) -> string {
+  return made_name(e->prog, e->f, "done{i}");
 }
 
 // the register type that holds every number of a description on the target
@@ -137,6 +163,11 @@ fn work_type(e: Emit*, st: Step*, result: Desc) -> string {
   }
   if (e->prove) {
     return "int64";
+  }
+  var count: Desc = operand_desc(e, st->b, st->kb);
+  var wide: bool = (st->op == OP_SHL || st->op == OP_SHR) && (count.hi == POS || count.hi >= 32);
+  if (wide) {
+    return if (all.lo == NEG || all.lo < 0) { "int64" } else { "uint64" };
   }
   return num_type(e->target, all);
 }
@@ -217,7 +248,15 @@ fn arithmetic(e: Emit*, i: int32) -> string {
     }
     var lo: string = literal(st->kb, w);
     var hi: string = literal(st->kc, w);
+    var held: Desc = operand_desc(e, st->a, st->ka);
+    var above: bool = !e->prove && held.lo != NEG && held.lo >= st->kb;
+    var below: bool = !e->prove && held.hi != POS && held.hi <= st->kc;
     expr = "if ({a} < {lo}) {{ {lo} } else if ({a} > {hi}) {{ {hi} } else {{ {a} }";
+    if (above) {
+      expr = "if ({a} > {hi}) {{ {hi} } else {{ {a} }";
+    } else if (below) {
+      expr = "if ({a} < {lo}) {{ {lo} } else {{ {a} }";
+    }
   } else {
     var b: string = operand(e, st->b, st->kb, w);
     expr = "{a} {symbol(st->op)} {b}";
@@ -295,22 +334,31 @@ fn type_says(e: Emit*, i: int32) -> bool {
     return false;
   }
   var st: Step* = &e->f->steps.data[i - 1];
-  if (!is_compare(st->op) || st->a < 0 || st->b != IMM || !is_param(e, st->a)) {
+  if (!is_compare(st->op)) {
     return false;
   }
-  var held: Desc = type_range(slot_type(e, st->a));
-  var limit: Desc = d_const(st->kb);
+  var a: Desc = d_const(st->ka);
+  var b: Desc = d_const(st->kb);
+  var left: bool = st->a >= 0 && st->b == IMM && is_param(e, st->a);
+  var right: bool = st->b >= 0 && st->a == IMM && is_param(e, st->b);
+  if (left) {
+    a = type_range(slot_type(e, st->a));
+  } else if (right) {
+    b = type_range(slot_type(e, st->b));
+  } else {
+    return false;
+  }
   if (st->op == OP_GE) {
-    return d_le(limit, held) == YES;
+    return d_le(b, a) == YES;
   }
   if (st->op == OP_GT) {
-    return d_lt(limit, held) == YES;
+    return d_lt(b, a) == YES;
   }
   if (st->op == OP_LE) {
-    return d_le(held, limit) == YES;
+    return d_le(a, b) == YES;
   }
   if (st->op == OP_LT) {
-    return d_lt(held, limit) == YES;
+    return d_lt(a, b) == YES;
   }
   return false;
 }
@@ -377,6 +425,25 @@ fn take_code(e: Emit*, i: int32) -> string {
   return "{dst} = {cast(ty, "uint64", "{helper}({p}, {start}, {width})")};";
 }
 
+// the type of a parameter: it holds every value given and every value the body writes to it
+fn param_type(e: Emit*, inst: Inst*, k: int32) -> string {
+  var f: Func* = e->prog->funcs.data[inst->func];
+  var given: AVal = inst->given.data[k];
+  var hull: AVal = inst->hull.data[f->params.data[k]];
+  if (given.kind == V_NUM && hull.kind == V_NUM) {
+    given.d = d_join(given.d, hull.d);
+  }
+  return val_type(e, given);
+}
+
+// the ending of the name of the form of a definition that a call from Assay code runs
+fn inside_name(e: Emit*, callee: Inst*, target: int32) -> string {
+  if (e->prove || e->fx->entry.data[callee->func] != target) {
+    return "";
+  }
+  return "_in";
+}
+
 fn call_code(e: Emit*, i: int32) -> string {
   var st: Step* = &e->f->steps.data[i];
   var target: int32 = built_for(e->fx, e->inst->target.data[i]);
@@ -384,7 +451,7 @@ fn call_code(e: Emit*, i: int32) -> string {
   var args: string = "";
   for k in 0..st->c {
     var slot: int32 = e->f->args.data[st->b + k];
-    var want: string = val_type(e, callee->given.data[k]);
+    var want: string = param_type(e, callee, k);
     var arg: string = operand(e, slot, 0, want);
     if (e->inst->hull.data[slot].kind != V_NUM) {
       arg = slot_code(e, slot);
@@ -393,10 +460,10 @@ fn call_code(e: Emit*, i: int32) -> string {
   }
   var got: string = val_type(e, callee->result);
   var ty: string = slot_type(e, st->dst);
-  var inside: string = if (e->fx->entry.data[callee->func] == target) { "_in" } else { "" };
-  if (e->prove) {
-    inside = "";
+  if (e->reads[st->dst] == 0 && !e->prove) {
+    return "{inst_name(e, target)}{inside_name(e, callee, target)}({args});";
   }
+  var inside: string = inside_name(e, callee, target);
   var expr: string = "{inst_name(e, target)}{inside}({args})";
   if (callee->result.kind != V_NUM) {
     return "{slot_code(e, st->dst)} = {expr};";
@@ -524,10 +591,11 @@ fn step_code(e: Emit*, i: int32) -> string {
     return print_code(e, i);
   }
   if (op == OP_DONE && !e->chain[st->c] && e->prove) {
-    return "done{st->c} = true;";
+    return "{cdone(e, st->c)} = true;";
   }
   if (op == OP_DONE && !e->chain[st->c] && !e->last_row) {
-    return "break rows{st->c};";
+    e->broke = true;
+    return "break {crows(e, st->c)};";
   }
   return "";
 }
@@ -843,13 +911,13 @@ fn whole_bytes_guard(e: Emit*) {
 fn passes(e: Emit*, head: int32) -> string {
   var st: Step* = &e->f->steps.data[head];
   if (st->op == OP_REPEAT) {
-    return "r{head}";
+    return "{cr(e, head)}";
   }
   if (st->op == OP_FOR) {
-    return "(i{head} - f{head})";
+    return "({ci(e, head)} - {cf(e, head)})";
   }
   var bytes: bool = st->kb % 8 == 0 && st->kb <= 56;
-  return "(i{head} / {if (bytes) { st->kb / 8 } else { st->kb }})";
+  return "({ci(e, head)} / {if (bytes) { st->kb / 8 } else { st->kb }})";
 }
 
 // what holds at the top of every pass of a loop, for the prover
@@ -858,10 +926,10 @@ fn invariant(e: Emit*, head: int32) {
     return;
   }
   var st: Step* = &e->f->steps.data[head];
-  var counter: string = if (st->op == OP_REPEAT) { "r{head}" } else { "i{head}" };
-  var all: string = if (st->op == OP_FOR) { "{counter} >= f{head}" } else { "{counter} >= 0" };
+  var counter: string = if (st->op == OP_REPEAT) { cr(e, head) } else { ci(e, head) };
+  var all: string = if (st->op == OP_FOR) { "{counter} >= {cf(e, head)}" } else { "{counter} >= 0" };
   if (st->op == OP_EACH && st->kb % 8 == 0 && st->kb <= 56) {
-    all = "{all} && {counter} <= n{head} && {counter} % {st->kb / 8} == 0";
+    all = "{all} && {counter} <= {cn(e, head)} && {counter} % {st->kb / 8} == 0";
   }
   for slot in 0..e->f->slots.len {
     var written: bool = false;
@@ -899,9 +967,9 @@ fn invariant(e: Emit*, head: int32) {
 fn loop_head(e: Emit*, i: int32) {
   var st: Step* = &e->f->steps.data[i];
   if (st->op == OP_REPEAT) {
-    line(e, "var r{i}: int64 = 0;");
+    line(e, "var {cr(e, i)}: int64 = 0;");
     var count: string = operand(e, st->a, st->ka, "int64");
-    keep(e, i, "while (r{i} < {count}) {{");
+    keep(e, i, "while ({cr(e, i)} < {count}) {{");
     e->depth = e->depth + 1;
     invariant(e, i);
     e->depth = e->depth - 1;
@@ -912,28 +980,28 @@ fn loop_head(e: Emit*, i: int32) {
   if (st->op == OP_FOR) {
     var first: string = operand(e, st->a, st->ka, "int64");
     var last: string = operand(e, st->b, st->kb, "int64");
-    line(e, "var i{i}: int64 = {first};");
-    line(e, "var n{i}: int64 = {last};");
+    line(e, "var {ci(e, i)}: int64 = {first};");
+    line(e, "var {cn(e, i)}: int64 = {last};");
     if (e->prove) {
-      line(e, "var f{i}: int64 = i{i};");
+      line(e, "var {cf(e, i)}: int64 = {ci(e, i)};");
     }
-    keep(e, i, "while (i{i} <= n{i}) {{");
+    keep(e, i, "while ({ci(e, i)} <= {cn(e, i)}) {{");
     e->depth = e->depth + 1;
     invariant(e, i);
     if (e->reads[st->dst] > 0) {
-      line(e, "{dst} = ({ty})i{i};");
+      line(e, "{dst} = ({ty}){ci(e, i)};");
     }
     e->depth = e->depth - 1;
     return;
   }
   var bits: string = slot_code(e, st->a);
   var p: string = "{bits}.p";
-  line(e, "var i{i}: int64 = 0;");
+  line(e, "var {ci(e, i)}: int64 = 0;");
   if (st->kb % 8 == 0 && st->kb <= 56) {
     var w: string = if (st->kb > 32) { "uint64" } else { "uint32" };
-    var index: string = "i{i}";
-    line(e, "var n{i}: int64 = {bits}.n >> 3;");
-    keep(e, i, "while (i{i} < n{i}) {{");
+    var index: string = ci(e, i);
+    line(e, "var {cn(e, i)}: int64 = {bits}.n >> 3;");
+    keep(e, i, "while ({ci(e, i)} < {cn(e, i)}) {{");
     e->depth = e->depth + 1;
     invariant(e, i);
     if (e->reads[st->dst] > 0) {
@@ -941,34 +1009,41 @@ fn loop_head(e: Emit*, i: int32) {
     }
   } else {
     var helper: string = if (st->kc == BIG) { "assay_take_big" } else { "assay_take_little" };
-    keep(e, i, "while (i{i} < {bits}.n) {{");
+    keep(e, i, "while ({ci(e, i)} < {bits}.n) {{");
     e->depth = e->depth + 1;
     invariant(e, i);
     if (e->reads[st->dst] > 0) {
-      line(e, "{dst} = ({ty}){helper}({p}, i{i}, {st->kb});");
+      line(e, "{dst} = ({ty}){helper}({p}, {ci(e, i)}, {st->kb});");
     }
   }
   e->depth = e->depth - 1;
 }
 
-fn loop_tail(e: Emit*, head: int32, i: int32) {
+fn loop_tail(e: Emit*, head: int32, i: int32, body_leaves: bool) {
   var st: Step* = &e->f->steps.data[head];
   e->depth = e->depth + 1;
+  if (body_leaves) {
+    e->depth = e->depth - 1;
+    keep(e, i, "}");
+    return;
+  }
   if (st->op == OP_REPEAT) {
-    line(e, "r{head} = r{head} + 1;");
+    line(e, "{cr(e, head)} = {cr(e, head)} + 1;");
   } else if (st->op == OP_FOR) {
-    line(e, "i{head} = i{head} + 1;");
+    line(e, "{ci(e, head)} = {ci(e, head)} + 1;");
   } else if (st->kb % 8 == 0 && st->kb <= 56) {
-    line(e, "i{head} = i{head} + {st->kb / 8};");
+    line(e, "{ci(e, head)} = {ci(e, head)} + {st->kb / 8};");
   } else {
-    line(e, "i{head} = i{head} + {st->kb};");
+    line(e, "{ci(e, head)} = {ci(e, head)} + {st->kb};");
   }
   e->depth = e->depth - 1;
   keep(e, i, "}");
 }
 
 // writes the steps from `from` up to `to`
-fn block(e: Emit*, from: int32, to: int32) {
+// writes the steps from `from` up to `to`, and says whether control always leaves by a return
+fn block(e: Emit*, from: int32, to: int32) -> bool {
+  var leaves: bool = false;
   var i: int32 = from;
   while (i < to) {
     var st: Step* = &e->f->steps.data[i];
@@ -979,34 +1054,12 @@ fn block(e: Emit*, from: int32, to: int32) {
       continue;
     }
     if (op == OP_IF) {
+      leaves = branch(e, i);
       var mid: int32 = st->aux;
       var has_else: bool = e->f->steps.data[mid].op == OP_ELSE;
-      var end: int32 = if (has_else) { e->f->steps.data[mid].aux } else { mid };
-      if (verdict != BOTH) {
-        settled_test(e, i, verdict);
-      }
-      if (verdict == YES) {
-        block(e, i + 1, mid);
-      } else if (verdict == NO) {
-        if (has_else) {
-          block(e, mid + 1, end);
-        }
-      } else {
-        keep(e, i, "if ({condition(e, i)}) {{");
-        e->depth = e->depth + 1;
-        block(e, i + 1, mid);
-        e->depth = e->depth - 1;
-        if (has_else && e->inst->seen.data[mid + 1]) {
-          keep(e, mid, "} else {{");
-          e->depth = e->depth + 1;
-          block(e, mid + 1, end);
-          e->depth = e->depth - 1;
-        }
-        keep(e, end, "}");
-      }
-      i = end + 1;
+      i = (if (has_else) { e->f->steps.data[mid].aux } else { mid }) + 1;
     } else if (op == OP_ROWS) {
-      rows(e, i);
+      leaves = rows(e, i);
       i = st->aux + 1;
     } else if (op == OP_NEED) {
       if (verdict != BOTH) {
@@ -1016,31 +1069,71 @@ fn block(e: Emit*, from: int32, to: int32) {
         keep(e, i, "if ({condition(e, i)}) {{");
         e->depth = e->depth + 1;
         e->opened = e->opened + 1;
+        leaves = false;
       }
       i = i + 1;
     } else if (opens(op)) {
       if (verdict != NO) {
         loop_head(e, i);
         e->depth = e->depth + 1;
-        block(e, i + 1, st->aux);
+        var body_leaves: bool = block(e, i + 1, st->aux);
         e->depth = e->depth - 1;
-        loop_tail(e, i, st->aux);
+        loop_tail(e, i, st->aux, body_leaves);
+        leaves = false;
       }
       i = st->aux + 1;
     } else {
+      var code: string = "";
       if (is_plain(op) && (!e->live[i] || is_folded(e, i))) {
         keep(e, i, "");
       } else if (settled(e, i)) {
-        keep(e, i, declared(e, i, settled_code(e, i)));
+        code = declared(e, i, settled_code(e, i));
+        keep(e, i, code);
       } else {
         certify_args(e, i);
         certify_ret(e, i);
-        keep(e, i, declared(e, i, step_code(e, i)));
+        code = declared(e, i, step_code(e, i));
+        keep(e, i, code);
         certify(e, i);
+      }
+      if (code.length > 0) {
+        leaves = op == OP_RET;
       }
       i = i + 1;
     }
   }
+  return leaves;
+}
+
+// an if with its else, and whether both sides always leave by a return
+fn branch(e: Emit*, i: int32) -> bool {
+  var st: Step* = &e->f->steps.data[i];
+  var verdict: int32 = e->inst->verdict.data[i];
+  var mid: int32 = st->aux;
+  var has_else: bool = e->f->steps.data[mid].op == OP_ELSE;
+  var end: int32 = if (has_else) { e->f->steps.data[mid].aux } else { mid };
+  if (verdict != BOTH) {
+    settled_test(e, i, verdict);
+  }
+  if (verdict == YES) {
+    return block(e, i + 1, mid);
+  }
+  if (verdict == NO) {
+    return has_else && block(e, mid + 1, end);
+  }
+  keep(e, i, "if ({condition(e, i)}) {{");
+  e->depth = e->depth + 1;
+  var yes_leaves: bool = block(e, i + 1, mid);
+  e->depth = e->depth - 1;
+  var no_leaves: bool = false;
+  if (has_else && e->inst->seen.data[mid + 1]) {
+    keep(e, mid, "} else {{");
+    e->depth = e->depth + 1;
+    no_leaves = block(e, mid + 1, end);
+    e->depth = e->depth - 1;
+  }
+  keep(e, end, "}");
+  return yes_leaves && no_leaves;
 }
 
 // turns name = value into a declaration when the slot is declared where it is made
@@ -1093,6 +1186,9 @@ fn live_needs(e: Emit*, row: int32) -> int32 {
     if (st->op == OP_NEED && e->inst->seen.data[k] && e->inst->verdict.data[k] == BOTH) {
       count = count + 1;
     }
+    if (st->op == OP_NEED && e->inst->seen.data[k] && e->inst->verdict.data[k] == NO && count > 0) {
+      return 2;
+    }
     k = k + 1;
   }
   return count;
@@ -1112,7 +1208,7 @@ fn row_follows(e: Emit*, from: int32, end: int32) -> bool {
 }
 
 // a table: an if and else chain when each row has one test, else nested ifs in one block to leave
-fn rows(e: Emit*, i: int32) {
+fn rows(e: Emit*, i: int32) -> bool {
   var end: int32 = e->f->steps.data[i].aux;
   var chain: bool = true;
   var k: int32 = i + 1;
@@ -1126,14 +1222,18 @@ fn rows(e: Emit*, i: int32) {
   e->chain[i] = chain;
   var outer: int32 = e->opened;
   var outer_last: bool = e->last_row;
+  var outer_broke: bool = e->broke;
+  var all_leave: bool = true;
+  var open_end: bool = true;
   e->last_row = false;
+  e->broke = false;
   var elses: int32 = 0;
   var flagged: bool = !chain && e->prove;
   var guarded: bool = false;
   if (flagged) {
-    line(e, "var done{i}: bool = false;");
+    line(e, "var {cdone(e, i)}: bool = false;");
   } else if (!chain) {
-    keep(e, i, "rows{i}: while (true) {{");
+    keep(e, i, "{crows(e, i)}: while (true) {{");
     e->depth = e->depth + 1;
   }
   k = i + 1;
@@ -1146,12 +1246,14 @@ fn rows(e: Emit*, i: int32) {
     var more: bool = row_follows(e, st->aux + 1, end);
     var was_last: bool = e->last_row;
     if (flagged && guarded) {
-      line(e, "if (!done{i}) {{");
+      line(e, "if (!{cdone(e, i)}) {{");
       e->depth = e->depth + 1;
     }
     e->opened = 0;
     e->last_row = !more && live_needs(e, k) == 0;
-    block(e, k + 1, st->aux);
+    var row_leaves: bool = block(e, k + 1, st->aux);
+    all_leave = all_leave && row_leaves;
+    open_end = e->opened > 0 || !row_leaves;
     e->last_row = was_last;
     if (chain && e->opened == 1 && more) {
       e->depth = e->depth - 1;
@@ -1175,13 +1277,20 @@ fn rows(e: Emit*, i: int32) {
     e->depth = e->depth - 1;
     line(e, "}");
   }
+  var leaves: bool = chain && all_leave && !open_end;
   if (!chain && !flagged) {
-    line(e, "break rows{i};");
+    if (open_end) {
+      line(e, "break {crows(e, i)};");
+      e->broke = true;
+    }
+    leaves = !e->broke;
     e->depth = e->depth - 1;
     keep(e, end, "}");
   }
   e->opened = outer;
   e->last_row = outer_last;
+  e->broke = outer_broke;
+  return leaves;
 }
 
 fn skip_block(e: Emit*, i: int32) -> int32 {
@@ -1217,9 +1326,10 @@ fn declare_slots(e: Emit*) {
       var st: Step* = &e->f->steps.data[i];
       var looped: bool = e->inst->seen.data[i] && is_loop(st->op) && i < e->limit;
       looped = looped && e->inst->verdict.data[i] != NO && e->reads[slot] > 0;
-      written = written || (st->dst == slot && (e->live[i] || looped));
+      var writes: bool = if (is_loop(st->op)) { looped } else { e->live[i] };
+      written = written || (st->dst == slot && writes);
     }
-    if (!written || e->local[slot]) {
+    if (!written || e->local[slot] || e->reads[slot] == 0) {
       v.kind = V_NONE;
     }
     if (!is_param && v.kind == V_BITS) {
@@ -1255,7 +1365,7 @@ fn function(e: Emit*, id: int32) {
   e->f = e->prog->funcs.data[e->inst->func];
   var params: string = "";
   for p in 0..e->f->params.len {
-    var one: string = "{slot_code(e, e->f->params.data[p])}: {val_type(e, e->inst->given.data[p])}";
+    var one: string = "{slot_code(e, e->f->params.data[p])}: {param_type(e, e->inst, p)}";
     params = if (p == 0) { one } else { "{params}, {one}" };
   }
   var is_main: bool = e->inst->func == e->prog->main;
@@ -1288,7 +1398,11 @@ fn function(e: Emit*, id: int32) {
     whole_bytes_guard(e);
   }
   declare_slots(e);
-  block(e, 0, e->limit);
+  var leaves: bool = block(e, 0, e->limit);
+  var wrapper: bool = is_entry && !e->inner && !e->prove;
+  if (!leaves && !wrapper && !is_main) {
+    line(e, "return {zero(e)};");
+  }
   if (is_entry && !e->inner && !e->prove) {
     var args: string = "";
     for p in 0..e->f->params.len {

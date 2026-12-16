@@ -436,7 +436,8 @@ fn set(r: Run*, s: State*, i: int32, slot: int32, v: AVal) {
   r->inst->facts.data[i] = if (old.kind == V_NONE) { kept } else { join_val(old, kept) };
   r->inst->seen.data[i] = true;
   var h: AVal = r->inst->hull.data[slot];
-  r->inst->hull.data[slot] = if (h.kind == V_NONE) { kept } else { join_val(h, kept) };
+  var fresh: bool = h.kind == V_NONE || h.kind == V_ANY;
+  r->inst->hull.data[slot] = if (fresh) { kept } else { join_val(h, kept) };
 }
 
 fn mark(r: Run*, i: int32, verdict: int32) {
@@ -1632,9 +1633,9 @@ fn analyse(
     if (inst->given.data[i].kind == V_ANY) {
       inst->given.data[i] = s.vals[slot];
     }
-    if (inst->hull.data[slot].kind == V_ANY) {
-      inst->hull.data[slot] = inst->given.data[i];
-    }
+    var seen: AVal = inst->hull.data[slot];
+    var both: bool = seen.kind == inst->given.data[i].kind && seen.kind != V_ANY;
+    inst->hull.data[slot] = if (both) { join_val(seen, inst->given.data[i]) } else { inst->given.data[i] };
   }
   state_free(&s);
   inst->busy = false;

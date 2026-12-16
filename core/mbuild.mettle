@@ -27,6 +27,14 @@ fn riscv(name: string) {
   mb_test_set("riscv_{name}", "matrix", "release");
 }
 
+// a program the fuzzer found a fault with: the interpreter and the build must agree on it
+fn found(n: int32) {
+  var assay = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
+  mb_test_cmd("found_{n}", "sh -c 'sh tests/same.sh {assay} tests/found/found_{n}.as'");
+  mb_test_set("found_{n}", "expect-output", "same output, status 0");
+  mb_test_set("found_{n}", "matrix", "release");
+}
+
 fn all(name: string) {
   program(name);
   listing(name);
@@ -98,6 +106,9 @@ fn project() {
   all("ipv4");
   all("lanes");
   errors();
+  for n in 1..15 {
+    found(n);
+  }
   proved("crc", "mettle proved 13 facts");
   proved("sum", "mettle proved 13 facts");
   proved("tables", "mettle proved 4 facts");

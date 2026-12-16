@@ -223,6 +223,12 @@ fn word(lx: Lexer*) {
     step(lx);
   }
   var text: string = str_slice(lx->src, (int64)start, (int64)(lx->pos - start));
+  for i in 0..text.length {
+    if (text[i] >= 'A' && text[i] <= 'Z') {
+      fail(lx, start, col, "a name uses small letters, digits and _");
+      return;
+    }
+  }
   var kind: int32 = T_NAME;
   for i in 0..WORDS.length {
     if (WORDS[i] == text) {
