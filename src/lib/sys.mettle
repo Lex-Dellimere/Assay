@@ -1,4 +1,4 @@
-// the io fs and os modules
+// the io fs and os modules over std io, file, fs and process
 import "std/arena";
 import "std/conv";
 import "std/core";
@@ -19,43 +19,42 @@ import "../runtime/maps";
 import "../runtime/natives";
 import "../runtime/value";
 
-extern fn sys_exit(code: int32) = "exit";
-
 const MAX_FILE: int64 = 1073741824;
+const DIR_MODE: int32 = 493;
+const EPERM: int64 = 1;
 
-fn write_to(c: NativeCall*, fp: cstring) -> bool {
+fn write_to(c: NativeCall*, to_err: bool) -> bool {
   var out: Vec<uint8>;
   for i in 0..c->argc {
     show_into(c->heap, c->args[i], &out, 0);
   }
-  write_whole(fp, out.data, (int64)out.len);
+  var text: string = str_from_bytes((cstring)out.data, (int64)out.len);
+  if (to_err) {
+    print_err(text);
+  } else {
+    print(text);
+  }
   out.release();
   return true;
 }
 
-fn io_write(c: NativeCall*) -> bool = write_to(c, get_stdout());
+fn io_write(c: NativeCall*) -> bool = write_to(c, false);
 
-fn io_warn(c: NativeCall*) -> bool = write_to(c, get_stderr());
+fn io_warn(c: NativeCall*) -> bool = write_to(c, true);
 
-// The next line of standard input without its line break, or nil at the end.
 fn io_read_line(c: NativeCall*) -> bool {
-  var chunk: uint8[4096];
   var out: Vec<uint8>;
   var got = false;
   fflush(get_stdout());
   input_lock();
-  while (fgets((cstring)&chunk[0], 4096, get_stdin()) != 0) {
+  var ch: int32 = getchar();
+  while (ch >= 0 && ch != '\n') {
     got = true;
-    var n: int64 = cstr_len((cstring)&chunk[0]);
-    for i in 0..n {
-      out.push(chunk[i]);
-    }
-    if (n > 0 && chunk[n - 1] == '\n') {
-      out.len = out.len - 1;
-      break;
-    }
+    out.push((uint8)ch);
+    ch = getchar();
   }
   input_unlock();
+  got = got || ch == '\n';
   if (out.len > 0 && out.data[out.len - 1] == '\r') {
     out.len = out.len - 1;
   }
@@ -82,16 +81,18 @@ fn io_read_all(c: NativeCall*) -> bool {
   return true;
 }
 
-// Fails a call with the kind and words for an error code of the system.
 export fn fs_fail(c: NativeCall*, code: int64, path: string) -> bool {
-  if (code == 2 || code == 20) {
+  if (code == FS_ENOENT || code == FS_ENOTDIR) {
     return refuse(c, "not_found", "'{path}' was not found");
   }
-  if (code == 13 || code == 1) {
+  if (code == FS_EACCES || code == EPERM) {
     return refuse(c, "denied", "'{path}' is not allowed");
   }
-  if (code == 17 || code == 39) {
+  if (code == FS_EEXIST || code == FS_ENOTEMPTY) {
     return refuse(c, "exists", "'{path}' is in the way");
+  }
+  if (code == FS_ENAMETOOLONG) {
+    return refuse(c, "io", "'{path}' is too long or holds a NUL byte");
   }
   return refuse(c, "io", "'{path}' failed with system error {code}");
 }
@@ -183,7 +184,6 @@ fn fs_is_dir_(c: NativeCall*) -> bool {
   return true;
 }
 
-// The names in a directory in byte order.
 fn fs_list(c: NativeCall*) -> bool {
   var path = "";
   if (!str_arg(c, 0, &path)) {
@@ -213,11 +213,10 @@ fn fs_make_dir(c: NativeCall*) -> bool {
   if (!str_arg(c, 0, &path)) {
     return false;
   }
-  var made: int64 = fs_mkdir_all(path, 493);
+  var made: int64 = fs_mkdir_all(path, DIR_MODE);
   return made >= 0 || fs_fail(c, -made, path);
 }
 
-// Removes a file or an empty directory.
 fn fs_remove_(c: NativeCall*) -> bool {
   var path = "";
   if (!str_arg(c, 0, &path)) {
@@ -248,8 +247,16 @@ fn set_text(c: NativeCall*, name: string, value: string) {
   map_set(c->heap, c->out, str_new_text(c->heap, name), str_new_text(c->heap, value));
 }
 
-// os.run(args, input) runs a program to its end and gives a map with its exit status, its
-// output and its error output. A program that a signal ends has the status 128 plus the signal.
+fn has_nul(text: string) -> bool {
+  for i in 0..text.length {
+    if (text[i] == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// a signal that ends the program gives the status 128 plus the signal
 fn os_run(c: NativeCall*) -> bool {
   var id = 0;
   var input = "";
@@ -257,33 +264,45 @@ fn os_run(c: NativeCall*) -> bool {
     return false;
   }
   var count: int32 = c->heap->objs.data[id].item_len;
-  var argv: string[] = new string[count + 1];
-  for i in 0..count {
-    var item: Value = c->heap->objs.data[id].items[i];
-    if (!is_str(item)) {
-      return bad(c, "item {i} of the command is not a string");
-    }
-    argv[i] = str_view(c->heap, item);
-  }
   if (count == 0) {
     return bad(c, "the command is empty");
   }
-  var words: string[] = { data: argv.data, length: (int64)count };
+  var argv: string[] = new string[count];
+  for i in 0..count {
+    var item: Value = c->heap->objs.data[id].items[i];
+    if (!is_str(item)) {
+      free(argv.data);
+      return bad(c, "item {i} of the command is not a string");
+    }
+    argv[i] = str_view(c->heap, item);
+    if (has_nul(argv[i])) {
+      free(argv.data);
+      return refuse(c, "io", "item {i} of the command holds a NUL byte");
+    }
+  }
   var arena: Arena* = arena_init(65536);
   var out: StrBuf* = strbuf_new(arena, 4096);
   var err: StrBuf* = strbuf_new(arena, 1024);
   var st: ProcStatus;
-  var started: int64 = proc_run(words, input, out, err, -1, &st);
+  var started: int64 = proc_run(argv, input, out, err, -1, &st);
   if (started < 0) {
     arena_free(arena);
-    return fs_fail(c, -started, argv[0]);
+    var program: string = argv[0];
+    free(argv.data);
+    return fs_fail(c, -started, program);
+  }
+  free(argv.data);
+  var text_out: string = strbuf_finish_string(out);
+  var text_err: string = strbuf_finish_string(err);
+  if (text_out.length > MAX_FILE || text_err.length > MAX_FILE) {
+    arena_free(arena);
+    return refuse(c, "io", "the output of the program is too large");
   }
   c->out = new_map(c->heap);
   set_field(c, "status", if (st.signaled != 0) { 128 + st.signal } else { st.code });
-  set_text(c, "out", strbuf_finish_string(out));
-  set_text(c, "err", strbuf_finish_string(err));
+  set_text(c, "out", text_out);
+  set_text(c, "err", text_err);
   arena_free(arena);
-  free(argv.data);
   return true;
 }
 
@@ -294,7 +313,7 @@ fn os_exit(c: NativeCall*) -> bool {
   }
   fflush(get_stdout());
   term_restore();
-  sys_exit(code);
+  exit(code);
   return true;
 }
 

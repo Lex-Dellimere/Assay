@@ -201,7 +201,7 @@ fn cli_tests() {
   cli("write_alone", "assay -w examples/clamp.as", "2", "cannot use the option -w without -f");
   cli(
     "stdin",
-    "sh -c 'printf \"first\\n\\nrest\\nof it\" | {piped} tests/programs/stdin.as'",
+    "sh -c 'printf \"first\\n\\n\\000x\\r\\nrest\\nof it\" | {piped} tests/programs/stdin.as'",
     "0",
     "stdin ok"
   );
@@ -276,6 +276,7 @@ fn project() {
   program("net");
   program("numbers");
   program("numbers64");
+  program("os");
   program("path");
   program("patterns");
   program("precedence");

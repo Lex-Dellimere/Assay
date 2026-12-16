@@ -47,6 +47,10 @@ assert(try fs.list(file) catch e { e.data } == "not_found", "Expected a file not
 assert(try fs.remove(root) catch e { e.data } == "exists", "Expected a full folder to stay")
 assert(try fs.write(root, "x") catch e { e.data } == "io", "Expected a folder not to be written")
 
+let holed = root + "/a" + string.from_bytes([0]) + "b"
+assert(try fs.read(holed) catch e { e.data } == "io", "Expected a path with a NUL byte to fail")
+assert(not fs.exists(holed), "Expected no file for a path with a NUL byte")
+
 for name in ["note.txt", "b.txt", "c.txt", "raw.bin", "inner/deep", "inner"] {
     fs.remove(root + "/" + name)
 }

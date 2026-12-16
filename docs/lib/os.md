@@ -15,8 +15,12 @@ arguments. `input` is fed to the standard input of the program. `"status"` is th
 and `"out"` and `"err"` are what the program wrote to standard output and standard error. A
 program that a signal ends has the status 128 plus the signal number.
 
-`os.run` raises a failure with the data `"not_found"` when the program does not exist. No shell
-reads the command, so a space or a quote in an argument needs no care.
+`os.run` raises a failure with the data `"not_found"` when the program does not exist, and with
+the data `"io"` when an item of the command holds a NUL byte, because a program receives each
+argument as text that ends at a NUL byte. No shell reads the command, so a space or a quote in
+an argument needs no care. The module binds `proc_run` and `exit` of
+[std process](
+https://github.com/The-Mettle-Project/Mettle/blob/main/stdlib/std/process.linux.mettle).
 
 ## Feeding a program input
 
@@ -86,6 +90,32 @@ not_found
 - `try ... catch e { e.data }` catches the failure as `e` and gives the value of its `data`
   field, the string `"not_found"`, to `reason`.
 - `print(reason)` prints that string.
+
+## An argument that holds a NUL byte
+
+```assay
+use os
+use string
+
+let odd = string.from_bytes([97, 0, 98])
+let refused = try os.run(["echo", odd]) catch e { e }
+print(refused.data)
+print(refused.message)
+print(os.run(["cat"], odd)["out"] == odd)
+```
+
+```output
+io
+os.run: item 1 of the command holds a NUL byte
+true
+```
+
+- `string.from_bytes([97, 0, 98])` builds the three bytes `a`, NUL and `b`.
+- `os.run(["echo", odd])` would hand `echo` the text `a` and lose the rest, so it raises a
+  failure before it starts anything. `refused.data` is `"io"`, the first output line.
+- `refused.message` names the item, counted from 0, which makes the second line.
+- The input of a program may hold a NUL byte. `cat` writes it back, so the output equals
+  `odd` and the comparison is `true`.
 
 ## Ending the program
 
