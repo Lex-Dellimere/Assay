@@ -1,0 +1,257 @@
+// the cli module over the args package
+import "args/args";
+import "std/mem";
+import "../compile/bytecode";
+import "../runtime/heap";
+import "../runtime/maps";
+import "../runtime/natives";
+import "../runtime/value";
+
+const KIND_TEXT: int32 = 0;
+const KIND_FLAG: int32 = 1;
+const KIND_NUMBER: int32 = 2;
+const KIND_STRING: int32 = 3;
+
+struct CliSlot {
+  flag: bool;
+  num: float64;
+  text: string;
+}
+
+struct CliRun {
+  a: Args*;
+  slots: CliSlot[];
+  kinds: int32[];
+  ids: int32[];
+  words: string[];
+  rest: string[];
+  nrest: int32;
+  count: int32;
+}
+
+fn read_number(text: string, dest: rawptr) -> int32 {
+  var n: Value = parse_number(text);
+  if (is_nil(n)) {
+    return 1;
+  }
+  *(float64*)dest = as_num(n);
+  return 0;
+}
+
+fn option_name_ok(name: string) -> bool {
+  if (name.length == 0 || name == "rest" || name[0] == '-') {
+    return false;
+  }
+  for i in 0..name.length {
+    if (name[i] == '=' || name[i] <= ' ' || name[i] >= 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn release(r: CliRun*) {
+  if (r->a != 0) {
+    free(r->a);
+  }
+  free(r->slots.data);
+  free(r->kinds.data);
+  free(r->ids.data);
+  free(r->words.data);
+  free(r->rest.data);
+}
+
+fn add_option(c: NativeCall*, r: CliRun*, at: int32, name: string, v: Value, help: bool) -> bool {
+  var a: Args* = r->a;
+  var slot: CliSlot* = &r->slots[at];
+  var id: int32 = -1;
+  if (is_nil(v)) {
+    r->kinds[at] = KIND_TEXT;
+    id = args_str(a, &slot->text, 0, name, "", "text, nil when absent");
+  } else if (is_bool(v)) {
+    r->kinds[at] = KIND_FLAG;
+    id = args_flag(a, &slot->flag, 0, name, "set when given");
+    slot->flag = is_true(v);
+  } else if (is_num(v)) {
+    r->kinds[at] = KIND_NUMBER;
+    id = args_custom(
+      a,
+      (rawptr)&slot->num,
+      &read_number,
+      0,
+      name,
+      "NUMBER",
+      "a number"
+    );
+    slot->num = as_num(v);
+    if (id >= 0 && help) {
+      a->opts[id].def_str = str_view(c->heap, show_value(c->heap, v));
+      a->opts[id].has_def = true;
+    }
+  } else if (is_str(v)) {
+    r->kinds[at] = KIND_STRING;
+    id = args_str(a, &slot->text, 0, name, str_view(c->heap, v), "text");
+  } else {
+    var seen: string = type_of(c->heap, v);
+    return bad(
+      c,
+      "the default of '{name}' must be nil, a boolean, a number or a string, not {seen}"
+    );
+  }
+  if (id < 0) {
+    return bad(c, "bad argument spec: {a->spec_err}");
+  }
+  r->ids[at] = id;
+  return true;
+}
+
+fn setup(
+  c: NativeCall*,
+  r: CliRun*,
+  spec: Value,
+  name: string,
+  words: int32,
+  help: bool
+) -> bool {
+  r->count = map_size(c->heap, spec);
+  r->a = (Args*)calloc(1, sizeof(Args));
+  r->slots = new CliSlot[r->count + 1];
+  r->kinds = new int32[r->count + 1];
+  r->ids = new int32[r->count + 1];
+  r->words = new string[words + 1];
+  r->rest = new string[words + 1];
+  args_init(r->a, name, "");
+  args_set_width(r->a, 80);
+  r->a->opts[0].long_name = "";
+  r->a->opts[0].short_name = 0;
+  var at: int32 = 0;
+  var e: int32 = map_next(c->heap, spec, 0);
+  while (e >= 0) {
+    var key: Value = map_key_at(c->heap, spec, e);
+    if (!is_str(key)) {
+      return bad(c, "an option name must be a string, not {type_of(c->heap, key)}");
+    }
+    var text: string = str_view(c->heap, key);
+    if (!option_name_ok(text)) {
+      return bad(c, "'{text}' cannot be the name of an option");
+    }
+    if (!add_option(c, r, at, text, map_value_at(c->heap, spec, e), help)) {
+      return false;
+    }
+    at = at + 1;
+    e = map_next(c->heap, spec, e + 1);
+  }
+  args_rest(r->a, r->rest.data, words + 1, &r->nrest, "ARGS", "the arguments that are not options");
+  if (r->a->spec_err.length > 0) {
+    return bad(c, "bad argument spec: {r->a->spec_err}");
+  }
+  return true;
+}
+
+fn give_help(c: NativeCall*, a: Args*) -> Value {
+  var cap: int64 = 8192;
+  var buf: uint8[] = new uint8[cap];
+  var need: int64 = args_help(a, 0, buf.data, cap);
+  if (need > cap) {
+    free(buf.data);
+    cap = need;
+    buf = new uint8[cap];
+    args_help(a, 0, buf.data, cap);
+  }
+  var text: Value = new_str(c->heap, buf.data, (int32)need);
+  free(buf.data);
+  return text;
+}
+
+fn give_result(c: NativeCall*, r: CliRun*, spec: Value) {
+  var h: Heap* = c->heap;
+  c->out = new_map(h);
+  var at: int32 = 0;
+  var e: int32 = map_next(h, spec, 0);
+  while (e >= 0) {
+    var slot: CliSlot* = &r->slots[at];
+    var v: Value = v_nil();
+    if (r->kinds[at] == KIND_FLAG) {
+      v = v_bool(slot->flag);
+    } else if (r->kinds[at] == KIND_NUMBER) {
+      v = v_num(slot->num);
+    } else if (r->kinds[at] == KIND_STRING || args_seen(r->a, r->ids[at]) > 0) {
+      v = str_new_text(h, slot->text);
+    }
+    map_set(h, c->out, map_key_at(h, spec, e), v);
+    at = at + 1;
+    e = map_next(h, spec, e + 1);
+  }
+  var rest: int32 = new_array(h, r->nrest);
+  for i in 0..r->nrest {
+    array_push(h, rest, str_new_text(h, r->rest[i]));
+  }
+  map_set(h, c->out, str_new_text(h, "rest"), v_obj(rest));
+}
+
+fn run_parse(c: NativeCall*, r: CliRun*, list: int32, spec: Value) -> bool {
+  var h: Heap* = c->heap;
+  var n: int32 = h->objs.data[list].item_len;
+  if (!setup(c, r, spec, "program", n, false)) {
+    return false;
+  }
+  if (!spend(c, ((int64)n + 1) * ((int64)r->count + 1))) {
+    return false;
+  }
+  for i in 0..n {
+    var item: Value = h->objs.data[list].items[i];
+    if (!is_str(item)) {
+      return bad(c, "item {i} of the arguments is not a string");
+    }
+    r->words[i] = str_view(h, item);
+  }
+  var words: string[] = { data: r->words.data, length: (int64)n };
+  var code: int32 = args_parse(r->a, words);
+  if (code == ARGS_OK) {
+    give_result(c, r, spec);
+    return true;
+  }
+  var message: Value = str_new_text(h, args_error_text(r->a));
+  return refuse(c, "usage", str_view(h, message));
+}
+
+fn cli_parse_(c: NativeCall*) -> bool {
+  var list = 0;
+  var spec: Value;
+  if (!array_arg(c, 0, &list) || !map_arg(c, 1, &spec)) {
+    return false;
+  }
+  var r: CliRun;
+  var ok: bool = run_parse(c, &r, list, spec);
+  release(&r);
+  return ok;
+}
+
+fn run_help(c: NativeCall*, r: CliRun*, spec: Value, name: string) -> bool {
+  if (!setup(c, r, spec, name, 0, true)) {
+    return false;
+  }
+  if (!spend(c, (int64)r->count + 1)) {
+    return false;
+  }
+  c->out = give_help(c, r->a);
+  return true;
+}
+
+fn cli_help_(c: NativeCall*) -> bool {
+  var spec: Value;
+  var name = "program";
+  if (!map_arg(c, 0, &spec) || (has_arg(c, 1) && !str_arg(c, 1, &name))) {
+    return false;
+  }
+  var r: CliRun;
+  var ok: bool = run_help(c, &r, spec, name);
+  release(&r);
+  return ok;
+}
+
+export fn natives_cli(p: Program*) {
+  module_add(p, "cli");
+  member_fn(p, "parse", &cli_parse_);
+  member_fn(p, "help", &cli_help_);
+}

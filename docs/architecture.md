@@ -17,7 +17,7 @@ flowchart LR
   common["common/<br/>vec, interner, diag,<br/>files, numtext, near"]
 ```
 
-`lib/array.as`, `lib/url.as`, `lib/cli.as` and `lib/http.as` are Assay text that the build
+`lib/array.as`, `lib/url.as` and `lib/http.as` are Assay text that the build
 embeds in the binary.
 
 ## Pipeline
