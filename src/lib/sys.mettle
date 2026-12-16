@@ -42,6 +42,12 @@ fn io_write(c: NativeCall*) -> bool = write_to(c, false);
 
 fn io_warn(c: NativeCall*) -> bool = write_to(c, true);
 
+fn io_flush(c: NativeCall*) -> bool {
+  fflush(get_stdout());
+  fflush(get_stderr());
+  return true;
+}
+
 fn io_read_line(c: NativeCall*) -> bool {
   var out: Vec<uint8>;
   var got = false;
@@ -321,6 +327,7 @@ export fn natives_sys(p: Program*) {
   module_add(p, "io");
   member_out(p, "write", &io_write);
   member_out(p, "warn", &io_warn);
+  member_out(p, "flush", &io_flush);
   member_io(p, "read_line", &io_read_line);
   member_io(p, "read_all", &io_read_all);
   module_add(p, "fs");

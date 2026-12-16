@@ -5,13 +5,16 @@
 - `io.write(...)` writes the text of each argument to standard output, with nothing between
   them and no line break at the end.
 - `io.warn(...)` writes the same way to standard error.
+- `io.flush()` sends what `print`, `io.write` and `io.warn` hold in their buffers to the
+  terminal or file now.
 - `io.read_line()` returns the next line of standard input without its line break, or `nil`
   at the end of the input. A line break is `\n` or `\r\n`. A NUL byte in a line stays in it.
 - `io.read_all()` returns the rest of standard input as one string.
 
 `io.write` and `io.warn` bind `print` and `print_err` of
-[std io](https://github.com/The-Mettle-Project/Mettle/blob/main/stdlib/std/io.mettle), and
-`io.read_line` and `io.read_all` read standard input with its `getchar` and `fread`.
+[std io](https://github.com/The-Mettle-Project/Mettle/blob/main/stdlib/std/io.mettle),
+`io.flush` calls its `fflush`, and `io.read_line` and `io.read_all` read standard input with
+its `getchar` and `fread`.
 
 ## Writing
 

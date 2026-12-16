@@ -11,3 +11,4 @@ assert(
 assert(io.read_all() == "rest\nof it", "Expected what is left")
 assert(io.read_line() == nil, "Expected nil at the end")
 io.write("stdin ok\n")
+io.flush()
