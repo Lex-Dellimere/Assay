@@ -64,8 +64,9 @@ The program `let x = "a" + 1` stops before it runs:
 
 ```text
 plus.as:1:13: error: cannot add string and number
-    let x = "a" + 1
-                ^
+   │
+ 1 │ let x = "a" + 1
+   │             ^
 ```
 
 The error for an unknown name or type ends with the closest visible name, as in
@@ -77,8 +78,11 @@ A program that defines `total` and then reads `totl` stops before it runs:
 
 ```text
 unknown.as:2:7: error: unknown name 'totl', did you mean 'total'?
-    print(totl)
-          ^
+   │
+ 1 │ let total = 3
+   │     ----- 'total' is defined here
+ 2 │ print(totl)
+   │       ^^^^
 ```
 
 A word or a symbol that other languages use is a load error that says what to write, as in
@@ -90,8 +94,9 @@ A program that starts with `while true { }` stops before it runs:
 
 ```text
 while.as:1:1: error: Assay has no 'while': write for test { }, or for { } with a break
-    while true { }
-    ^
+   │
+ 1 │ while true { }
+   │ ^^^^^
 ```
 
 ## Values
@@ -217,16 +222,18 @@ A function that defines `let held = 1` and never reads it stops before it runs:
 
 ```text
 held.as:2:9: error: 'held' is never used
-        let held = 1
-            ^
+   │
+ 2 │     let held = 1
+   │         ^^^^
 ```
 
 A function that defines `var count = 0`, reads it and never assigns it stops before it runs:
 
 ```text
 count.as:2:9: error: 'count' never changes, use let
-        var count = 0
-            ^
+   │
+ 2 │     var count = 0
+   │         ^^^^^
 ```
 
 ## Static and lazy
@@ -267,9 +274,13 @@ and `table[4]` is 160, which makes the output line.
 A `static` that calls a function that assigns the `var count` stops before it runs:
 
 ```text
-seen.as:5:8: error: the static seen reads the var count through bump, and a static touches nothing
-    static seen = bump()
-           ^
+seen.as:6:8: error: the static seen reads the var count through bump, and a static touches nothing
+   │
+ 1 │ var count = 0
+   │     ----- count is a var
+   ┆
+ 6 │ static seen = bump()
+   │        ^^^^
 ```
 
 ## Patterns
@@ -312,8 +323,9 @@ The program `let [a, b] = [1, 2, 3]` stops with a fault:
 
 ```text
 pair.as:1:5: error: expected 2 items, got 3
-    let [a, b] = [1, 2, 3]
-        ^
+   │
+ 1 │ let [a, b] = [1, 2, 3]
+   │     ^
   in top level (pair.as:1)
 ```
 
@@ -407,17 +419,21 @@ A type is one of these, or the name of a type:
 - `type state = locked | unlocked` is a [choice](#choices).
 - `?` after a type also lets `nil` through, as in `str?`.
 
-A call with an argument that fails its type is a fault at the call. A result that fails its
-type is a fault in the function. The type of every item of an array or map is tested when the
-array or map passes a parameter or a result, so a value that someone changes later is tested
-again at the next call.
+A call with an argument that fails its type is a fault at the argument, with a label on the
+parameter. A result that fails its type is a fault in the function. The type of every item of
+an array or map is tested when the array or map passes a parameter or a result, so a value that
+someone changes later is tested again at the next call.
 
-A call `half("x")` of the function above stops at the call:
+A call `half("x")` of the function above stops at the argument:
 
 ```text
-half.as:3:11: error: 'n' of half must be num, not "x"
-    print(half("x"))
-              ^
+half.as:3:12: error: 'n' of half must be num, not "x"
+   │
+ 1 │ fn half(n: num) -> num { n / 2 }
+   │         ------ half takes num here
+   ┆
+ 3 │ print(half("x"))
+   │            ^^^
 ```
 
 ## Conditions of a function
@@ -444,10 +460,13 @@ print(clamp(15, 0, 10), clamp(-4, 0, 10))
 it gives 0. The `where` test holds for both calls and the `gives` test holds for both results,
 so the `print` call writes the output line.
 
-- A call that breaks the `where` is a fault at the call, as in `clamp needs lo <= hi`. The
-  check pass skips the combinations of small values that break it.
-- `gives r: test` names the result `r`. A result that breaks the test is a fault in the
-  function, as in `the result of clamp breaks lo <= r and r <= hi`. The test runs at each
+- A call that breaks the `where` is a fault at the test in the function, as in
+  `clamp needs lo <= hi`, with the label `called here` on the call. The values of the parts
+  of the test stand under it. The check pass skips the combinations of small values that break
+  it.
+- `gives r: test` names the result `r`. A result that breaks the test is a fault at the start
+  of the test, as in `the result of clamp breaks lo <= r and r <= hi`, with the values of its
+  parts under it. The test runs at each
   `return` and at the end of the body, and may read the parameters. The name `r` follows the
   rules of every name: no name that is already visible may be used for it.
 - A test must be `true` or `false`.
@@ -455,12 +474,20 @@ so the `print` call writes the output line.
   [native code](#native-code). Machine code that breaks a test gives up, and the interpreter
   runs the call again and raises the fault.
 
-The call `clamp(1, 5, 0)` breaks the `where` test and stops at the call:
+The call `clamp(1, 5, 0)` breaks the `where` test and stops at the test:
 
 ```text
-clamp.as:8:12: error: clamp needs lo <= hi
-    print(clamp(1, 5, 0))
-               ^
+clamp.as:2:11: error: clamp needs lo <= hi
+   │
+ 2 │     where lo <= hi
+   │           │  │  │
+   │           │  │  0
+   │           │  false
+   │           5
+   ┆
+ 8 │ print(clamp(1, 5, 0))
+   │       ----- called here
+  in clamp (clamp.as:2)
   in top level (clamp.as:8)
 ```
 
@@ -511,12 +538,12 @@ flowchart TB
 each `else` of a checked function that no call reached, then the totals.
 
 ```text
-sign checked with 6 calls
+sign checked with 9 calls
 answer not tried, it has no parameters
 same not tried, the parameter 'x' is any
 load set aside, it needs the world outside the program
 coverage.as:7:9: no call reached this when arm
-checked 3 functions and 0 checks with 24 calls
+checked 1 functions and 0 checks with 11 calls
 ```
 
 `check` states a fact about the program. It stands at the top level and is skipped when the
@@ -540,20 +567,22 @@ print(fact(10))
 run in the check pass and are skipped when the program runs. The `print` call is the only line
 that makes output, and it writes 10 factorial.
 
-- `check expression` fails unless the expression gives `true`. When the expression is an
-  `==`, the error prints both sides.
+- `check expression` fails unless the expression gives `true`. The error reads
+  `this check does not hold` at the start of the claim, with the value of each part of it
+  under it.
 - `check all a: type, b: type -> expression` fails unless the expression gives `true` for
-  every combination of the small values of the types.
+  every combination of the small values of the types. The error names the first combination
+  that fails, as in `this check does not hold for a = 10, b = 0`.
 
 With the type `n: int` in place of `n: nat`, the same program does not start:
 
 ```text
-fact.as:2:4: error: fact(-1) fails
-    fn fact(n: int) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
-       ^
 fact.as:2:62: error: stack overflow
-    fn fact(n: int) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
-                                                                 ^
+   │
+ 2 │ fn fact(n: int) -> nat { when { n == 0 -> 1, else -> n * fact(n - 1) } }
+   │                                                              ^
+   │
+    the check pass called fact(-1) before the program started
   in fact (fact.as:2)
   and 989 more
 ```
@@ -595,12 +624,14 @@ work(true)
 A `work` that defines `let m = take(3)` and does nothing with `m` stops before it runs:
 
 ```text
-once.as:6:9: error: the once value m is never handed on
-        let m = take(3)
-            ^
-once.as:6:9: error: 'm' is never used
-        let m = take(3)
-            ^
+once.as:7:9: error: the once value m is never handed on
+   │
+ 7 │     let m = take(3)
+   │         ^
+once.as:7:9: error: 'm' is never used
+   │
+ 7 │     let m = take(3)
+   │         ^
 ```
 
 ## Records
@@ -651,8 +682,9 @@ A literal `point { x: 1 }` that lacks the field `y` stops before it runs:
 
 ```text
 lack.as:3:9: error: the field 'y' of point is missing
-    let p = point { x: 1 }
-            ^
+   │
+ 3 │ let p = point { x: 1 }
+   │         ^
 ```
 
 ## Choices
@@ -705,8 +737,9 @@ before it runs:
 
 ```text
 answer.as:5:5: error: step does not answer unlocked, push
-        when s, e {
-        ^
+   │
+ 5 │     when s, e {
+   │     ^^^^^^^^^
 ```
 
 A choice with numbers gives a number to each alternative and names the type that holds the
@@ -779,12 +812,12 @@ for a whole number of a type of bits, and `x` rounded to the width for `ieee`.
 With `print(grow(200, 100))` after that function, the program stops before it runs:
 
 ```text
-grow.as:1:4: error: grow(255, 1) fails
-    fn grow(a: u8, b: u8) -> u8 { a + b }
-       ^
 grow.as:1:1: error: the result of grow must be u8, not 256
-    fn grow(a: u8, b: u8) -> u8 { a + b }
-    ^
+   │
+ 1 │ fn grow(a: u8, b: u8) -> u8 { a + b }
+   │ ^
+   │
+    the check pass called grow(255, 1) before the program started
   in grow (grow.as:1)
 ```
 
@@ -828,16 +861,18 @@ The record `{ version: u4, flags: u3, length: u8 } big` stops before the program
 
 ```text
 h.as:1:30: error: the byte that ends at the field 'flags' of header leaves 1 of its 8 bits unfilled
-    type header = { version: u4, flags: u3, length: u8 } big
-                                 ^
+   │
+ 1 │ type header = { version: u4, flags: u3, length: u8 } big
+   │                              ^
 ```
 
 The record `{ length: u16 }` without an order stops before the program runs:
 
 ```text
 order.as:1:17: error: header holds u16 length, so say big or little after its braces
-    type header = { length: u16 }
-                    ^
+   │
+ 1 │ type header = { length: u16 }
+   │                 ^
 ```
 
 ## Sizes from fields
@@ -1046,8 +1081,9 @@ The program `let x = nil` followed by `print(x + 1)` stops before it runs:
 
 ```text
 operand.as:2:9: error: cannot add nil and number
-    print(x + 1)
-            ^
+   │
+ 2 │ print(x + 1)
+   │         ^
 ```
 
 ## Expressions
@@ -1158,17 +1194,23 @@ print(port)
 takes the right side then. The `check` line runs in the check pass. `parse_port("eighty")` raises
 the failure, `catch` gives 80 for it, and `print` writes 80.
 
-An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`, the source line
-with a caret under the column, and one line for each active call.
+An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`. Under that line
+stands an excerpt of the source with a number for each line. A `^` underlines the token at the
+place of the error, and a `-` underlines a second place that has a label with its own text,
+such as `called here`. A gap between two lines of the excerpt shows as `┆`. When the error is a
+failed `where`, `gives` or `check` test, the value of each part of the test stands under it. A
+note may follow, such as `the check pass called fact(-1) before the program started`. The
+last lines hold one line for each active call, innermost first.
 
 A call `parse_port("70000")` outside a `try` ends the program with:
 
 ```text
 port.as:3:57: error: out of range
-        when { n != (n | 0) or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
-                                                            ^
+   │
+ 3 │     when { n != (n | 0) or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
+   │                                                         ^
   in parse_port (port.as:3)
-  in top level (port.as:7)
+  in top level (port.as:9)
 ```
 
 ## Native code
@@ -1239,8 +1281,9 @@ A fixed function `label` that defines `let names = ["a", "b"]` stops before it r
 
 ```text
 label.as:2:17: error: the fixed function label makes an array, and fixed code allocates nothing
-        let names = ["a", "b"]
-                    ^
+   │
+ 2 │     let names = ["a", "b"]
+   │                 ^
 ```
 
 `assay build` takes a program whose functions are all fixed and whose top level holds only
@@ -1320,21 +1363,23 @@ second `print` writes the sum, 10.
 A top level `let r = env.get("HOME")` that a task reads stops the program at `wait`:
 
 ```text
-world.as:7:18: error: 'r' has no value in a task
-    spawn show().wait()
-                     ^
-  in show (world.as:5)
-  in top level (world.as:7)
+world.as:9:24: error: 'r' has no value in a task
+   │
+ 9 │ print(spawn show().wait())
+   │                        ^
+  in show (world.as:6)
+  in top level (world.as:9)
 ```
 
 A task that reads the top level `var total` stops the program at `wait`:
 
 ```text
-level.as:6:7: error: 'total' is a var of the top level, which a task cannot read
-    t.wait()
-          ^
-  in show (level.as:3)
-  in top level (level.as:6)
+level.as:8:7: error: 'total' is a var of the top level, which a task cannot read
+   │
+ 8 │ t.wait()
+   │       ^
+  in show (level.as:4)
+  in top level (level.as:8)
 ```
 
 ## Modules
@@ -1387,16 +1432,18 @@ runs:
 
 ```text
 geo/shapes.as:2:1: error: square differs from geo/shapes.asd, which says fn square(w: num) -> num
-    fn square(w: num, d: num) -> num { area(w, w) }
-    ^
+   │
+ 2 │ fn square(w: num, d: num) -> num { area(w, w) }
+   │ ^
 ```
 
 If `a.as` holds `use b` and `b.as` holds `use a`, a program with `use a` stops before it runs:
 
 ```text
 b.as:1:1: error: files use each other in a cycle: a.as -> b.as -> a.as
-    use a
-    ^
+   │
+ 1 │ use a
+   │ ^
 ```
 
 ## Macros
