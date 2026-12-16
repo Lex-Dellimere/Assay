@@ -268,6 +268,15 @@ fn list_sort(c: NativeCall*) -> bool {
       return bad(c, "cannot order {seen} with {type_of(c->heap, o->items[0])}");
     }
   }
+  var passes: int64 = 0;
+  var width: int32 = 1;
+  while (width < o->item_len) {
+    passes = passes + 1;
+    width = width * 2;
+  }
+  if (!spend(c, passes * (int64)o->item_len)) {
+    return false;
+  }
   sort_values(c->heap, o->items, o->item_len, texts);
   return true;
 }

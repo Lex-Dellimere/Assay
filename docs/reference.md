@@ -23,8 +23,8 @@ program through [`env.args`](lib/env.md).
 - `--no-native` runs every function in the interpreter.
 - `-f` prints each file in the [format](#format) of the examples and does not run it. With
   `-w` it writes each file back and prints the names of the files it changed.
-- `--fuel N` ends the program after N calls and loop passes. N is a whole number from 1 to
-  9223372036854775807.
+- `--fuel N` ends the program after N calls and loop passes. A call of a built in function also
+  pays for the work it does. N is a whole number from 1 to 9223372036854775807.
 - `--memory N` ends the program when its values hold more than N megabytes. N is a whole
   number from 1 to 1048576.
 - `--depth N` ends the program, and the check pass, when calls nest deeper than N. N is a whole

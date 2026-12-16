@@ -49,9 +49,9 @@ export const RAISE_SKIP: int32 = 3;
 export const RAISE_PARK: int32 = 4;
 export const RAISE_UNMET: int32 = 5;
 
-// `mods` holds a tomb for each module that is not loaded. `fuel` counts down on calls and
-// backward jumps, and `halt` names why it was set to run out. `task` marks the machine of a
-// task. `native` lets kernels run as machine code.
+// `mods` holds a tomb for each module that is not loaded. `fuel` counts down on calls,
+// backward jumps and the work of natives. `halt` names why it was set to run out. `task` marks
+// the machine of a task. `native` lets kernels run as machine code.
 export struct Vm {
   prog: Program*;
   heap: Heap;
@@ -1236,9 +1236,16 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
   c->args = &vm->stack[vm->sp - argc];
   c->argc = argc;
   c->self = vm->stack[at + 1];
+  c->fuel = &vm->fuel;
   c->out = v_nil();
   var call: fn(NativeCall*) -> bool = def->call;
+  var before: int64 = heap_bytes(&vm->heap);
   if ((vm->checking && def->effect == EFFECT_OUTPUT) || call(c)) {
+    var grown: int64 = heap_bytes(&vm->heap) - before;
+    vm->fuel = vm->fuel - 1 - (if (grown > 0) { grown >> 6 } else { 0 });
+    if (vm->fuel < 0) {
+      return stop_run(vm, inst);
+    }
     vm->sp = at;
     push(vm, c->out);
     if (vm->heap.region_end != 0) {
@@ -1248,6 +1255,10 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
       collect(vm);
     }
     return vm->fuel >= 0 || stop_run(vm, inst);
+  }
+  if (vm->fuel < 0) {
+    c->error = "";
+    return stop_run(vm, inst);
   }
   return native_fail(vm, inst, id);
 }

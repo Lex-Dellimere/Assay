@@ -192,6 +192,18 @@ export fn room(c: NativeCall*, n: int64) -> bool {
   return bad(c, "argument {i + 1} must be {want}, not {seen}");
 }
 
+@noinline export fn spend(c: NativeCall*, steps: int64) -> bool {
+  if (c->fuel == 0) {
+    return true;
+  }
+  *c->fuel = *c->fuel - steps;
+  if (*c->fuel < 0) {
+    c->error = "out of fuel";
+    return false;
+  }
+  return true;
+}
+
 export fn has_arg(c: NativeCall*, i: int32) -> bool = i < c->argc && !is_nil(c->args[i]);
 
 @noinline export fn num_arg(c: NativeCall*, i: int32, out: float64*) -> bool {

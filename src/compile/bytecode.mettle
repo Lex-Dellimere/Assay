@@ -289,6 +289,7 @@ export struct NativeCall {
   plain: bool;
   failure: bool;
   spent: bool;
+  fuel: int64*;
 }
 
 // `effect` says what a native does to the world outside the program: nothing, output only,

@@ -76,6 +76,30 @@ fn cli_tests() {
   cli("dump", "assay -d examples/mandelbrot.as", "0", "CallFn");
   cli("fuel", "assay --fuel 1000 -e 'for {{ }'", "1", "out of fuel");
   cli(
+    "fuel_repeat",
+    "assay --fuel 5 -e 'let s = \"x\".repeat(50000000); print(len(s))'",
+    "1",
+    "out of fuel"
+  );
+  cli(
+    "fuel_fill",
+    "assay --fuel 5 -e 'print(len([].fill(30000000, 0)))'",
+    "1",
+    "out of fuel"
+  );
+  cli(
+    "fuel_join",
+    "assay --fuel 300 -e 'let a = [].fill(100, \"x\".repeat(10000)); print(len(a.join(\",\")))'",
+    "1",
+    "out of fuel"
+  );
+  cli(
+    "fuel_sort",
+    "assay --fuel 1000 -e 'print(len([].fill(1000, 1).sort()))'",
+    "1",
+    "out of fuel"
+  );
+  cli(
     "fuel_not_caught",
     "assay --fuel 1000 -e 'try {{ for {{ } } catch e {{ }'",
     "1",
