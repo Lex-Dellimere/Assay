@@ -1014,9 +1014,45 @@ fn bitwise(op: Op, x: int32, y: int32) -> int32 = switch (op) {
   case Op.BitAnd: x & y,
   case Op.BitXor: x ^ y,
   case Op.BitOr: x | y,
-  case Op.Shl: x << (y & 31),
-  default: x >> (y & 31),
+  case Op.Shl: bit_shift_left(x, y),
+  default: bit_shift_right(x, y),
 };
+
+fn bit_symbol(op: Op) -> string = switch (op) {
+  case Op.BitAnd: "&",
+  case Op.BitXor: "^",
+  case Op.BitOr: "|",
+  case Op.Shl: "<<",
+  case Op.Shr: ">>",
+  default: "~",
+};
+
+@noinline fn bit_fail(vm: Vm*, inst: Inst*, v: Value, count: bool) -> bool {
+  var symbol: string = bit_symbol(inst->op);
+  if (count) {
+    return fail(
+      vm,
+      inst,
+      "{symbol} needs a shift count that is a whole number from 0 to 32, not {brief(vm, v)}"
+    );
+  }
+  return fail(
+    vm,
+    inst,
+    "{symbol} needs a whole number from -2147483648 to 4294967295, not {brief(vm, v)}"
+  );
+}
+
+fn bit_args(vm: Vm*, inst: Inst*, a: Value, b: Value, x: int32*, y: int32*) -> bool {
+  var shifts: bool = inst->op == Op.Shl || inst->op == Op.Shr;
+  if (!bit_operand(as_num(a), x)) {
+    return bit_fail(vm, inst, a, false);
+  }
+  if (shifts) {
+    return bit_count(as_num(b), y) || bit_fail(vm, inst, b, true);
+  }
+  return bit_operand(as_num(b), y) || bit_fail(vm, inst, b, false);
+}
 
 fn verb_of(op: Op) -> string = switch (op) {
   case Op.Add: "add",
@@ -1615,7 +1651,11 @@ fn run_loop(vm: Vm*) -> bool {
         if (!is_num(top[-1])) {
           return unary_fail(vm, inst, "flip the bits of", top[-1]);
         }
-        top[-1] = v_num((float64)(~to_i32(top[-1])));
+        var whole: int32 = 0;
+        if (!bit_operand(as_num(top[-1]), &whole)) {
+          return bit_fail(vm, inst, top[-1], false);
+        }
+        top[-1] = v_num((float64)(~whole));
       }
       case Op.Len: {
         vm->sp = (int32)(top - vm->stack);
@@ -2220,8 +2260,12 @@ fn run_loop(vm: Vm*) -> bool {
         if (!is_num(top[-1]) || !is_num(top[0])) {
           return operand_fail(vm, inst, top[-1], top[0]);
         }
-        var bits: int32 = bitwise(inst->op, to_i32(top[-1]), to_i32(top[0]));
-        top[-1] = v_num((float64)bits);
+        var x: int32 = 0;
+        var y: int32 = 0;
+        if (!bit_args(vm, inst, top[-1], top[0], &x, &y)) {
+          return false;
+        }
+        top[-1] = v_num((float64)bitwise(inst->op, x, y));
       }
     }
   }

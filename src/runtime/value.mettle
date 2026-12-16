@@ -132,6 +132,32 @@ export fn floor_to_i32(f: float64) -> int32 {
 
 export fn to_i32(v: Value) -> int32 = if (is_num(v)) { floor_to_i32(as_num(v)) } else { 0 };
 
+// a bit operand is a whole number from -2147483648 to 4294967295 read as its low 32 bits
+export fn bit_operand(f: float64, out: int32*) -> bool {
+  if (!(f >= -2147483648.0 && f <= 4294967295.0) || floor(f) != f) {
+    return false;
+  }
+  var wide: int64 = (int64)f;
+  if (wide >= (int64)2147483648) {
+    wide = wide - (int64)4294967296;
+  }
+  *out = (int32)wide;
+  return true;
+}
+
+// a shift count is a whole number from 0 to 32
+export fn bit_count(f: float64, out: int32*) -> bool {
+  if (!(f >= 0.0 && f <= 32.0) || floor(f) != f) {
+    return false;
+  }
+  *out = (int32)f;
+  return true;
+}
+
+export fn bit_shift_left(x: int32, n: int32) -> int32 = if (n == 32) { 0 } else { x << n };
+
+export fn bit_shift_right(x: int32, n: int32) -> int32 = if (n == 32) { x >> 31 } else { x >> n };
+
 const GUARD_NAMES: string[11] = [
   "anything", "any", "bool", "num", "int", "str", "array", "map", "record", "nil", "fn"
 ];

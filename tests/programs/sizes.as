@@ -85,3 +85,8 @@ assert(reason(list.decode, "\x02\x00\x01\x00") == "size", "expected a count past
 assert(reason(list.decode, "\xff\x00\x00") == "size", "expected the greatest count to fail")
 assert(reason(list.decode, "\x00\xff\x00") == "size", "expected the greatest length to fail")
 assert(reason(list.decode, "\x00\x05abcd") == "size", "expected a length of one more than is left")
+
+type shifted = { count: u8, data: bytes(1 << count) }
+let sh = shifted { count: 2, data: "abcd" }
+assert(shifted.decode(shifted.encode(sh)) == sh, "expected a size from a shift")
+assert(reason(shifted.decode, "\x21" + "x".repeat(64)) == "size", "expected a big shift to fail")

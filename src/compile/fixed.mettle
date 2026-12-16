@@ -337,17 +337,17 @@ fn simple(f: Fix*, id: int32) -> bool {
   }
 }
 
-fn binary_text(op: BinOp, l: string, r: string) -> string = switch (op) {
+fn binary_text(op: BinOp, at: string, l: string, r: string) -> string = switch (op) {
   case BinOp.OpAdd: "({l} + {r})",
   case BinOp.OpSub: "({l} - {r})",
   case BinOp.OpMul: "({l} * {r})",
   case BinOp.OpDiv: "({l} / {r})",
   case BinOp.OpMod: "rt_mod({l}, {r})",
-  case BinOp.OpBitAnd: "rt_and({l}, {r})",
-  case BinOp.OpBitXor: "rt_xor({l}, {r})",
-  case BinOp.OpBitOr: "rt_or({l}, {r})",
-  case BinOp.OpShl: "rt_shl({l}, {r})",
-  case BinOp.OpShr: "rt_shr({l}, {r})",
+  case BinOp.OpBitAnd: "rt_and({at}, {l}, {r})",
+  case BinOp.OpBitXor: "rt_xor({at}, {l}, {r})",
+  case BinOp.OpBitOr: "rt_or({at}, {l}, {r})",
+  case BinOp.OpShl: "rt_shl({at}, {l}, {r})",
+  case BinOp.OpShr: "rt_shr({at}, {l}, {r})",
   case BinOp.OpLt: "({l} < {r})",
   case BinOp.OpLe: "({l} <= {r})",
   case BinOp.OpGt: "({l} > {r})",
@@ -371,7 +371,7 @@ fn binary(f: Fix*, id: int32, b: BinaryNode) -> string {
       line(f, "var {held}: {type_of(kind_of(f, b.lhs))} = {l};");
       l = held;
     }
-    return binary_text(b.op, l, value(f, b.rhs));
+    return binary_text(b.op, quoted(place_text(f, id)), l, value(f, b.rhs));
   }
   var t: string = temp(f);
   line(f, "var {t}: bool = {l};");
@@ -392,7 +392,7 @@ fn unary(f: Fix*, id: int32, u: UnaryNode) -> string {
     return "(!{inner})";
   }
   if (u.op == UnOp.UnBitNot) {
-    return "rt_not({inner})";
+    return "rt_not({quoted(place_text(f, id))}, {inner})";
   }
   outside(f, id, if (u.op == UnOp.UnLen) { "takes a length" } else { "tests for nil" });
   return "0.0";

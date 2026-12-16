@@ -3,7 +3,7 @@ use sys
 use fs
 use os
 
-fn whole(x: any) -> bool { type(x) == "number" and x == (x | 0) }
+fn whole(x: any) -> bool { type(x) == "number" and x % 1 == 0 }
 fn first_line(path: str) -> str { fs.read(path).trim() }
 
 assert(whole(sys.cpus()) and sys.cpus() >= 1, "Expected at least one cpu")

@@ -68,23 +68,52 @@ fn rt_mod(x: float64, y: float64) -> float64 {
   return fmod(x, y);
 }
 
-fn rt_i32(f: float64) -> int32 {
-  var down = floor(f);
-  if (down != down || down >= 2147483648.0 || down < -2147483648.0) {
-    return -2147483647 - 1;
+fn rt_operand(at: string, op: string, x: float64) -> int32 {
+  if (!(x >= -2147483648.0 && x <= 4294967295.0) || floor(x) != x) {
+    rt_fault_num(at, "{op} needs a whole number from -2147483648 to 4294967295, not ", x);
+    return 0;
   }
-  return (int32)down;
+  var wide: int64 = (int64)x;
+  if (wide >= (int64)2147483648) {
+    wide = wide - (int64)4294967296;
+  }
+  return (int32)wide;
 }
 
-fn rt_and(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) & rt_i32(y));
+fn rt_count(at: string, op: string, y: float64) -> int32 {
+  if (!(y >= 0.0 && y <= 32.0) || floor(y) != y) {
+    rt_fault_num(at, "{op} needs a shift count that is a whole number from 0 to 32, not ", y);
+    return 0;
+  }
+  return (int32)y;
+}
 
-fn rt_or(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) | rt_i32(y));
+fn rt_and(at: string, x: float64, y: float64) -> float64 {
+  var a: int32 = rt_operand(at, "&", x);
+  return (float64)(a & rt_operand(at, "&", y));
+}
 
-fn rt_xor(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) ^ rt_i32(y));
+fn rt_or(at: string, x: float64, y: float64) -> float64 {
+  var a: int32 = rt_operand(at, "|", x);
+  return (float64)(a | rt_operand(at, "|", y));
+}
 
-fn rt_shl(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) << (rt_i32(y) & 31));
+fn rt_xor(at: string, x: float64, y: float64) -> float64 {
+  var a: int32 = rt_operand(at, "^", x);
+  return (float64)(a ^ rt_operand(at, "^", y));
+}
 
-fn rt_shr(x: float64, y: float64) -> float64 = (float64)(rt_i32(x) >> (rt_i32(y) & 31));
+fn rt_shl(at: string, x: float64, y: float64) -> float64 {
+  var a: int32 = rt_operand(at, "<<", x);
+  var n: int32 = rt_count(at, "<<", y);
+  return (float64)(if (n == 32) { 0 } else { a << n });
+}
 
-fn rt_not(x: float64) -> float64 = (float64)(~rt_i32(x));
+fn rt_shr(at: string, x: float64, y: float64) -> float64 {
+  var a: int32 = rt_operand(at, ">>", x);
+  var n: int32 = rt_count(at, ">>", y);
+  return (float64)(if (n == 32) { a >> 31 } else { a >> n });
+}
+
+fn rt_not(at: string, x: float64) -> float64 = (float64)(~rt_operand(at, "~", x));
 
