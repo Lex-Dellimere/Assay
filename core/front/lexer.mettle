@@ -59,11 +59,12 @@ export const K_CLAMP: int32 = 61;
 export const K_YES: int32 = 62;
 export const K_NO: int32 = 63;
 export const K_HEX: int32 = 64;
+export const K_NOTHING: int32 = 65;
 
-const WORDS: string[25] = [
+const WORDS: string[26] = [
   "layout", "big", "little", "of", "bytes", "bits", "where", "for", "in", "by", "repeat",
   "table", "otherwise", "return", "check", "print", "and", "or", "not", "mod", "wrap",
-  "clamp", "yes", "no", "hex"
+  "clamp", "yes", "no", "hex", "nothing"
 ];
 
 export struct Token {

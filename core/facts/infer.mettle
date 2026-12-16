@@ -30,11 +30,24 @@ struct Cause {
   ver_b: int32;
 }
 
+// a comparison between two slots that is known to hold: hi >= lo, or hi > lo when strict
+struct Order {
+  hi: int32;
+  lo: int32;
+  ver_hi: int32;
+  ver_lo: int32;
+  strict: bool;
+}
+
+const ORDERS: int32 = 8;
+
 struct State {
   vals: AVal*;
   ver: int32*;
   cause: Cause*;
   src: int32*;
+  ord: Order*;
+  ords: int32;
   n: int32;
   dead: bool;
 }
@@ -152,6 +165,8 @@ fn state_new(n: int32) -> State {
   s.ver = (int32*)grab_zero((int64)n + 1, sizeof(int32));
   s.cause = (Cause*)grab_zero((int64)n + 1, sizeof(Cause));
   s.src = (int32*)grab_zero((int64)n + 1, sizeof(int32));
+  s.ord = (Order*)grab_zero((int64)ORDERS, sizeof(Order));
+  s.ords = 0;
   s.dead = false;
   for i in 0..n {
     s.vals[i] = none();
@@ -169,6 +184,10 @@ fn state_copy(s: State*) -> State {
     c.cause[i] = s->cause[i];
     c.src[i] = s->src[i];
   }
+  for i in 0..s->ords {
+    c.ord[i] = s->ord[i];
+  }
+  c.ords = s->ords;
   return c;
 }
 
@@ -177,6 +196,8 @@ fn state_free(s: State*) {
   free(s->ver);
   free(s->cause);
   free(s->src);
+  free(s->ord);
+  s->ord = 0;
   s->vals = 0;
   s->ver = 0;
   s->cause = 0;
@@ -193,6 +214,59 @@ fn state_same(a: State*, b: State*) -> bool {
     }
   }
   return true;
+}
+
+fn has_order(s: State*, o: Order) -> bool {
+  for i in 0..s->ords {
+    var e: Order = s->ord[i];
+    var same: bool = e.hi == o.hi && e.lo == o.lo && e.strict == o.strict;
+    if (same && e.ver_hi == o.ver_hi && e.ver_lo == o.ver_lo) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// records that slot hi is at least slot lo, for as long as neither is written again
+fn note_order(s: State*, hi: int32, lo: int32, strict: bool) {
+  if (hi < 0 || lo < 0) {
+    return;
+  }
+  var o: Order;
+  o.hi = hi;
+  o.lo = lo;
+  o.ver_hi = s->ver[hi];
+  o.ver_lo = s->ver[lo];
+  o.strict = strict;
+  if (has_order(s, o)) {
+    return;
+  }
+  var at: int32 = if (s->ords < ORDERS) { s->ords } else { 0 };
+  s->ord[at] = o;
+  if (s->ords < ORDERS) {
+    s->ords = s->ords + 1;
+  }
+}
+
+// narrows a - b by what is known of the order of the two slots
+fn order_bound(s: State*, st: Step*, d: Desc) -> Desc {
+  var out: Desc = d;
+  if (st->a < 0 || st->b < 0) {
+    return out;
+  }
+  for i in 0..s->ords {
+    var e: Order = s->ord[i];
+    if (s->ver[e.hi] != e.ver_hi || s->ver[e.lo] != e.ver_lo) {
+      continue;
+    }
+    var edge: int64 = if (e.strict) { 1 } else { 0 };
+    if (e.hi == st->a && e.lo == st->b) {
+      out = d_at_least(out, d_const(edge));
+    } else if (e.hi == st->b && e.lo == st->a) {
+      out = d_at_most(out, d_const(-edge));
+    }
+  }
+  return out;
 }
 
 // joins `other` into `into` and frees `other`
@@ -221,6 +295,14 @@ fn state_join(into: State*, other: State*) {
       into->cause[i].step = -1;
     }
   }
+  var kept: int32 = 0;
+  for i in 0..into->ords {
+    if (has_order(other, into->ord[i])) {
+      into->ord[kept] = into->ord[i];
+      kept = kept + 1;
+    }
+  }
+  into->ords = kept;
   state_free(other);
 }
 
@@ -460,6 +542,14 @@ fn assume_compare(r: Run*, s: State*, op: int32, st: Step*) {
   var a: Desc = if (st->a == IMM) { d_const(st->ka) } else { s->vals[st->a].d };
   var b: Desc = if (st->b == IMM) { d_const(st->kb) } else { s->vals[st->b].d };
   if (op == OP_EQ) {
+    note_order(s, st->a, st->b, false);
+    note_order(s, st->b, st->a, false);
+  } else if (op == OP_LT || op == OP_LE) {
+    note_order(s, st->b, st->a, op == OP_LT);
+  } else if (op == OP_GT || op == OP_GE) {
+    note_order(s, st->a, st->b, op == OP_GT);
+  }
+  if (op == OP_EQ) {
     refine(r, s, st->a, b);
     refine(r, s, st->b, a);
   } else if (op == OP_NE) {
@@ -567,8 +657,11 @@ fn compare(op: int32, a: Desc, b: Desc) -> int32 {
 fn side_note(r: Run*, st: Step*, a: Desc, b: Desc) -> string {
   var left: string = operand_text(r->fx->prog, r->f, st->a, st->ka);
   var right: string = operand_text(r->fx->prog, r->f, st->b, st->kb);
-  if (st->b == NONE) {
+  if (st->b == NONE || st->b == IMM) {
     return "{left} is {desc_text(a)}";
+  }
+  if (st->a == IMM) {
+    return "{right} is {desc_text(b)}";
   }
   return "{left} is {desc_text(a)} and {right} is {desc_text(b)}";
 }
@@ -582,15 +675,16 @@ fn arithmetic(r: Run*, s: State*, i: int32) -> Desc {
     return d_add(a, b);
   }
   if (op == OP_SUB) {
-    return d_sub(a, b);
+    return order_bound(s, st, d_sub(a, b));
   }
   if (op == OP_MUL) {
     return d_mul(a, b);
   }
   if (op == OP_DIV || op == OP_MOD) {
     if (a.lo == NEG || a.lo < 0 || b.lo == NEG || b.lo < 1) {
-      var what: string = if (op == OP_DIV) { "divides" } else { "takes mod of" };
-      fault(r, i, "this {what} a number at least 0 by a number at least 1", side_note(r, st, a, b));
+      var what: string = if (op == OP_DIV) { "a division" } else { "mod" };
+      var need: string = "{what} takes a number at least 0 on the left and at least 1 on the right";
+      fault(r, i, need, side_note(r, st, a, b));
     }
     return if (op == OP_DIV) { d_div(a, b) } else { d_mod(a, b) };
   }
@@ -642,8 +736,22 @@ fn run_arithmetic(r: Run*, s: State*, i: int32) {
   set(r, s, i, st->dst, num(d));
 }
 
+// true for a = b or a /= b between two answers of tests
+fn compares_truths(s: State*, st: Step*) -> bool {
+  if ((st->op != OP_EQ && st->op != OP_NE) || st->a < 0 || st->b < 0) {
+    return false;
+  }
+  return s->vals[st->a].kind == V_TRUTH && s->vals[st->b].kind == V_TRUTH;
+}
+
 fn run_compare(r: Run*, s: State*, i: int32) {
   var st: Step* = step_at(r, i);
+  if (compares_truths(s, st)) {
+    var verdict: int32 = compare(st->op, s->vals[st->a].d, s->vals[st->b].d);
+    set(r, s, i, st->dst, truth_of(answer(verdict)));
+    remember(r, s, i);
+    return;
+  }
   var a: Desc = number(r, s, i, st->a, st->ka);
   var verdict: int32 = BOTH;
   if (st->op == OP_IN) {
@@ -781,13 +889,25 @@ fn run_call(r: Run*, s: State*, i: int32) -> int64 {
   return sat_add(1, callee_inst->cost);
 }
 
+// what the two sides of the comparison behind a truth are known to be
+fn sides_note(r: Run*, s: State*, slot: int32) -> string {
+  var c: Cause = s->cause[slot];
+  if (c.step < 0 || !is_compare(step_at(r, c.step)->op)) {
+    return "";
+  }
+  var st: Step* = step_at(r, c.step);
+  var a: Desc = if (st->a == IMM) { d_const(st->ka) } else { s->vals[st->a].d };
+  var b: Desc = if (st->b == IMM) { d_const(st->kb) } else { s->vals[st->b].d };
+  return "the left side is {desc_text(a)} and the right side is {desc_text(b)}";
+}
+
 fn run_check(r: Run*, s: State*, i: int32) {
   var st: Step* = step_at(r, i);
   var t: Desc = truth(r, s, i, st->a);
   var verdict: int32 = if (d_single(t)) { (int32)t.lo } else { BOTH };
   mark(r, i, verdict);
   if (verdict == NO) {
-    fault(r, i, "this check never holds", "");
+    fault(r, i, "this check never holds", sides_note(r, s, st->a));
   }
   assume(r, s, st->a, true);
 }
@@ -1382,14 +1502,16 @@ fn analyse(
   call_step: int32,
   caller: Run*
 ) -> int32 {
-  var known: int32 = find_inst(fx, func, args, assumed);
-  if (known >= 0) {
-    if (fx->insts.data[known]->busy && caller != 0) {
+  for i in 0..fx->insts.len {
+    if (fx->insts.data[i]->func == func && fx->insts.data[i]->busy && caller != 0) {
       var name: string = fx->prog->names->text(fx->prog->funcs.data[func]->name);
-      var why: string = "a definition must end in a known count of steps";
+      var why: string = "a definition runs a known count of steps, so write the repeat as a loop";
       fault(caller, call_step, "{name} calls itself", why);
       return -1;
     }
+  }
+  var known: int32 = find_inst(fx, func, args, assumed);
+  if (known >= 0) {
     return known;
   }
   var f: Func* = fx->prog->funcs.data[func];

@@ -603,6 +603,9 @@ fn name_value(l: Lower*, id: int32) -> Opnd {
     if (fi >= 0) {
       return field_value(l, l->scope, fi, id);
     }
+    if (name_of(l->ast, n->name) == "this") {
+      return in_slot(l->binds.data[l->scope].subject);
+    }
   }
   var slot: int32 = find_var(l, n->name);
   if (slot != NONE) {
@@ -866,6 +869,15 @@ fn declare_layout(l: Lower*, id: int32) {
     k = nd(l, k)->next;
   }
   layout_reads(l, &lay);
+  for i in 0..lay.fields.len {
+    var f: Field = lay.fields.data[i];
+    var lo: int64 = 0;
+    var hi: int64 = 0;
+    var ok: bool = f.kind == F_NUM && !l->prog->failed;
+    if (ok) {
+      rule_range(l, f, &lo, &hi, &ok);
+    }
+  }
   l->declaring = 0;
   l->layouts.push(lay);
 }
@@ -1359,7 +1371,7 @@ fn lower_tail(l: Lower*, id: int32, result: int32, tail: int32) {
     return;
   }
   if (n->kind == N_EXPR) {
-    err(l, id, "this value is not used");
+    err(l, id, "this value is not used, write nothing for a row that does no work");
     return;
   }
   lower_statement(l, id);
@@ -1400,7 +1412,7 @@ fn lower_statement(l: Lower*, id: int32) {
     lower_print(l, id);
   } else if (n->kind == N_RULE) {
     lower_where(l, n->a);
-  } else {
+  } else if (n->kind != N_NOTHING) {
     err(l, id, "this value is not used");
   }
 }

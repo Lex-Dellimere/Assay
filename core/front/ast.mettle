@@ -20,6 +20,7 @@ export const N_RETURN: int32 = 16;
 export const N_CHECK: int32 = 17;
 export const N_PRINT: int32 = 18;
 export const N_EXPR: int32 = 19;
+export const N_NOTHING: int32 = 20;
 export const N_NUM: int32 = 30;
 export const N_TRUTH: int32 = 31;
 export const N_TEXT: int32 = 32;

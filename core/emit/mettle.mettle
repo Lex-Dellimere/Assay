@@ -214,6 +214,9 @@ fn comparison(e: Emit*, i: int32) -> string {
   var st: Step* = &e->f->steps.data[i];
   var dst: string = slot_code(e, st->dst);
   var a_desc: Desc = operand_desc(e, st->a, st->ka);
+  if (st->a >= 0 && e->inst->hull.data[st->a].kind == V_TRUTH) {
+    return "{dst} = {slot_code(e, st->a)} {symbol(st->op)} {slot_code(e, st->b)};";
+  }
   if (st->op != OP_IN) {
     var w: string = work_type(e, st, a_desc);
     var a: string = operand(e, st->a, st->ka, w);
@@ -233,16 +236,11 @@ fn whole_bytes(d: Desc) -> bool {
   return !d.empty && (d.bits.mask & 7) == 0 && (d.bits.value & 7) == 0;
 }
 
-// the bytes from p[index] on joined as one number, first byte highest for big
-fn joined(p: string, index: string, count: int64, order: int32, ty: string) -> string {
+// the bytes from p[base] on joined as one number, first byte highest for big
+fn joined(p: string, base: string, fixed: int64, count: int64, order: int32, ty: string) -> string {
   var out: string = "";
   for k in 0..count {
-    var at: string = "{index} + {k}";
-    if (index == "0") {
-      at = "{k}";
-    } else if (k == 0) {
-      at = index;
-    }
+    var at: string = if (fixed >= 0) { "{fixed + k}" } else if (k == 0) { base } else { "{base} + {k}" };
     var shift: int64 = if (order == BIG) { (count - 1 - k) * 8 } else { k * 8 };
     var part: string = "(({ty}){p}[{at}] << {shift})";
     if (shift == 0) {
@@ -253,28 +251,33 @@ fn joined(p: string, index: string, count: int64, order: int32, ty: string) -> s
   return out;
 }
 
-// the expression that reads `width` bits at bit `from` of a run
-fn take_code(e: Emit*, bits: int32, from: int32, k: int64, width: int64, order: int32) -> string {
-  var p: string = "{slot_code(e, bits)}.p";
-  var at: Desc = operand_desc(e, from, k);
-  var helper: string = if (order == BIG) { "assay_take_big" } else { "assay_take_little" };
+// the statement that reads `width` bits at bit `from` of a run into `dst`
+fn take_code(e: Emit*, i: int32) -> string {
+  var st: Step* = &e->f->steps.data[i];
+  var dst: string = slot_code(e, st->dst);
+  var ty: string = slot_type(e, st->dst);
+  var p: string = "{slot_code(e, st->a)}.p";
+  var k: int64 = st->kb;
+  var width: int64 = st->kc;
+  var at: Desc = operand_desc(e, st->b, k);
+  var fixed: int64 = if (st->b == IMM) { k / 8 } else { -1 };
   if (width % 8 == 0 && width <= 56 && whole_bytes(at)) {
-    var index: string = if (from == IMM) { "{k / 8}" } else { "({slot_code(e, from)} >> 3)" };
-    var ty: string = if (width > 32) { "uint64" } else { "uint32" };
-    return joined(p, index, width / 8, order, ty);
+    var base: string = if (st->b == IMM) { "" } else { "({slot_code(e, st->b)} >> 3)" };
+    var wide: string = if (width > 32) { "uint64" } else { "uint32" };
+    return "{dst} = {cast(ty, wide, joined(p, base, fixed, width / 8, st->aux, wide))};";
   }
-  if (from == IMM && k % 8 + width <= 56) {
+  if (st->b == IMM && k % 8 + width <= 56) {
     var count: int64 = (k % 8 + width + 7) / 8;
-    var ty: string = if (count > 4) { "uint64" } else { "uint32" };
-    var first: string = "{k / 8}";
-    var word: string = joined(p, first, count, order, ty);
-    var down: int64 = if (order == BIG) { count * 8 - k % 8 - width } else { k % 8 };
-    var mask: string = "0x{hex_of(((int64)1 << width) - 1)}";
+    var wide: string = if (count > 4) { "uint64" } else { "uint32" };
+    var word: string = joined(p, "", fixed, count, st->aux, wide);
+    var down: int64 = if (st->aux == BIG) { count * 8 - k % 8 - width } else { k % 8 };
+    var mask: string = "({wide})0x{hex_of(((int64)1 << width) - 1)}";
     var moved: string = if (down == 0) { "({word})" } else { "(({word}) >> {down})" };
-    return "{moved} & ({ty}){mask}";
+    return "{dst} = {cast(ty, wide, "{moved} & {mask}")};";
   }
-  var start: string = operand(e, from, k, "int64");
-  return "{helper}({p}, {start}, {width})";
+  var helper: string = if (st->aux == BIG) { "assay_take_big" } else { "assay_take_little" };
+  var start: string = operand(e, st->b, k, "int64");
+  return "{dst} = {cast(ty, "uint64", "{helper}({p}, {start}, {width})")};";
 }
 
 fn call_code(e: Emit*, i: int32) -> string {
@@ -364,8 +367,7 @@ fn step_code(e: Emit*, i: int32) -> string {
     return "{dst} = assay_bits(&ASSAY_LIT_{st->aux}[0], {e->prog->lits.data[st->aux].bits});";
   }
   if (op == OP_TAKE) {
-    var read: string = take_code(e, st->a, st->b, st->kb, st->kc, st->aux);
-    return "{dst} = ({ty})({read});";
+    return take_code(e, i);
   }
   if (op == OP_SLICE) {
     var from: Desc = operand_desc(e, st->b, st->kb);
@@ -462,7 +464,7 @@ fn loop_head(e: Emit*, i: int32) {
   if (st->kb % 8 == 0 && st->kb <= 56) {
     var w: string = if (st->kb > 32) { "uint64" } else { "uint32" };
     var index: string = "(i{i} >> 3)";
-    line(e, "{dst} = ({ty})({joined(p, index, st->kb / 8, (int32)st->kc, w)});");
+    line(e, "{dst} = {cast(ty, w, joined(p, index, -1, st->kb / 8, (int32)st->kc, w))};");
   } else {
     var helper: string = if (st->kc == BIG) { "assay_take_big" } else { "assay_take_little" };
     line(e, "{dst} = ({ty}){helper}({p}, i{i}, {st->kb});");

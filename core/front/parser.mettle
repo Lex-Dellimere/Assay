@@ -188,6 +188,10 @@ fn primary(p: Parser*) -> int32 {
     expect(p, T_RPAREN, "expected ')' to close this bracket");
     return inner;
   }
+  if (k >= K_FIRST) {
+    fail(p, "'{text_of(p, t)}' is a word of the language, so it cannot be a name or a value here");
+    return -1;
+  }
   fail(p, "expected a value here");
   return -1;
 }
@@ -504,6 +508,12 @@ fn statement(p: Parser*) -> int32 {
   }
   if (k == K_WHERE) {
     return keyword_statement(p, N_RULE);
+  }
+  if (k == K_NOTHING) {
+    var none: int32 = make(p, N_NOTHING, cur(p));
+    advance(p);
+    end_line(p);
+    return none;
   }
   if (k == T_NAME && ahead(p, 1) == T_EQ) {
     return bind(p);

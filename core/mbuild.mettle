@@ -1,5 +1,65 @@
 import "mbuild/api";
 
+// runs a program, whose output must match tests/golden/run_NAME/stdout
+fn program(name: string) {
+  mb_test_cmd("run_{name}", "assay tests/programs/{name}.as");
+  mb_test_set("run_{name}", "golden", "files,stdout");
+}
+
+// the listing of a program must match tests/golden/walk_NAME/stdout
+fn listing(name: string) {
+  mb_test_cmd("walk_{name}", "assay walk tests/programs/{name}.as");
+  mb_test_set("walk_{name}", "golden", "files,stdout");
+}
+
+// the interpreter and the binary built through Mettle must print the same
+fn same(name: string) {
+  var assay = "\"$MBUILD_ROOT/build/$MBUILD_TEST_CELL/assay\"";
+  mb_test_cmd("same_{name}", "sh -c 'sh tests/same.sh {assay} tests/programs/{name}.as'");
+  mb_test_set("same_{name}", "expect-output", "same output, status 0");
+}
+
+fn all(name: string) {
+  program(name);
+  listing(name);
+  same(name);
+}
+
+fn failure(name: string, text: string) {
+  mb_test_cmd("error_{name}", "assay tests/errors/{name}.as");
+  mb_test_set("error_{name}", "expect-status", "1");
+  mb_test_set("error_{name}", "expect-output", text);
+}
+
+fn errors() {
+  failure("bits_number", "bits_number.as:3:5: error: 'data' is a run of bits, and a number");
+  failure("check_fails", "the left side is 8 and the right side is 9");
+  failure("check_never", "check_never.as:1:1: error: this check never holds");
+  failure("divide", "total is 0..1000 and people is 0..10");
+  failure("each_whole", "the length of 'data' is not known to be a multiple of 24 bits");
+  failure("field_twice", "the layout already has a field named 'a'");
+  failure("keyword_name", "'bytes' is a word of the language");
+  failure("loop_grows", "loop_grows.as:5:13: error: this can pass 63 bits");
+  failure("mod_any", "mod takes a number at least 0 on the left");
+  failure("no_layout_row", "this table has no row for some values");
+  failure("no_path", "no_path.as:6:5: error: 'bonus' has no value on some path to here");
+  failure("no_row", "no row takes the value when it is 3");
+  failure("not_used", "not_used.as:3:5: error: this value is not used");
+  failure("no_value", "this block ends without a value");
+  failure("otherwise_first", "otherwise is the last row of a table");
+  failure("recursion", "recursion.as:5:22: error: down calls itself");
+  failure("rule_never", "rule_never.as:2:14: error: no value of this field passes its rule");
+  failure("size_later", "a size reads number fields that come before it");
+  failure("tab", "tab.as:2:1: error: indent with spaces, a tab is not allowed");
+  failure("too_big", "w is 0..4000000000 and h is 0..4000000000");
+  failure("two_tests", "a test compares two values");
+  failure("unclosed", "unclosed.as:1:7: error: this text has no closing quote");
+  failure("unknown_name", "unknown_name.as:1:7: error: unknown name 'total'");
+  failure("where_broken", "where_broken.as:5:7: error: this call breaks a where line of half");
+  failure("where_unknown", "where_unknown.as:6:5: error: this call can break a where line of small");
+  failure("wrap_width", "wrap takes a width from 1 to 62 bits");
+}
+
 fn project() {
   mb_package("assay", "0.5.0");
   mb_meta("description", "The Assay language");
@@ -7,4 +67,17 @@ fn project() {
   mb_bin("assay", "main.mettle");
   mb_profile("release");
   mb_set("crash-report", "false");
+  mb_test_set("*", "matrix", "debug, release");
+
+  all("numbers");
+  all("tables");
+  all("loops");
+  all("layouts");
+  all("crc");
+  all("sum");
+  all("ipv4");
+  errors();
+  mb_test_cmd("facts", "mettle run -I . tests/facts_test.mettle");
+  mb_test_set("facts", "expect-output", "facts: 35 checks, 0 failures");
+  mb_test_set("facts", "matrix", "debug");
 }

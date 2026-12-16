@@ -1,0 +1,65 @@
+47201
+sum16(data)
+    data    0..524272 step 16 bits long
+    gives   0..131071, 17 bits, uint32
+    takes   at most 65551 steps
+   3 │     where len(data) <= 65535 bytes
+     │   t1 = len data                 at least 0 step 8                 t1 = (uint64)(data.n);
+     │     <- 160, 160 (2 times)
+     │   t2 = le t1 0x7fff8            yes or no                         t2 = t1 <= (uint64)0x7fff8;
+     │     <- yes, yes (2 times)
+     │   where t2                      given                             if (!t2) { assay_fail(3); }
+   4 │     where len(data) mod 16 = 0
+     │   t3 = len data                 0..524280 step 8, 19 bits, uint32  t3 = (uint32)(data.n);
+     │     <- 160, 160 (2 times)
+     │   t4 = mod t3 16                0..8 step 8, 4 bits, uint32       t4 = t3 % (uint32)16;
+     │     <- 0, 0 (2 times)
+     │   t5 = eq t4 0                  yes or no                         t5 = t4 == (uint32)0;
+     │     <- yes, yes (2 times)
+     │   where t5                      given                             if (!t5) { assay_fail(4); }
+   5 │     total = 0
+     │   total = 0                     0, 1 bits, uint32                 total = (uint32)0;
+     │     <- 0, 0 (2 times)
+   6 │     for word in data by 16 big
+     │   each word in data by 16 big   0..32767 passes                   while (i8 < data.n) {
+     │     <- 17664, 115, 0, 16384, 16401, 0, ... (20 times)
+   7 │         total = total + word
+     │     total = add total word      0..2147385345, 31 bits, uint32    total = total + word;
+     │       <- 17664, 17779, 17779, 34163, 50564, 50564, ... (20 times)
+     │   next                                                            }
+   8 │     total = (total & 0xffff) + (total >> 16)
+     │   t6 = and total 0xffff         0..65535, 16 bits, uint32         t6 = total & (uint32)0xffff;
+     │     <- 18332, 18332 (2 times)
+     │   t7 = shr total 16             0..32766, 15 bits, uint32         t7 = total >> (uint32)16;
+     │     <- 2, 2 (2 times)
+     │   total = add t6 t7             0..98301, 17 bits, uint32         total = t6 + t7;
+     │     <- 18334, 18334 (2 times)
+   9 │     total = (total & 0xffff) + (total >> 16)
+     │   t8 = and total 0xffff         0..65535, 16 bits, uint32         t8 = total & (uint32)0xffff;
+     │     <- 18334, 18334 (2 times)
+     │   t9 = shr total 16             0..1, 1 bits, uint32              t9 = total >> (uint32)16;
+     │     <- 0, 0 (2 times)
+     │   total = add t8 t9             0..65536, 17 bits, uint32         total = t8 + t9;
+     │     <- 18334, 18334 (2 times)
+  10 │     total ^ 0xffff
+     │   t10 = xor total 0xffff        0..131071, 17 bits, uint32        t10 = total ^ (uint32)0xffff;
+     │     <- 47201, 47201 (2 times)
+     │   ret t10                                                         return t10;
+
+the lines outside every definition
+    takes   at most 80 steps
+  12 │ header = hex "4500 0073 0000 4000 4011 0000 c0a8 0001 c0a8 00c7"
+     │   header = lit 160 bits         160 bits long                     header = assay_bits(&ASSAY_LIT_0[0], 160);
+     │     <- 160
+  13 │ check sum16(header) = 0xb861
+     │   t1 = call sum16 header        0..131071, 17 bits, uint32        t1 = sum16(header);
+     │     <- 47201
+     │   t2 = eq t1 0xb861             yes or no                         t2 = t1 == (uint32)0xb861;
+     │     <- yes
+     │   check t2                      tested when run                   if (!t2) { assay_fail(13); }
+  14 │ print sum16(header)
+     │   t3 = call sum16 header        0..131071, 17 bits, uint32        t3 = sum16(header);
+     │     <- 47201
+     │   print t3                                                        assay_put((int64)t3); assay_end();
+
+2 definitions, 0 checks proven, 1 tested when run, 0 steps settled before the run

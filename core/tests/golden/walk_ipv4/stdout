@@ -1,0 +1,161 @@
+64
+0
+sum16(data)
+    data    0..524272 step 16 bits long
+    gives   0..131071, 17 bits, uint32
+    takes   at most 65551 steps
+  20 │     where len(data) <= 65535 bytes
+     │   t1 = len data                 at least 0 step 8                 t1 = (uint64)(data.n);
+     │     <- 160
+     │   t2 = le t1 0x7fff8            yes or no                         t2 = t1 <= (uint64)0x7fff8;
+     │     <- yes
+     │   where t2                      given                             if (!t2) { assay_fail(20); }
+  21 │     where len(data) mod 16 = 0
+     │   t3 = len data                 0..524280 step 8, 19 bits, uint32  t3 = (uint32)(data.n);
+     │     <- 160
+     │   t4 = mod t3 16                0..8 step 8, 4 bits, uint32       t4 = t3 % (uint32)16;
+     │     <- 0
+     │   t5 = eq t4 0                  yes or no                         t5 = t4 == (uint32)0;
+     │     <- yes
+     │   where t5                      given                             if (!t5) { assay_fail(21); }
+  22 │     total = 0
+     │   total = 0                     0, 1 bits, uint32                 total = (uint32)0;
+     │     <- 0
+  23 │     for word in data by 16 big
+     │   each word in data by 16 big   0..32767 passes                   while (i8 < data.n) {
+     │     <- 17664, 20, 0, 16384, 16401, 47296, ... (10 times)
+  24 │         total = total + word
+     │     total = add total word      0..2147385345, 31 bits, uint32    total = total + word;
+     │       <- 17664, 17684, 17684, 34068, 50469, 97765, ... (10 times)
+     │   next                                                            }
+  25 │     total = (total & 0xffff) + (total >> 16)
+     │   t6 = and total 0xffff         0..65535, 16 bits, uint32         t6 = total & (uint32)0xffff;
+     │     <- 65533
+     │   t7 = shr total 16             0..32766, 15 bits, uint32         t7 = total >> (uint32)16;
+     │     <- 2
+     │   total = add t6 t7             0..98301, 17 bits, uint32         total = t6 + t7;
+     │     <- 65535
+  26 │     total = (total & 0xffff) + (total >> 16)
+     │   t8 = and total 0xffff         0..65535, 16 bits, uint32         t8 = total & (uint32)0xffff;
+     │     <- 65535
+     │   t9 = shr total 16             0..1, 1 bits, uint32              t9 = total >> (uint32)16;
+     │     <- 0
+     │   total = add t8 t9             0..65536, 17 bits, uint32         total = t8 + t9;
+     │     <- 65535
+  27 │     total ^ 0xffff
+     │   t10 = xor total 0xffff        0..131071, 17 bits, uint32        t10 = total ^ (uint32)0xffff;
+     │     <- 0
+     │   ret t10                                                         return t10;
+
+hops(packet)
+    packet  0..12000 step 8 bits long
+    gives   0..255, 8 bits, uint32
+    takes   at most 118 steps
+  31 │     where len(packet) <= 1500 bytes
+     │   t1 = len packet               at least 0 step 8                 t1 = (uint64)(packet.n);
+     │     <- 160, 160 (2 times)
+     │   t2 = le t1 0x2ee0             yes or no                         t2 = t1 <= (uint64)0x2ee0;
+     │     <- yes, yes (2 times)
+     │   where t2                      given                             if (!t2) { assay_fail(31); }
+  32 │     table packet
+     │   rows                                                            rows3: while (true) {
+  33 │         ipv4(p) ->
+     │     row                                                           row4: while (true) {
+     │       t4 = len packet           0..12000 step 8, 14 bits, uint32  t4 = (uint32)(packet.n);
+     │         <- 160, 160 (2 times)
+     │       t5 = le 160 t4            yes or no                         t5 = (uint32)160 <= t4;
+     │         <- yes, yes (2 times)
+     │       need t5                                                     if (!t5) { break row4; }
+     │       t6 = take packet 0 8 big  0..255, 8 bits, uint32            t6 = (uint32)packet.p[0];
+     │         <- 69, 68 (2 times)
+     │       t7 = in t6 69..79         yes or no                         t7 = (t6 - (uint32)69) <= (uint32)10;
+     │         <- yes, no (2 times)
+     │       need t7                                                     if (!t7) { break row4; }
+     │       t8 = shr t6 4             4, 3 bits, uint32                 t8 = t6 >> (uint32)4;
+     │         <- 4
+     │       p.version = t8            4, 3 bits, uint32                 p_version = t8;
+     │         <- 4
+     │       t9 = and t6 15            5..15, 4 bits, uint32             t9 = t6 & (uint32)15;
+     │         <- 5
+     │       p.ihl = mul t9 32         160..480 step 32, 9 bits, uint32  p_ihl = t9 * (uint32)32;
+     │         <- 160
+     │       t10 = take packet 16 16 big  0..65535, 16 bits, uint32         t10 = ((uint32)packet.p[2] << 8) | (uint32)packet.p[3];
+     │         <- 20
+     │       t11 = mul t10 8           0..524280 step 8, 19 bits, uint32  t11 = t10 * (uint32)8;
+     │         <- 160
+     │       p.length = t11            0..524280 step 8, 19 bits, uint32  p_length = t11;
+     │         <- 160
+     │       t12 = ge p.length p.ihl   yes or no                         t12 = p_length >= p_ihl;
+     │         <- yes
+     │       need t12                                                    if (!t12) { break row4; }
+     │       t13 = sub p.ihl 160       0..320 step 32, 9 bits, uint32    t13 = p_ihl - (uint32)160;
+     │         <- 0
+     │       t14 = ge t13 0            yes                               t14 = t13 >= (uint32)0;
+     │         <- yes
+     │       need t14                  always
+     │         the test always holds, so it is not built
+     │       t15 = add 160 t13         160..480 step 32, 9 bits, uint32  t15 = (uint32)160 + t13;
+     │         <- 160
+     │       t16 = sub p.length p.ihl  0..524120 step 8, 19 bits, uint32  t16 = p_length - p_ihl;
+     │         <- 0
+     │       t17 = ge t16 0            yes                               t17 = t16 >= (uint32)0;
+     │         <- yes
+     │       need t17                  always
+     │         the test always holds, so it is not built
+     │       t18 = add t15 t16         160..524600 step 8, 20 bits, uint32  t18 = t15 + t16;
+     │         <- 160
+     │       t19 = le t18 t4           yes or no                         t19 = t18 <= t4;
+     │         <- yes
+     │       need t19                                                    if (!t19) { break row4; }
+  34 │             table sum16(p.header)
+     │       t20 = add 160 t13         160..480 step 32, 9 bits, uint32  t20 = (uint32)160 + t13;
+     │         <- 160
+     │       t21 = slice packet 0 t20  160..480 step 32 bits long        t21 = assay_bits(packet.p + ((int64)0 >> 3), (int64)t20);
+     │         <- 160
+     │       t22 = call sum16 t21      0..131071, 17 bits, uint32        t22 = sum16(t21);
+     │         <- 0
+     │       rows                                                        rows33: while (true) {
+  35 │                 0         -> p.ttl
+     │         row                                                       row34: while (true) {
+     │           t23 = eq t22 0        yes or no                         t23 = t22 == (uint32)0;
+     │             <- yes
+     │           need t23                                                if (!t23) { break row34; }
+     │           t3 = take packet 64 8 big  0..255, 8 bits, uint32            t3 = (uint32)packet.p[8];
+     │             <- 64
+     │           done                                                    break rows33;
+     │         end                                                       }
+  36 │                 otherwise -> 0
+     │         row                                                       row40: while (true) {
+     │           t3 = 0                0, 1 bits, uint32                 t3 = (uint32)0;
+     │           done                                                    break rows33;
+     │         end                                                       }
+     │       end                                                         }
+     │       done                                                        break rows3;
+     │     end                                                           }
+  37 │         otherwise -> 0
+     │     row                                                           row47: while (true) {
+     │       t3 = 0                    0, 1 bits, uint32                 t3 = (uint32)0;
+     │         <- 0
+     │       done                                                        break rows3;
+     │     end                                                           }
+     │   end                                                             }
+     │   ret t3                                                          return t3;
+
+the lines outside every definition
+    takes   at most 242 steps
+  39 │ good = hex "4500 0014 0000 4000 4011 b8c0 c0a8 0001 c0a8 00c7"
+     │   good = lit 160 bits           160 bits long                     good = assay_bits(&ASSAY_LIT_0[0], 160);
+     │     <- 160
+  40 │ print hops(good)
+     │   t1 = call hops good           0..255, 8 bits, uint32            t1 = hops(good);
+     │     <- 64
+     │   print t1                                                        assay_put((int64)t1); assay_end();
+  41 │ bad = hex "4400 0014 0000 4000 4011 b8c0 c0a8 0001 c0a8 00c7"
+     │   bad = lit 160 bits            160 bits long                     bad = assay_bits(&ASSAY_LIT_1[0], 160);
+     │     <- 160
+  42 │ print hops(bad)
+     │   t2 = call hops bad            0..255, 8 bits, uint32            t2 = hops(bad);
+     │     <- 0
+     │   print t2                                                        assay_put((int64)t2); assay_end();
+
+3 definitions, 0 checks proven, 0 tested when run, 2 steps settled before the run
