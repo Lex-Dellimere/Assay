@@ -838,6 +838,16 @@ fn check_laws(ck: Checker*) {
   p->laws_from = p->types.len;
 }
 
+// each function starts from the values the top level gave the vars so no other changes them
+fn restore_vars(vm: Vm*, start: int32) {
+  var o: HObj = vm->heap.objs.data[start];
+  for i in 0..o.item_len {
+    if (vm->prog->global_vars.data[i]) {
+      vm->globals[i] = o.items[i];
+    }
+  }
+}
+
 // Tries the checked function `i`. `calls` gets the calls it took.
 fn try_checked(ck: Checker*, i: int32, calls: int32*) -> int32 {
   var fn_entry: CheckedFn = ck->vm->prog->checked.data[i];
@@ -856,9 +866,17 @@ fn try_checked(ck: Checker*, i: int32, calls: int32*) -> int32 {
 fn untried_reason(ck: Checker*, f: Value) -> string {
   var proto: Proto* = proto_of_fun(ck->vm, f);
   var p: Program* = ck->vm->prog;
+  if (proto->arity > 16) {
+    return "it has more than 16 parameters";
+  }
   for i in 0..proto->arity {
     var guard: int32 = proto->guards[i];
     var name: string = p->names.text(proto->params[i]);
+    var record: bool = is_type(guard) && p->types.data[type_at(guard)].form == TYPE_RECORD;
+    var made: int32 = new_array(&ck->vm->heap, 0);
+    if (record && !candidates(ck, guard, made, 0)) {
+      return "the parameter '{name}' is a record of more than 16 fields or 8 levels";
+    }
     if (!is_type(guard) && (guard & 15) == GUARD_NONE) {
       return "the parameter '{name}' has no type";
     }
@@ -945,9 +963,15 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
     ck.failed = ck.failed + 1;
   }
   vm->checks.push(v_obj(ck.pool));
+  var start: int32 = new_array(&vm->heap, 0);
+  vm->kept = v_obj(start);
+  for i in 0..vm->prog->global_count {
+    array_push(&vm->heap, start, vm->globals[i]);
+  }
   var outcomes: Vec<int32>;
   for i in from..vm->prog->checked.len {
     var calls: int32 = 0;
+    restore_vars(vm, start);
     var got: int32 = try_checked(&ck, i, &calls);
     outcomes.push(got);
     outcomes.push(calls);
@@ -955,8 +979,10 @@ export fn check_program(vm: Vm*, proto: int32, from: int32, report: bool) -> boo
   }
   check_laws(&ck);
   for i in 0..vm->checks.len - 1 {
+    restore_vars(vm, start);
     run_claim(&ck, vm->checks.data[i]);
   }
+  vm->kept = v_nil();
   ck.failed = ck.failed + vm->failed;
   for k in 0..vm->mods.len {
     if (!loaded.data[k]) {

@@ -94,6 +94,12 @@ fn cli_tests() {
   );
   cli("memory_fill", "assay --memory 1 -e 'print(len([].fill(20000000)))'", "1", "out of memory");
   cli(
+    "check_var_order",
+    "assay -c -e 'var g = 0; fn set(n: int) -> int {{ g = 7; n }; fn get(n: int) -> int {{ g + n }'",
+    "0",
+    "get set aside, it needs the world outside the program"
+  );
+  cli(
     "memory_queue",
     "assay --memory 1 -e 'let c = channel(99); for i in 0..20 {{ c.send(\"x\".repeat(200000)) }'",
     "1",

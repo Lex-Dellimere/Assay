@@ -81,6 +81,7 @@ export struct Vm {
   max_frames: int32;
   bail_frames: int32;
   result: Value;
+  kept: Value;
   native: bool;
 }
 
@@ -355,6 +356,7 @@ fn mark_roots(vm: Vm*, top: int32) {
   mark_closure(h, vm->driver_clo);
   mark_value(h, vm->error);
   mark_value(h, vm->result);
+  mark_value(h, vm->kept);
   trace_all(h, &vm->prog->shapes);
 }
 
@@ -2269,6 +2271,7 @@ export fn vm_new(prog: Program*) -> Vm* {
   vm->call.trace = v_nil();
   vm->error = v_nil();
   vm->result = v_nil();
+  vm->kept = v_nil();
   vm->fuel = NO_LIMIT;
   vm->halt = "out of fuel";
   vm->max_frames = DEFAULT_DEPTH;
