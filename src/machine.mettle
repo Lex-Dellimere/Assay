@@ -220,6 +220,26 @@ fn exec(m: Assay*, entry: int32, base: int64) -> bool {
         }
         pc = i.c;
       }
+      case OP_NEXT: {
+        var n: int64 = f[i.a] + 1;
+        f[i.a] = n;
+        left = left - 1;
+        if (left < 0) {
+          ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+          break run;
+        }
+        if (n < f[i.b]) { pc = i.c; }
+      }
+      case OP_NEXTU: {
+        var n: int64 = f[i.a] + 1;
+        f[i.a] = n;
+        left = left - 1;
+        if (left < 0) {
+          ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+          break run;
+        }
+        if ((uint64)n < (uint64)f[i.b]) { pc = i.c; }
+      }
       case OP_JT: {
         if (f[i.a] != 0) { pc = i.c; }
       }

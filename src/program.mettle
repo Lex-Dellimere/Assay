@@ -99,6 +99,8 @@ export const OP_SHR8: int32 = 95;
 export const OP_SHR16: int32 = 96;
 export const OP_SHRU8: int32 = 97;
 export const OP_SHRU16: int32 = 98;
+export const OP_NEXT: int32 = 99;
+export const OP_NEXTU: int32 = 100;
 
 export struct AssayIns {
   op: int32;

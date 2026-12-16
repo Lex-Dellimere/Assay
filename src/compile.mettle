@@ -130,7 +130,8 @@ fn emit(c: AssayComp*, op: int32, a: int32, b: int32, x: int32) -> int32 {
   i.a = a;
   i.b = b;
   i.c = x;
-  var at: int32 = if (op == OP_LOOP && c.pos > 0) { c.pos - 1 } else { c.pos };
+  var back: bool = op == OP_LOOP || op == OP_NEXT || op == OP_NEXTU;
+  var at: int32 = if (back && c.pos > 0) { c.pos - 1 } else { c.pos };
   c.prog.lines.push(c.toks[at].line);
   return c.prog.code.push(i);
 }
@@ -1551,9 +1552,9 @@ fn for_statement(c: AssayComp*) {
   var i: int32 = add_local(c, text(c, at), ty, true);
   move_to(c, b, end);
   move_to(c, a, i);
-  var top: int32 = here(c);
   var from: int32 = c.breaks.len;
   c.breaks.push(emit(c, if (is_signed(ty)) { OP_JLE } else { OP_JLEU }, end, i, 0));
+  var top: int32 = here(c);
   var breaks: int32 = c.loop_breaks;
   var conts: int32 = c.loop_conts;
   var inside: bool = c.in_loop;
@@ -1566,9 +1567,7 @@ fn for_statement(c: AssayComp*) {
     c.prog.code.data[c.conts.data[k]].c = here(c);
   }
   c.conts.len = c.loop_conts;
-  emit(c, OP_ADDI, i, i, 1);
-  narrow(c, ty, i);
-  emit(c, OP_LOOP, 0, 0, top);
+  emit(c, if (is_signed(ty)) { OP_NEXT } else { OP_NEXTU }, i, end, top);
   c.loop_breaks = breaks;
   c.loop_conts = conts;
   c.in_loop = inside;
