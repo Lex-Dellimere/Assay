@@ -1044,6 +1044,9 @@ fn park(vm: Vm*, inst: Inst*) -> bool {
   var failure: bool = c->failure;
   if (is_obj(c->raise)) {
     vm->error = c->raise;
+    var top: bool = vm->frames.len <= 1;
+    vm->error_unit = if (top) { 0 } else { proto_of(vm, &vm->frames.data[vm->frames.len - 1])->unit };
+    vm->error_at = inst->at;
   } else {
     if (c->kind.length > 0) {
       var strings: Interner* = &vm->prog->strings;
