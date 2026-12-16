@@ -898,7 +898,9 @@ flowchart LR
   visible to two tasks. Numbers, strings, booleans, nil, arrays, maps, channels and task
   values and records can cross. Sending a function or a description of a type is a fault.
 - A task sees every `let` and `fn` of the top level and no `var` of it. Reading a top level
-  `var` in a task is a fault.
+  `var` in a task is a fault. A top level `let` whose value reaches the world outside, such as
+  a file or a random number, runs only in the program and has no value in a task, and reading
+  it in a task is a fault: `'r' has no value in a task`.
 - `t.wait()` gives the result of the call, and `t.done()` says whether it has ended. A failure
   in the task comes out of `wait` and `try` catches it. A fault in the task is a fault at
   `wait`.

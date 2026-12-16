@@ -1218,7 +1218,7 @@ fn call_native(vm: Vm*, at: int32, argc: int32, inst: Inst*) -> bool {
   var def: NativeDef* = &vm->prog->natives.data[id];
   var c: NativeCall* = &vm->call;
   var world: bool = def->effect >= EFFECT_WORLD;
-  if (world && (vm->checking || (def->effect == EFFECT_TASK && in_definition(vm)))) {
+  if (world && (vm->checking || in_definition(vm))) {
     return skip_run(vm, inst, "{native_name(vm->prog, id)} needs the world outside the program");
   }
   c->args = &vm->stack[vm->sp - argc];

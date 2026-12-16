@@ -364,6 +364,7 @@ fn project() {
   failure("region_escape", "an array made in gc.region is still held after the region ends");
   failure("chain_deep", "this expression is nested too deeply");
   failure("default_later", "this default reads 'b', which gets its value after it");
+  failure("task_world_let", "'r' has no value in a task");
   failure("count_fraction", "string.repeat: argument 1 must be a whole number, not number");
   failure("interp_extra", "interp_extra.as:3:20: error: expected '}' to close this value");
   failure("interp_open", "interp_open.as:4:19: error: this {{ has no closing '}'");
