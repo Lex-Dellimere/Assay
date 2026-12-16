@@ -355,6 +355,43 @@ export fn touches(ast: Ast*, prog: Program*, unit: int32) -> Touches {
   return state.out;
 }
 
+// the bits of one expression, read against what the definitions of the unit touch
+export fn test_touch(
+  ast: Ast*,
+  prog: Program*,
+  unit: int32,
+  known: Touches*,
+  test: int32
+) -> int32 {
+  var state: Touch;
+  var t: Touch* = &state;
+  t->ast = ast;
+  t->prog = prog;
+  t->unit = unit;
+  for i in 0..known->names.len {
+    t->out.names.push(known->names.data[i]);
+    t->out.bits.push(known->bits.data[i]);
+    t->out.why.push(known->why.data[i]);
+    t->vars.push(false);
+  }
+  t->out.names.push(-1);
+  t->out.bits.push(0);
+  t->out.why.push(-1);
+  t->vars.push(false);
+  t->owner = t->out.names.len - 1;
+  scan(t, test);
+  spread(t);
+  var bits: int32 = t->out.bits.data[t->owner];
+  t->out.names.release();
+  t->out.bits.release();
+  t->out.why.release();
+  t->out.errors.release();
+  t->vars.release();
+  t->edges.release();
+  t->inits.release();
+  return bits;
+}
+
 // the names of the top level that the macros of a unit read through any chain of names
 export fn macro_reach(ast: Ast*, prog: Program*, unit: int32) -> Vec<int32> {
   var state: Touch;

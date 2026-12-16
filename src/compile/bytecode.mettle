@@ -19,13 +19,13 @@ export enum Op {
   Neg, BitNot, IsNil, Len, Not,
   Jump, JumpIfFalse, AndJump, OrJump, NilJump, Default, NoArm,
   ForEach, ForPairs, ForRange, NextEach, NextPairs, NextRange, TryEnter, TryLeave,
-  DryEnter, DryLeave, PhaseJump, AddCheck, CheckEq, Skip,
+  DryEnter, DryLeave, PhaseJump, AddCheck, Note, Skip,
   CallFn, Return, Import, SetModule,
   Guard, GuardTest, Fits,
   SetLocal, SetUp, SetGlobal, AddInt, SubInt, LtInt, LeInt, GtInt, GeInt, EqInt, NeInt,
   GetMethod, LocalFn, GlobalFn, LocalAddInt, LocalSubInt,
   ModInt, MulInt, JumpNotLt, JumpNotLtInt, LoadLocal2, JumpLocalNotLtInt, AddSet, GuardReturn,
-  TypeValue, FieldTest, FieldGuard, Needs, Reach, GlobalJump
+  TypeValue, FieldTest, FieldGuard, Needs, Reach, GlobalJump, Gate, Unmet
 }
 
 // `at` packs the source line and column: see `place`.
@@ -444,7 +444,7 @@ export struct Program {
   setup: fn(Program*) -> void;
 }
 
-const OP_NAMES: string[109] = [
+const OP_NAMES: string[111] = [
   "PushNil", "PushTrue", "PushFalse", "PushInt", "PushConst", "PushNative",
   "Pop", "Dup", "Dup2", "Swap", "Nop",
   "LoadLocal", "StoreLocal", "ClearLocal", "LoadUp", "StoreUp",
@@ -457,13 +457,14 @@ const OP_NAMES: string[109] = [
   "Neg", "BitNot", "IsNil", "Len", "Not",
   "Jump", "JumpIfFalse", "AndJump", "OrJump", "NilJump", "Default", "NoArm",
   "ForEach", "ForPairs", "ForRange", "NextEach", "NextPairs", "NextRange", "TryEnter", "TryLeave",
-  "DryEnter", "DryLeave", "PhaseJump", "AddCheck", "CheckEq", "Skip",
+  "DryEnter", "DryLeave", "PhaseJump", "AddCheck", "Note", "Skip",
   "CallFn", "Return", "Import", "SetModule",
   "Guard", "GuardTest", "Fits",
   "SetLocal", "SetUp", "SetGlobal", "AddInt", "SubInt", "LtInt", "LeInt", "GtInt", "GeInt",
   "EqInt", "NeInt", "GetMethod", "LocalFn", "GlobalFn", "LocalAddInt", "LocalSubInt",
   "ModInt", "MulInt", "JumpNotLt", "JumpNotLtInt", "LoadLocal2", "JumpLocalNotLtInt", "AddSet",
-  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs", "Reach", "GlobalJump"
+  "GuardReturn", "TypeValue", "FieldTest", "FieldGuard", "Needs", "Reach", "GlobalJump",
+  "Gate", "Unmet"
 ];
 
 export fn op_name(op: Op) -> string = OP_NAMES[(int32)op];

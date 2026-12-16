@@ -252,7 +252,7 @@ fn main() -> int32 {
   var claims: Program;
   build("check 1 == 1; check true", &claims);
   t_eq("a check is a function", (int64)claims.protos.len, 3);
-  t_eq("an equality check shows both sides", count_op(&claims, Op.CheckEq), 1);
+  t_eq("a check keeps a copy of its claim to show its parts", count_op(&claims, Op.Gate), 2);
 
   var joined: Program;
   build("let n = 1; let s = \"a {{n} b {{n + 1}\"", &joined);

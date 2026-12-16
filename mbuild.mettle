@@ -92,6 +92,18 @@ fn cli_tests() {
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
   cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
   cli("dump", "assay -d examples/mandelbrot.as", "0", "CallFn");
+  cli("values_where", "assay tests/errors/where_values.as", "1", "│  │  │ │   │ │  5");
+  cli("values_where_call", "assay tests/errors/where_values.as", "1", "------ called here");
+  cli("values_gives", "assay tests/errors/gives_values.as", "1", "│   │  │  4");
+  cli("values_gives_check", "assay tests/errors/gives_broken.as", "1", "│ │ 10");
+  cli("values_check", "assay tests/errors/check_values.as", "1", "│         │   │  │         14");
+  cli(
+    "values_check_all",
+    "assay tests/errors/check_all_values.as",
+    "1",
+    "it failed for a = -1, b = 0"
+  );
+  cli("values_check_all_row", "assay tests/errors/check_all_values.as", "1", "│ │ │ │    false");
   cli("fuel", "assay --fuel 1000 -e 'for {{ }'", "1", "out of fuel");
   cli(
     "fuel_repeat",
@@ -386,7 +398,7 @@ fn project() {
   failure("arm_shadow", "arm_shadow.as:4:25: error: 'total' is already defined on line 3");
   failure("before_definition", "'size' is used before its definition on line 4");
   failure("block_scope", "unknown name 'inner'");
-  failure("check_claim", "the left side is 4, the right side is 5");
+  failure("check_claim", "check_claim.as:4:7: error: this check does not hold");
   failure("check_function", "index 0 is out of range (it is empty)");
   failure("check_property", "this check does not hold for (0, 1)");
   failure("condition", "a condition must be true or false, not 3");
@@ -429,8 +441,15 @@ fn project() {
   failure("when_missing_many", "step does not answer locked, push");
   failure("when_missing_values", "go does not answer red");
   failure("when_patterns", "this when has 2 subjects, so each arm needs 2 patterns");
-  failure("where_unmet", "where_unmet.as:9:12: error: clamp needs lo <= hi");
+  failure("where_unmet", "where_unmet.as:4:11: error: clamp needs lo <= hi");
   failure("gives_broken", "the result of bump breaks r > n");
+  failure("where_values", "where_values.as:4:11: error: within needs lo <= x and x <= hi");
+  failure("gives_values", "gives_values.as:4:14: error: the result of pad breaks len(r) == width");
+  failure("check_values", "check_values.as:5:7: error: this check does not hold");
+  failure(
+    "check_all_values",
+    "check_all_values.as:3:29: error: this check does not hold for (-1, 0)"
+  );
   failure("where_condition", "a condition must be true or false, not number");
   failure("fn_untyped", "the function 'add' needs a type for its parameter 'a', which may be any");
   failure("check_literal_number", "index 0 is out of range (it is empty)");

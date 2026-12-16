@@ -480,6 +480,42 @@ fn complain(ck: Checker*, unit: int32, at: int32, msg: string) {
   ck->failed = ck->failed + 1;
 }
 
+// runs a false claim again through its Gate so that it notes each part
+fn show_parts(ck: Checker*, f: Value, args: Value*, argc: int32) {
+  var vm: Vm* = ck->vm;
+  vm->seen.len = 0;
+  vm->probing = true;
+  vm->fuel = CALL_FUEL;
+  vm->halt = "out of fuel";
+  var ok: bool = vm_call(vm, f, args, argc);
+  vm->probing = false;
+  if (!ok) {
+    vm->seen.len = 0;
+  }
+}
+
+fn complain_parts(ck: Checker*, unit: int32, at: int32, msg: string, note: string) {
+  var u: Unit = ck->vm->prog->units.data[unit];
+  var r: Report = report_new(u.name, u.src, place_line(at), place_col(at), msg);
+  probe_marks(ck->vm, &r.marks);
+  if (note.length > 0) {
+    report_note(&r, note);
+  }
+  report_print(&r);
+  ck->failed = ck->failed + 1;
+}
+
+fn failed_for(ck: Checker*, f: Value, args: Value*, argc: int32) -> string {
+  var proto: Proto* = proto_of_fun(ck->vm, f);
+  var out: string = "";
+  for i in 0..argc {
+    var name: string = ck->vm->prog->names.text(proto->params[i]);
+    var sep: string = if (i > 0) { ", " } else { "" };
+    out = "{out}{sep}{name} = {value_text(ck, args[i])}";
+  }
+  return "it failed for {out}";
+}
+
 fn gcd(a: int64, b: int64) -> int64 {
   var x: int64 = a;
   var y: int64 = b;
@@ -570,7 +606,9 @@ fn try_function(ck: Checker*, f: Value, unit: int32, at: int32, must_hold: bool)
       return TRY_RAN;
     }
     if (ok && must_hold && !is_true(vm->result)) {
-      complain(ck, unit, at, "this check does not hold for {call_text(ck, f, &args[0], argc)}");
+      show_parts(ck, f, &args[0], argc);
+      var msg: string = "this check does not hold for {call_text(ck, f, &args[0], argc)}";
+      complain_parts(ck, unit, at, msg, failed_for(ck, f, &args[0], argc));
       return TRY_RAN;
     }
   }
@@ -595,7 +633,8 @@ fn run_claim(ck: Checker*, thunk: Value) {
     return;
   }
   if (!is_fun(claim)) {
-    complain(ck, proto->unit, at, "this check does not hold");
+    show_parts(ck, thunk, 0, 0);
+    complain_parts(ck, proto->unit, at, "this check does not hold", "");
     return;
   }
   if (try_function(ck, claim, proto->unit, at, true) == TRY_NO_VALUES) {

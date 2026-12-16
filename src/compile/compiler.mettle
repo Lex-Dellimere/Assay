@@ -64,8 +64,23 @@ struct LoopCtx {
   closes: Vec<int32>;
 }
 
+// a test that runs again after it failed, with a note after each part
+struct Probe {
+  at: int32;
+  test: int32;
+  text: int32;
+  gives: bool;
+  claim: bool;
+  start: int32;
+  depth: int32;
+  locals: Vec<Local>;
+}
+
 struct FuncState {
   code: Vec<Inst>;
+  probes: Vec<Probe>;
+  probing: bool;
+  probe_line: int32;
   locals: Vec<Local>;
   spots: Vec<int32>;
   captured: Vec<bool>;
@@ -109,6 +124,9 @@ struct Compiler {
   errors: int32;
   nesting: int32;
   abort: bool;
+  quiet: int32;
+  claim: bool;
+  touched: Touches*;
 }
 
 fn cur(c: Compiler*) -> FuncState* {
@@ -276,7 +294,6 @@ fn stack_effect(c: Compiler*, op: Op, a: int32) -> int32 {
     case Op.Needs:
     case Op.GuardTest:
     case Op.AddCheck:
-    case Op.CheckEq:
     case Op.SetProp:
     case Op.GetItem:
     case Op.JumpIfFalse:
@@ -748,7 +765,11 @@ fn compile_call(c: Compiler*, id: int32, call: CallNode) {
       emit(c, Op.Swap, 0, 0, at);
     }
     default: {
+      var fs: FuncState* = cur(c);
+      var noting: bool = fs->probing;
+      fs->probing = false;
       expr(c, call.callee);
+      fs->probing = noting;
       emit(c, Op.PushNil, 0, 0, at);
     }
   }
@@ -1038,7 +1059,7 @@ fn leftmost(c: Compiler*, id: int32) -> int32 {
 
 // With coverage on, a `when` arm of a top level function counts itself when it runs.
 fn mark_arm(c: Compiler*, arm: ArmNode, at: int32) {
-  if (!c->prog->coverage || c->owner < 0 || cur(c)->top) {
+  if (!c->prog->coverage || c->owner < 0 || cur(c)->top || c->quiet > 0) {
     return;
   }
   var node: int32 = leftmost(c, if (arm.check >= 0) { arm.check } else { arm.body });
@@ -1730,10 +1751,111 @@ fn item_value(c: Compiler*, id: int32) {
   }
 }
 
+// a test that reads nothing outside the program may run again
+fn can_probe(c: Compiler*, test: int32) -> bool {
+  if (c->abort || c->touched == 0) {
+    return false;
+  }
+  return test_touch(c->ast, c->prog, c->unit, c->touched, test) == 0;
+}
+
+fn copy_locals(from: Vec<Local>*) -> Vec<Local> {
+  var out: Vec<Local>;
+  for i in 0..from->len {
+    out.push(from->data[i]);
+  }
+  return out;
+}
+
+fn queue_probe(c: Compiler*, at: int32, test: int32, text: int32, gives: bool, claim: bool) {
+  var fs: FuncState* = cur(c);
+  var p: Probe;
+  p.at = at;
+  p.test = test;
+  p.text = text;
+  p.gives = gives;
+  p.claim = claim;
+  p.start = place_of(c, leftmost(c, test));
+  p.depth = fs->depth;
+  if (!claim) {
+    p.locals = copy_locals(&fs->locals);
+  }
+  fs->probes.push(p);
+}
+
 // Runs the test of a function and stops with a fault when it is false.
-fn compile_needs(c: Compiler*, n: NeedsNode, at: int32) {
+fn compile_needs(c: Compiler*, n: NeedsNode) {
+  var start: int32 = place_of(c, leftmost(c, n.test));
   expr(c, n.test);
-  emit(c, Op.Needs, n.text, if (n.gives) { 1 } else { 0 }, at);
+  var i: int32 = emit(c, Op.Needs, n.text, if (n.gives) { 1 } else { 0 }, start);
+  if (can_probe(c, n.test)) {
+    queue_probe(c, i, n.test, n.text, n.gives, false);
+  }
+}
+
+// rank 0 is an operator or a call, 1 a field or an item, 2 a name
+fn note_part(c: Compiler*, id: int32) {
+  var fs: FuncState* = cur(c);
+  var at: int32 = place_of(c, id);
+  var rank: int32 = 0;
+  match (c->ast->nodes.data[id]) {
+    case Name(n): {
+      rank = 2;
+    }
+    case Qual(m): {
+      rank = 2;
+    }
+    case Member(m): {
+      rank = 1;
+    }
+    case Index(p): {
+      rank = 1;
+    }
+    case Call(call): {
+      at = place_of(c, call.callee);
+    }
+    case Unary(u): { }
+    case Binary(b): { }
+    default: {
+      return;
+    }
+  }
+  if (place_line(at) == fs->probe_line) {
+    emit(c, Op.Note, place_col(at), rank, at);
+  }
+}
+
+// the copies of the tests of a function follow its code
+fn emit_probes(c: Compiler*) {
+  var fs: FuncState* = cur(c);
+  c->quiet = c->quiet + 1;
+  for i in 0..fs->probes.len {
+    var p: Probe* = &fs->probes.data[i];
+    var live: Vec<Local> = fs->locals;
+    if (!p->claim) {
+      fs->locals = p->locals;
+    }
+    fs->depth = p->depth;
+    fs->probing = true;
+    fs->probe_line = place_line(p->start);
+    var entry: int32 = here(c);
+    expr(c, p->test);
+    if (p->claim) {
+      fs->code.data[p->at].a = entry;
+      emit(c, Op.Return, 0, 0, p->start);
+    } else {
+      fs->code.data[p->at].c = entry;
+      emit(c, Op.Unmet, p->text, if (p->gives) { 1 } else { 0 }, p->start);
+    }
+    fs->probing = false;
+    if (!p->claim) {
+      p->locals = fs->locals;
+      fs->locals = live;
+      p->locals.release();
+    }
+  }
+  fs->probes.release();
+  c->quiet = c->quiet - 1;
 }
 
 // Runs a statement and leaves nothing on the stack.
@@ -1764,7 +1886,7 @@ fn discard(c: Compiler*, id: int32) {
       report(c, id, "a check must stand at the top level of a file");
     }
     case Needs(n): {
-      compile_needs(c, n, at);
+      compile_needs(c, n);
     }
     case Block(items): {
       compile_block(c, id, items, false);
@@ -1822,6 +1944,7 @@ fn is_jump(op: Op) -> bool = switch (op) {
   case Op.PhaseJump: true,
   case Op.GlobalJump: true,
   case Op.Default: true,
+  case Op.Gate: true,
   default: false,
 };
 
@@ -1893,6 +2016,9 @@ fn fuse(fs: FuncState*) {
     if (is_jump(fs->code.data[i].op)) {
       targets.data[fs->code.data[i].a] = 1;
     }
+    if (fs->code.data[i].op == Op.Needs && fs->code.data[i].c != 0) {
+      targets.data[fs->code.data[i].c] = 1;
+    }
   }
   var out: Vec<Inst>;
   var i = 0;
@@ -1918,6 +2044,9 @@ fn fuse(fs: FuncState*) {
   for k in 0..out.len {
     if (is_jump(out.data[k].op)) {
       out.data[k].a = remap.data[out.data[k].a];
+    }
+    if (out.data[k].op == Op.Needs && out.data[k].c != 0) {
+      out.data[k].c = remap.data[out.data[k].c];
     }
   }
   fs->code.release();
@@ -1947,6 +2076,7 @@ fn uses_slot(op: Op) -> bool {
 }
 
 fn finish_function(c: Compiler*) -> int32 {
+  emit_probes(c);
   var fs: FuncState* = cur(c);
   var named: int32 = fs->next_slot;
   for i in 0..fs->code.len {
@@ -2001,6 +2131,8 @@ fn push_function(c: Compiler*, line: int32) -> FuncState* {
   fs->name = c->next_name;
   fs->top = c->funcs.len == 0;
   fs->result = GUARD_NONE;
+  fs->probing = false;
+  fs->probe_line = 0;
   c->next_name = -1;
   c->funcs.push(fs);
   declare(c, place(line, 1), -1, true);
@@ -2044,6 +2176,8 @@ fn keep_literals(c: Compiler*, id: int32, f: FunNode) {
 // when a default filled it in or when its guard is a type of the program.
 fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
   var at: int32 = place_of(c, id);
+  var claim: bool = c->claim;
+  c->claim = false;
   var fs: FuncState* = push_function(c, place_line(at));
   keep_literals(c, id, f);
   var names: int32[] = new int32[f.params.count + 1];
@@ -2063,6 +2197,9 @@ fn compile_fun(c: Compiler*, id: int32, f: FunNode) {
     }
   }
   guards[f.params.count] = fs->result;
+  if (claim && can_probe(c, f.body)) {
+    queue_probe(c, emit(c, Op.Gate, 0, 0, at), f.body, 0, false, true);
+  }
   var base: int32 = fs->locals.len - f.params.count;
   for i in 0..f.params.count {
     var p: ParamNode = c->ast->params.data[f.params.first + i];
@@ -2417,7 +2554,7 @@ fn expr(c: Compiler*, id: int32) {
       emit(c, Op.Fits, 0, f.ref, at);
     }
     case Needs(n): {
-      compile_needs(c, n, at);
+      compile_needs(c, n);
       emit(c, Op.PushNil, 0, 0, at);
     }
     case TypeDecl(t): {
@@ -2427,6 +2564,9 @@ fn expr(c: Compiler*, id: int32) {
       discard(c, id);
       emit(c, Op.PushNil, 0, 0, at);
     }
+  }
+  if (cur(c)->probing) {
+    note_part(c, id);
   }
   c->nesting = c->nesting - 1;
 }
@@ -2458,30 +2598,28 @@ fn load_traits(c: Compiler*) {
 }
 
 // A check becomes a function of no arguments that the checker runs: it gives true, or a
-// function with guards to try on small values. An == at its top reports both sides.
+// function with guards to try on small values.
 fn compile_check(c: Compiler*, id: int32, claim: int32) {
   var at: int32 = place_of(c, id);
   var skip: int32 = emit(c, Op.PhaseJump, 0, 1, at);
   var names: Interner* = &c->prog->names;
   c->next_name = names->intern("check");
   push_function(c, place_line(at));
-  var node: Node = c->ast->nodes.data[claim];
-  var plain = true;
-  match (node) {
-    case Binary(b): {
-      if (b.op == BinOp.OpEq) {
-        expr(c, b.lhs);
-        expr(c, b.rhs);
-        emit(c, Op.CheckEq, 0, 0, place_of(c, claim));
-        plain = false;
+  var shown: int32 = place_of(c, leftmost(c, claim));
+  match (c->ast->nodes.data[claim]) {
+    case FunLit(f): {
+      c->claim = true;
+      shown = place_of(c, leftmost(c, f.body));
+    }
+    default: {
+      if (can_probe(c, claim)) {
+        queue_probe(c, emit(c, Op.Gate, 0, 0, shown), claim, 0, false, true);
       }
     }
-    default: { }
   }
-  if (plain) {
-    expr(c, claim);
-  }
-  emit(c, Op.Return, 0, 0, at);
+  expr(c, claim);
+  c->claim = false;
+  emit(c, Op.Return, 0, 0, shown);
   var proto: int32 = finish_function(c);
   emit(c, Op.Closure, proto, 0, at);
   emit(c, Op.AddCheck, 0, 0, at);
@@ -2745,6 +2883,7 @@ fn compile_parsed(
     report_kind(&c, found.errors.data[i]);
   }
   var touched: Touches = touches(&ast, prog, unit);
+  c.touched = &touched;
   for i in 0..touched.errors.len {
     report_touch(&c, touched.errors.data[i]);
   }
