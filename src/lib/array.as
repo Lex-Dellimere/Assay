@@ -1,8 +1,10 @@
 # the array methods that take a function
 
+# sorts copies so that a less that fails or changes the array leaves it as it was
 fn sort_by(items: array, less: fn) -> array {
     let n = len(items)
-    var src = items, dst = fill(n, nil), width = 1
+    var src = fill(n, nil), dst = fill(n, nil), width = 1
+    for i in 0..n { src[i] = items[i] }
     for width < n {
         var lo = 0
         for lo < n {
@@ -28,9 +30,8 @@ fn sort_by(items: array, less: fn) -> array {
         dst = held
         width *= 2
     }
-    when {
-        src != items -> { for i in 0..n { items[i] = src[i] } }
-    }
+    when { len(items) != n -> error("the array changed length while it was sorted") }
+    for i in 0..n { items[i] = src[i] }
     return items
 }
 

@@ -1116,6 +1116,9 @@ fn for_step(vm: Vm*, inst: Inst*, base: int32) -> int32 {
     }
     item = v_num((float64)text[pos]);
   } else if (is_map(seq)) {
+    if (pos > 0) {
+      pos = map_resume(h, seq, pos, vm->stack[base + inst->c + (if (pairs) { 1 } else { 0 })]);
+    }
     pos = map_next(h, seq, pos);
     if (pos < 0) {
       return 0;

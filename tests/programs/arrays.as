@@ -42,3 +42,13 @@ ring.push(ring)
 let loop = [1]
 loop.push(loop)
 assert(ring == loop, "Expected two arrays that hold themselves in the same shape to be equal")
+
+let order = [5, 3, 8, 1, 9, 2, 7, 4, 6, 0, 11, 15, 13, 12, 14, 10]
+var asked = 0
+let stopped = try order.sort(fn (a: num, b: num) -> bool {
+    asked += 1
+    when { asked == 10 -> error("stop") }
+    a < b
+}) catch e { e.message }
+assert(stopped == "stop", "Expected the failure of less to pass through sort")
+assert(order == [5, 3, 8, 1, 9, 2, 7, 4, 6, 0, 11, 15, 13, 12, 14, 10], "Expected sort to leave it")

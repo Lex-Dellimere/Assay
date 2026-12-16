@@ -77,3 +77,13 @@ assert(slots["a"] == 5 and slots.keys().join("") == "ba", "Expected the key to c
 slots["a"] += 1
 slots.clear()
 assert(slots["a"] == nil and len(slots) == 0, "Expected no find after clear")
+
+let shrunk = ["a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8]
+shrunk.remove("a")
+shrunk.remove("b")
+let walked = []
+for name, n in shrunk {
+    walked.push(name)
+    when { name == "c" -> { shrunk["z"] = 26 } }
+}
+assert(walked == ["c", "d", "e", "f", "g", "h", "z"], "Expected a rebuild to keep the place of a loop")

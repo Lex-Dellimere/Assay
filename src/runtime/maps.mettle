@@ -198,6 +198,16 @@ export fn map_next(h: Heap*, map: Value, from: int32) -> int32 {
 
 export fn map_key_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].keys[e];
 
+// the entry after the key a loop met last, which a rebuild may have moved from `pos - 1`
+export fn map_resume(h: Heap*, map: Value, pos: int32, last: Value) -> int32 {
+  var m = &h->maps.data[id_of(map)];
+  if (pos - 1 < m->count && bits_of(m->keys[pos - 1]) == bits_of(last)) {
+    return pos;
+  }
+  var at: int32 = map_find(h, map, last);
+  return if (at >= 0) { at + 1 } else { pos };
+}
+
 export fn map_value_at(h: Heap*, map: Value, e: int32) -> Value = h->maps.data[id_of(map)].vals[e];
 
 fn fields_equal(h: Heap*, a: Value, b: Value, depth: int32) -> bool {
