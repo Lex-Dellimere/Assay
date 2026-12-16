@@ -56,15 +56,39 @@ to hold is not tested again when the program runs. A `when` over choices or bool
 leaves a combination unanswered, and a function at the top level with no type for a parameter
 or its result, are load errors as well.
 
+The program `let x = "a" + 1` stops before it runs:
+
+```text
+plus.as:1:13: error: cannot add string and number
+    let x = "a" + 1
+                ^
+```
+
 The error for an unknown name or type ends with the closest visible name, as in
 `unknown name 'totl', did you mean 'total'?`. The fault for a missing property, method or
 member of a module ends the same way. A name is close when one letter is wrong, missing, added
 or swapped with its neighbour. A name of six letters or more may differ in two such places.
 
+A program that defines `total` and then reads `totl` stops before it runs:
+
+```text
+unknown.as:2:7: error: unknown name 'totl', did you mean 'total'?
+    print(totl)
+          ^
+```
+
 A word or a symbol that other languages use is a load error that says what to write, as in
 `Assay has no 'while': write for test { }, or for { } with a break`. The words are `if`,
 `else`, `elif`, `switch`, `match`, `cond`, `while`, `loop`, `def`, `const`, `fun`, `func`,
 `function`, `ret`, `printf` and `fmt`, and the symbols are `&&`, `||` and `!`.
+
+A program that starts with `while true { }` stops before it runs:
+
+```text
+while.as:1:1: error: Assay has no 'while': write for test { }, or for { } with a break
+    while true { }
+    ^
+```
 
 ## Values
 
@@ -103,6 +127,15 @@ let text = [a, b]
 print(sum, text) # prints 3 and the text 2 4
 ```
 
+```output
+3 2 4
+```
+
+The first line holds two statements parted by `;`. The second line ends with `+`, so the
+statement goes on to the next line and `sum` is 3. The lines that start with `.` go on the
+statement of `text`, which doubles each item of `[a, b]` and joins them with a space into `2 4`.
+The `print` call writes `sum` and `text` on one line, which is the output line.
+
 - A line goes on when it ends inside `( )` or `[ ]`, or inside the `{ }` of a record, of a
   pattern or of a value in a string.
 - A line goes on when it ends with a binary operator, a comma, `->` or `=`.
@@ -126,6 +159,17 @@ print(line)
 print("the first is {items[0].upper()}, {when { price > 2 -> "dear", else -> "cheap" }}")
 ```
 
+```output
+2 items cost 5: ["pen", "ink"]
+the first is PEN, dear
+```
+
+`items` holds two strings and `price` is 2.5. In `line` the braces put in `len(items)`, which
+is 2, then `len(items) * price`, which is 5, then `items`, which prints with its strings quoted.
+That makes the first output line. The second `print` puts `items[0].upper()` in its text, which
+is `PEN`, and a `when` in braces, which gives `dear` because 2.5 is above 2. That makes the
+second output line.
+
 ## Names
 
 `let` defines a constant and `var` a name that an assignment can change. `fn name(...) { }`
@@ -137,6 +181,14 @@ var count = 0
 count += 1
 print("{count} of {limit}")
 ```
+
+```output
+1 of 10
+```
+
+`let limit` defines a constant and `var count` defines a name that an assignment can change.
+`count += 1` reads `count`, adds 1 and assigns the sum, so `count` is 1. The string in `print`
+puts both names in its text and makes the output line.
 
 - A name lives from its definition to the end of the block that holds it. A file, a function
   body, a `{ }` block and the body of a loop are blocks.
@@ -157,6 +209,22 @@ print("{count} of {limit}")
 - A name of the top level of a file, a parameter, a name of a `for` loop and the name of a
   `catch` may stay unused.
 
+A function that defines `let held = 1` and never reads it stops before it runs:
+
+```text
+held.as:2:9: error: 'held' is never used
+        let held = 1
+            ^
+```
+
+A function that defines `var count = 0`, reads it and never assigns it stops before it runs:
+
+```text
+count.as:2:9: error: 'count' never changes, use let
+        var count = 0
+            ^
+```
+
 ## Static and lazy
 
 `static name = value` and `lazy name = value` define a constant of the top level of a file, like
@@ -173,6 +241,15 @@ lazy table = squares.map(fn (n) { n * 10 })
 print(squares[3], table[4])
 ```
 
+```output
+9 160
+```
+
+`squares` is a `static`, so the loader makes it once before the run by calling `square` on
+each of 0 to 4, which gives 0, 1, 4, 9 and 16. `table` is a `lazy`, and the loader makes it at
+its first read, which is the `print` line, by multiplying each of those by 10. `squares[3]` is 9
+and `table[4]` is 160, which makes the output line.
+
 - The value of a `static` or a `lazy` touches nothing. It names no `var`, no function of the
   library that reaches the world outside the program, such as `print` or `fs.read`, and no
   `spawn`, and neither does any definition it names, followed to the end. A value that does is
@@ -182,6 +259,14 @@ print(squares[3], table[4])
   fault in it shows before the run, and the run makes it again at its first read.
 - A task makes each `static` and `lazy` of its own, as it does each `let`.
 - `pub` may stand before `static` and `lazy`.
+
+A `static` that calls a function that assigns the `var count` stops before it runs:
+
+```text
+seen.as:5:8: error: the static seen reads the var count through bump, and a static touches nothing
+    static seen = bump()
+           ^
+```
 
 ## Patterns
 
@@ -196,6 +281,16 @@ low += size
 print(width * height, first, others, name, at, low)
 ```
 
+```output
+12 a ["b", "c"] db 5432 9
+```
+
+Line 1 takes `[4, 3]` apart into `width` and `height`. Line 2 gives `first` the item `"a"` and
+`others` the array of the other two. Line 3 reads the keys `"name"` and `"port"` of the map, and
+`port: at` defines `at` for the value of `port`. Line 4 defines `low` as 0 and `size` as 9, and
+`low += size` makes `low` 9. The `print` call writes `width * height`, which is 12, then the
+other five names, which makes the output line.
+
 - `[a, b]` needs an array of exactly two items. Any other count is a fault such as
   `expected 2 items, got 3`.
 - `[head, ...rest]` needs at least one item, and `rest` is an array of the others. `...name`
@@ -205,6 +300,15 @@ print(width * height, first, others, name, at, low)
 - A part of a pattern can be a pattern, as in `let [id, { name }] = row`.
 - The value is evaluated once, before the names are defined. Each name obeys the rules of
   [names](#names).
+
+The program `let [a, b] = [1, 2, 3]` stops with a fault:
+
+```text
+pair.as:1:5: error: expected 2 items, got 3
+    let [a, b] = [1, 2, 3]
+        ^
+  in top level (pair.as:1)
+```
 
 ## Functions
 
@@ -237,6 +341,15 @@ next()
 print(greet("ann"), greet("bob", "?"), next())
 ```
 
+```output
+hello ann! hello bob? 2
+```
+
+`greet` gives `mark` a default, so `greet("ann")` gives `hello ann!` and `greet("bob", "?")`
+gives `hello bob?`. `counter` returns a function that keeps its own `n`. The call `next()` on its
+own line makes `n` 1 and drops the value. The call `next()` inside `print` makes `n` 2, which is
+the last item of the output line.
+
 ## Types
 
 A type says what a parameter, a result or a field must be. It follows the name of a parameter
@@ -262,6 +375,15 @@ fn longest(words: [str]) -> int {
 print(half(5), repeat("ab"), size(nil), total(["tea": 4, "rice": 12]), longest(["a", "abc"]))
 ```
 
+```output
+2.5 abab 0 16 3
+```
+
+`half(5)` gives 2.5. `repeat("ab")` takes the default of 2 for `times` and gives `abab`.
+`size(nil)` passes `nil` to a `str?` and gives 0. `total` adds the two values of the map, 4 and
+12, and gives 16. `longest` gives the length of `abc`, which is 3. The five values stand on the
+output line in the order of the calls.
+
 A type is one of these, or the name of a type:
 
 - `num` is a number and `int` a number without a fraction.
@@ -283,6 +405,14 @@ type is a fault in the function. The type of every item of an array or map is te
 array or map passes a parameter or a result, so a value that someone changes later is tested
 again at the next call.
 
+A call `half("x")` of the function above stops at the call:
+
+```text
+half.as:3:11: error: 'n' of half must be num, not "x"
+    print(half("x"))
+              ^
+```
+
 ## Conditions of a function
 
 `where` after the result type is a test on the parameters, and `gives` is a test on the
@@ -299,6 +429,14 @@ fn clamp(x: num, lo: num, hi: num) -> num
 print(clamp(15, 0, 10), clamp(-4, 0, 10))
 ```
 
+```output
+10 0
+```
+
+`clamp(15, 0, 10)` is above `hi`, so the `when` gives 10. `clamp(-4, 0, 10)` is below `lo`, so
+it gives 0. The `where` test holds for both calls and the `gives` test holds for both results,
+so the `print` call writes the output line.
+
 - A call that breaks the `where` is a fault at the call, as in `clamp needs lo <= hi`. The
   check pass skips the combinations of small values that break it.
 - `gives r: test` names the result `r`. A result that breaks the test is a fault in the
@@ -309,6 +447,15 @@ print(clamp(15, 0, 10), clamp(-4, 0, 10))
 - A function with these tests still runs as machine code when its tests pass the test for
   [native code](#native-code). Machine code that breaks a test gives up, and the interpreter
   runs the call again and raises the fault.
+
+The call `clamp(1, 5, 0)` breaks the `where` test and stops at the call:
+
+```text
+clamp.as:8:12: error: clamp needs lo <= hi
+    print(clamp(1, 5, 0))
+               ^
+  in top level (clamp.as:8)
+```
 
 ## The check pass
 
@@ -378,6 +525,14 @@ check all n: nat -> fact(n + 1) == (n + 1) * fact(n)
 print(fact(10))
 ```
 
+```output
+3628800
+```
+
+`nat` is a whole number from 0 up, and `fact` calls itself until `n` is 0. The two `check` lines
+run in the check pass and are skipped when the program runs. The `print` call is the only line
+that makes output, and it writes 10 factorial.
+
 - `check expression` fails unless the expression gives `true`. When the expression is an
   `==`, the error prints both sides.
 - `check all a: type, b: type -> expression` fails unless the expression gives `true` for
@@ -430,6 +585,17 @@ work(true)
   it as often as it likes, so a function such as `release` is the visible end of the value,
   and nothing runs unseen at the end of a block.
 
+A `work` that defines `let m = take(3)` and does nothing with `m` stops before it runs:
+
+```text
+once.as:6:9: error: the once value m is never handed on
+        let m = take(3)
+            ^
+once.as:6:9: error: 'm' is never used
+        let m = take(3)
+            ^
+```
+
 ## Records
 
 A record type names fields, each with a type. Fields stand one to a line or parted by commas.
@@ -448,6 +614,15 @@ p.x = 5
 print(p, u.name, p == point { x: 5, y: 2 })
 ```
 
+```output
+point { x: 5, y: 2 } ann true
+```
+
+`point` and `user` are record types, and their fields stand on one line or on a line each.
+`p` and `u` are one record each, and `u` gives `nick` the value `nil`. `p.x = 5` writes a field,
+so `p` holds 5 and 2. The `print` call writes `p` with the name of its type, then `u.name`,
+then the result of comparing `p` with a new `point` that has the same fields, which is `true`.
+
 - `point { x: 1, y: 2 }` makes a record. The values are tested in the order of the fields of
   the type, whatever order the literal gives them. A field that the literal lacks, a field
   that the type lacks and a field given twice are errors at load. A value that is not of the
@@ -464,6 +639,14 @@ print(p, u.name, p == point { x: 5, y: 2 })
   of that type.
 - The small values of a record type are the combinations of the small values of its fields,
   up to 240 spread evenly.
+
+A literal `point { x: 1 }` that lacks the field `y` stops before it runs:
+
+```text
+lack.as:3:9: error: the field 'y' of point is missing
+    let p = point { x: 1 }
+            ^
+```
 
 ## Choices
 
@@ -485,6 +668,15 @@ fn step(s: state, e: event) -> state {
 print(locked, step(locked, coin), step(unlocked, push))
 ```
 
+```output
+locked unlocked locked
+```
+
+`state` and `event` hold two alternatives each, and each alternative is a constant that holds
+its own name as a string. `step` reads both subjects and takes the first arm that fits them.
+`step(locked, coin)` fits the first arm and gives `unlocked`. `step(unlocked, push)` fits the
+arm `any, push` and gives `locked`. The first item of the output line is the constant `locked`.
+
 - `locked` prints as `locked`, and the type `state` holds exactly the strings `"locked"` and
   `"unlocked"`. No name may be an alternative of two choices in one file.
 - `when a, b { p, q -> value }` tests each arm against the subjects in order. A pattern is a
@@ -498,6 +690,15 @@ print(locked, step(locked, coin), step(unlocked, push))
   result type, or a `let` of one of these. With a subject of any other type the arms are
   not counted, and a `when` with no true arm is the fault it is for any `when`.
 
+With the arm `any, push -> locked` replaced by `locked, push -> locked`, the program stops
+before it runs:
+
+```text
+answer.as:5:5: error: step does not answer unlocked, push
+        when s, e {
+        ^
+```
+
 A choice with numbers gives a number to each alternative and names the type that holds the
 numbers.
 
@@ -508,6 +709,17 @@ type head = { kind: kind, length: u16 } big
 print(ping, data, head.decode("\x03\x00\x09"))
 print(try head.decode("\x04\x00\x09") catch e { e.data })
 ```
+
+```output
+1 3 head { kind: 3, length: 9 }
+range
+```
+
+`kind` gives the numbers 1, 2 and 3 to its alternatives and takes the layout of `u8`. `head`
+has a `kind` field and a 16 bit `length`, with its bytes in big order. The first `print` writes
+`ping` and `data` as the numbers 1 and 3, then decodes the three bytes into a record with `kind`
+3 and `length` 9. The second `print` decodes a first byte of 4, which is the number of no
+alternative, so the decode fails and `catch` gives its data, `range`.
 
 - Each alternative is a constant of the file that has its number. A number is a literal and
   may be negative. Two alternatives of one choice cannot have the same number, and a name
@@ -538,10 +750,30 @@ type i12 = bits(12) signed
 print(u8.wrap(300), i12.wrap(2048), u24.wrap(-1))
 ```
 
+```output
+44 -2048 16777215
+```
+
+`u24` and `i12` are types of 24 and 12 bits. `u8.wrap(300)` is 300 modulo 256, which is 44.
+`i12.wrap(2048)` is above the greatest signed 12 bit number, 2047, and wraps to -2048.
+`u24.wrap(-1)` wraps to 2 to the power of 24 less 1, which is 16777215.
+
 A number that leaves the range of its type where a guard tests it is a fault, as for any
 other type, so the check pass finds `fn grow(a: u8, b: u8) -> u8 { a + b }` with `grow(255,
 1)`. `T.wrap(x)` gives the number of `T` that equals `x` modulo 2 to the power of the width,
 for a whole number of a type of bits, and `x` rounded to the width for `ieee`.
+
+With `print(grow(200, 100))` after that function, the program stops before it runs:
+
+```text
+grow.as:1:4: error: grow(255, 1) fails
+    fn grow(a: u8, b: u8) -> u8 { a + b }
+       ^
+grow.as:1:1: error: the result of grow must be u8, not 256
+    fn grow(a: u8, b: u8) -> u8 { a + b }
+    ^
+  in grow (grow.as:1)
+```
 
 ```assay
 type kind = u8 where it < 4
@@ -550,6 +782,14 @@ type sample = { gain: f32 little, id: u8 } big
 
 print(header.size, sample.size)
 ```
+
+```output
+8 5
+```
+
+`kind` narrows `u8` to the numbers below 4. In `header`, `version` and `flags` are 4 bits each
+and fill one byte, then `kind` takes 1 byte, `length` 2 and `seq` 4, which makes 8. In `sample`,
+`gain` is a `f32` of 4 bytes that sets its own order and `id` is 1 byte, which makes 5.
 
 A record whose fields all have a layout has one: the fields in order, with no padding.
 
@@ -571,6 +811,22 @@ A record whose fields all have a layout has one: the fields in order, with no pa
 - After the type and the byte order of a field, `ro`, `wo` or `w1c` and `reset n` say how a
   device holds it. A pointer of the [memory](lib/memory.md) module follows them.
 
+The record `{ version: u4, flags: u3, length: u8 } big` stops before the program runs:
+
+```text
+h.as:1:30: error: the byte that ends at the field 'flags' of header leaves 1 of its 8 bits unfilled
+    type header = { version: u4, flags: u3, length: u8 } big
+                                 ^
+```
+
+The record `{ length: u16 }` without an order stops before the program runs:
+
+```text
+order.as:1:17: error: header holds u16 length, so say big or little after its braces
+    type header = { length: u16 }
+                    ^
+```
+
 ## Sizes from fields
 
 `bytes(n)` is the type of a string of `n` bytes and `[T; n]` the type of an array of `n`
@@ -591,6 +847,20 @@ print(try frame.decode("\x01\x00\x09abc\x07") catch e { e.data })
 let s = shape { count: 2, points: [point { x: 1, y: -2 }, point { x: 3, y: 4 }] }
 print(bytes.hex(shape.encode(s)), shape.decode(shape.encode(s)) == s)
 ```
+
+```output
+nil 4 01000361626309
+size
+020001fffe00030004 true
+```
+
+`frame` ends with `body: bytes(head.length)`, so its size comes from a field. `frame.size` is
+`nil` and `frame.min_size` is 4, the 3 bytes of `head` and the 1 byte of `tail`. The encoded
+`f` is `01` for the kind, `0003` for the length, `616263` for `abc` and `09` for the tail, which
+makes the first output line. The second `print` decodes a text whose length says 9 body bytes
+when 4 remain, so the decode fails with `size`. The third `print` encodes `s` as the count 2
+and two pairs of 16 bit numbers, and the last item is `true` because decoding those bytes gives `s`
+again.
 
 - A size is made of names of earlier fields, `.` to reach a field of a record field, numbers,
   parentheses, unary `-` and the operators `+ - * / % & | ^ << >>`. A function call or any
@@ -644,6 +914,17 @@ print(try packet.decode("\x09\x00\x01") catch e { e.data })
 print(try packet.decode("\x02") catch e { e.data })
 ```
 
+```output
+020102 packet { kind: 2, seq: 258 }
+range
+size
+```
+
+`wire` holds `kind` 2 as `02` and `seq` 258 as `0102`, so `bytes.hex` gives `020102` and `decode`
+gives the record back. The second `print` decodes a first byte of 9, which breaks the `where`
+test of `kind`, so the data is `range`. The third decodes 1 byte where 3 are needed, so the data
+is `size`.
+
 ```assay
 type frame = { size: u8, body: bytes(size) }
 
@@ -655,6 +936,17 @@ for at < len(stream) {
     at = next
 }
 ```
+
+```output
+0 ab
+3 
+4 c
+```
+
+`stream` holds three frames: size 2 with `ab`, size 0 with nothing and size 1 with `c`.
+`frame.decode_at(stream, at)` reads the frame that starts at byte `at` and gives
+`[item, next]`, and the loop continues from `next`. The frames start at bytes 0, 3 and 4, which
+are the first numbers of the output lines. The empty body leaves nothing after the 3.
 
 A name of a type cannot be the name of a variable. A parameter typed with a record type tests
 its argument, so a description has no `holds`.
@@ -701,6 +993,14 @@ let a = point { x: 3, y: 4 }
 print(a.norm(), a.norm(2), norm(a))
 ```
 
+```output
+25 50 25
+```
+
+`norm` takes a `point` as its first parameter, so `a.norm()` calls `norm(a)`. The value is
+3 * 3 + 4 * 4 times the default scale of 1, which is 25. `a.norm(2)` passes 2 for `scale` and
+gives 50. `norm(a)` is the plain call and gives 25 again.
+
 ## Operators
 
 From tightest to loosest:
@@ -727,6 +1027,14 @@ flowchart TB
   assign. An assignment is an expression with the assigned value.
 
 An operand of the wrong kind is a fault such as `cannot add nil and number`.
+
+The program `let x = nil` followed by `print(x + 1)` stops before it runs:
+
+```text
+operand.as:2:9: error: cannot add nil and number
+    print(x + 1)
+            ^
+```
 
 ## Expressions
 
@@ -766,6 +1074,15 @@ for n != 1 {
 let first = for i in 0..100 { when { i * i > 50 -> break i } }
 print(grade(72), steps, first)
 ```
+
+```output
+pass 111 8
+```
+
+`grade(72)` reaches the second arm and gives `pass`. The first loop starts `n` at 27 and halves
+it when it is even or makes it `3 * n + 1` when it is odd, until `n` is 1, and `steps` counts
+111 passes. The second loop counts `i` up and its `break` gives the first `i` whose square is
+above 50, which is 8. The `print` call writes the three values.
 
 ## Statements
 
@@ -819,8 +1136,26 @@ let port = try parse_port("eighty") catch e { 80 }
 print(port)
 ```
 
+```output
+80
+```
+
+`parse_port` raises a failure with the data `bad_port` when `num` gives `nil`, because `??`
+takes the right side then. The `check` line runs in the check pass. `parse_port("eighty")` raises
+the failure, `catch` gives 80 for it, and `print` writes 80.
+
 An error that nothing catches prints as `FILE:LINE:COLUMN: error: MESSAGE`, the source line
 with a caret under the column, and one line for each active call.
+
+A call `parse_port("70000")` outside a `try` ends the program with:
+
+```text
+port.as:3:57: error: out of range
+        when { n != (n | 0) or n < 1 or n > 65535 -> { error("out of range", "bad_port") } }
+                                                            ^
+  in parse_port (port.as:3)
+  in top level (port.as:7)
+```
 
 ## Native code
 
@@ -839,6 +1174,13 @@ fn fib(n: int) -> int { when { n < 2 -> n, else -> fib(n - 1) + fib(n - 2) } }
 
 print(fib(30))
 ```
+
+```output
+832040
+```
+
+`fib` has `int` on its parameter and its result and only computes, so it runs as machine code.
+It calls itself twice until `n` is below 2, and `fib(30)` is 832040.
 
 ## Fixed code
 
@@ -860,6 +1202,15 @@ fixed fn crc8(crc: u8, byte: u8) -> u8 {
 print(crc8(0, 1))
 ```
 
+```output
+7
+```
+
+`crc8` is a fixed function over `u8` numbers. `c` starts as `crc ^ byte`, which is 1. Each of
+the 8 passes shifts `c` left by one place, and a pass that starts with the high bit set first
+xors the shifted value with 7. The high bit is set only before the last pass, when `c` is 128,
+so the last pass makes `c` 7, and `u8.wrap` keeps each value in 8 bits.
+
 - Each parameter and the result has the type `num`, `int`, `bool`, a type of bits or a type
   that narrows one. A fixed function may give nothing.
 - Its body uses literals of numbers and booleans, its parameters, its own `let` and `var`
@@ -869,6 +1220,14 @@ print(crc8(0, 1))
 - A string, an array, a map, a record, a function made inside it, a `spawn`, a read of a `var`
   of the top level and a call of a function that is not fixed are load errors:
   `the fixed function label makes an array, and fixed code allocates nothing`.
+
+A fixed function `label` that defines `let names = ["a", "b"]` stops before it runs:
+
+```text
+label.as:2:17: error: the fixed function label makes an array, and fixed code allocates nothing
+        let names = ["a", "b"]
+                    ^
+```
 
 `assay build` takes a program whose functions are all fixed and whose top level holds only
 types, fixed functions, constants and `var` names of numbers and booleans, loops, `when`,
@@ -933,6 +1292,37 @@ feeder.wait()
 print(total)
 ```
 
+```output
+[1, 4, 9]
+10
+```
+
+`squares` starts one task for each of the three numbers with `spawn square(n)`, and the first
+`print` waits for each task and writes the results. `numbers` is a channel that holds up to 4
+values. `feeder` runs `feed` in a task, which sends 0 to 4 and closes the channel. The loop
+`for v in numbers` adds each value to `total` until the channel is closed and empty, and the
+second `print` writes the sum, 10.
+
+A top level `let r = os.env("HOME")` that a task reads stops the program at `wait`:
+
+```text
+world.as:7:18: error: 'r' has no value in a task
+    spawn show().wait()
+                     ^
+  in show (world.as:5)
+  in top level (world.as:7)
+```
+
+A task that reads the top level `var total` stops the program at `wait`:
+
+```text
+level.as:6:7: error: 'total' is a var of the top level, which a task cannot read
+    t.wait()
+          ^
+  in show (level.as:3)
+  in top level (level.as:6)
+```
+
 ## Modules
 
 A file is a namespace. `use name` gives a built in module when `name` is one of the
@@ -978,6 +1368,23 @@ fn area(w: num, h: num) -> num { w * h }
 fn square(w: num) -> num { area(w, w) }
 ```
 
+With a second parameter `d: num` added to `square` in `geo/shapes.as`, the program stops before it
+runs:
+
+```text
+geo/shapes.as:2:1: error: square differs from geo/shapes.asd, which says fn square(w: num) -> num
+    fn square(w: num, d: num) -> num { area(w, w) }
+    ^
+```
+
+If `a.as` holds `use b` and `b.as` holds `use a`, a program with `use a` stops before it runs:
+
+```text
+b.as:1:1: error: files use each other in a cycle: a.as -> b.as -> a.as
+    use a
+    ^
+```
+
 ## Macros
 
 `macro name(a, b) { body }` defines a function that runs while the program loads. A call of it
@@ -1001,6 +1408,15 @@ getters(point, "x y")
 
 print(shown(1 + 2), point_y(point { x: 3, y: 4 }))
 ```
+
+```output
+["1 + 2", 3] 4
+```
+
+`shown(1 + 2)` becomes `["1 + 2", 1 + 2]`, so the first item of the output line is the array
+with the source text and its value, 3. `getters(point, "x y")` writes the functions `point_x`
+and `point_y` while the program loads, one for each name in the text. The call
+`point_y(point { x: 3, y: 4 })` gives 4.
 
 - A macro stands at the top level of a file. Its parameters and its result are `str`, written
   or left out.

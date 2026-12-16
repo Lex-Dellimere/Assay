@@ -72,7 +72,7 @@ fn cli_tests() {
   cli("check_only", "assay -c tests/errors/index_range.as", "0", "checked 0 functions");
   cli("unchecked", "assay -u tests/errors/check_claim.as", "0", "this line never runs");
   cli("check_fail", "assay -c tests/errors/unknown_name.as", "1", "unknown name 'total'");
-  cli("dump", "assay -d examples/fib.as", "0", "CallFn");
+  cli("dump", "assay -d examples/mandelbrot.as", "0", "CallFn");
   cli("fuel", "assay --fuel 1000 -e 'for {{ }'", "1", "out of fuel");
   cli(
     "fuel_not_caught",
@@ -138,6 +138,8 @@ fn cli_tests() {
   var out: string = "$MBUILD_ROOT/build/$MBUILD_TEST_CELL/crc";
   var made: string = "{piped} build -o {out} tests/build/crc.as";
   cli("build", "sh -c '{made} && {out}'", "0", crc);
+  var ck: string = "{piped} build -o {out}_ck examples/checksum.as && {out}_ck";
+  cli("build_checksum", "sh -c '{ck}'", "0", "crc8 of the digits 1 to 9 is 244");
   var rv: string = "{piped} build --target riscv64-linux -o {out}_rv tests/build/crc.as";
   cli("build_riscv", "sh -c '{rv} && qemu-riscv64 {out}_rv'", "0", crc);
   cli("build_plain", "assay build tests/build/plain.as", "1", "the function plain is not fixed");
@@ -146,7 +148,7 @@ fn cli_tests() {
   cli("format_syntax", "assay -f tests/errors/syntax.as", "1", "syntax.as:3:10: error:");
   cli("format_no_file", "assay -f", "2", "no file was given to -f");
   cli("format_missing", "assay -f tests/no_such.as", "2", "cannot read tests/no_such.as");
-  cli("write_alone", "assay -w examples/fib.as", "2", "cannot use the option -w without -f");
+  cli("write_alone", "assay -w examples/clamp.as", "2", "cannot use the option -w without -f");
   cli(
     "stdin",
     "sh -c 'printf \"first\\n\\nrest\\nof it\" | {piped} tests/programs/stdin.as'",
@@ -213,6 +215,7 @@ fn project() {
   program("timing");
   program("collector");
   program("macros");
+  program("macro_types");
   program("bits");
   program("fixed");
   program("once");
@@ -237,7 +240,6 @@ fn project() {
   program("used_names");
   program("utf8");
 
-  example("counter");
   example("turnstile");
   example("session");
   example("register");
@@ -246,15 +248,18 @@ fn project() {
   example("pipeline");
   example("mandelbrot");
   example("report");
-  example("fib");
-  example("primes");
   example("shapes");
-  example("sort");
-  example("words");
   example("average");
   example("clamp");
   example("packet");
   example("frame");
+  example("driver");
+  example("checksum");
+  example("lease");
+  example("requests");
+  example("names");
+  example("rules");
+  example("bank");
 
   formatted("messy");
 

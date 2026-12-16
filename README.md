@@ -16,7 +16,7 @@ a programmable AST, reflection and so on. The language there for does not depend
 
 ```bash
 mbuild build -r
-build/linux/release/assay examples/words.as
+build/linux/release/assay examples/rules.as
 ```
 
 Building needs the [Mettle](https://github.com/The-Mettle-Project/Mettle) compiler and its
