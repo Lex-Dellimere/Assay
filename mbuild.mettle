@@ -214,6 +214,24 @@ fn cli_tests() {
   cli("format", "sh -c '{piped} tests/format.as {piped}'", "0", "files keep their format");
   cli("format_runs", "assay tests/format/messy.as", "0", "");
   cli("format_syntax", "assay -f tests/errors/syntax.as", "1", "syntax.as:3:10: error:");
+  var first: string = "{piped} tests/errors/syntax_first.as 2>&1 | grep -c error:";
+  cli("syntax_first_only", "sh -c '{first} | sed s/^/errors:/'", "0", "errors:1");
+  cli(
+    "span_string",
+    "assay tests/errors/span_string.as",
+    "1",
+    " │ let \"name\" = 1\n   │     ^^^^^^\n"
+  );
+  cli("span_char", "assay tests/errors/span_char.as", "1", " │ let c = 'ab'\n   │         ^^^^\n");
+  cli("span_escape", "assay tests/errors/span_escape.as", "1", "\\qb\"\n   │         ^^^^^^\n");
+  cli("span_symbol", "assay tests/errors/span_symbol.as", "1", "a && b)\n   │         ^^\n");
+  cli("span_word", "assay tests/errors/borrowed_while.as", "1", "i += 1 }\n   │ ^^^^^\n");
+  cli("span_hex", "assay tests/errors/hex_empty.as", "1", "print(0x)\n   │       ^^\n");
+  cli("fence", "assay tests/errors/fence.as", "1", "^^^\n   │\n    remove the fence lines 3 and 6");
+  cli("fence_one", "assay tests/errors/fence_one.as", "1", "    remove the fence line 2");
+  cli("eof_brace", "assay tests/errors/eof_brace.as", "1", "- this {{ is never closed");
+  cli("eof_paren", "assay tests/errors/eof_paren.as", "1", "- this ( is never closed");
+  cli("eof_bracket", "assay tests/errors/eof_bracket.as", "1", "- this [ is never closed");
   cli("format_no_file", "assay -f", "2", "no file was given to -f");
   cli("format_missing", "assay -f tests/no_such.as", "2", "cannot read tests/no_such.as");
   cli("write_alone", "assay -w examples/clamp.as", "2", "cannot use the option -w without -f");
@@ -485,6 +503,25 @@ fn project() {
   failure("borrowed_cond", "Assay has no 'cond': write when");
   failure("borrowed_and", "borrowed_and.as:3:17: error: Assay has no '&&': write and");
   failure("backtick", "backtick.as:1:1: error: this text is not part of the language: a comment");
+  failure(
+    "syntax_first",
+    "syntax_first.as:3:10: error: expected a line break or ';' after this definition"
+  );
+  failure("span_string", "span_string.as:3:5: error: expected a name to define");
+  failure("span_char", "span_char.as:3:9: error: this character is not one byte in quotes");
+  failure(
+    "span_escape",
+    "span_escape.as:3:9: error: this string has no closing quote or a bad escape"
+  );
+  failure(
+    "fence",
+    "fence.as:3:1: error: this line starts a Markdown code fence, which is not Assay"
+  );
+  failure(
+    "eof_brace",
+    "eof_brace.as:5:4: error: expected '}' to close this block, but the source ends here"
+  );
+  failure("eof_value", "eof_value.as:3:8: error: expected a value: a name, a number, a string or");
   failure("no_arm_body", "no_arm_body.as:4:5: error: no arm of this when is true");
   failure("suggest_builtin", "unknown name 'prnt', did you mean 'print'?");
   failure("suggest_guard", "unknown type 'nmu', did you mean 'num'?");

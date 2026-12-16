@@ -119,6 +119,21 @@ const KEYWORDS: string[22] = [
   "nil", "true", "false", "try", "catch", "use", "check", "spawn", "and", "or", "not", "pub"
 ];
 
+export fn fence_at(src: string, at: int32) -> int32 {
+  var back: int32 = at - 1;
+  while (back >= 0 && (src[back] == ' ' || src[back] == '\t')) {
+    back = back - 1;
+  }
+  if (back >= 0 && src[back] != '\n') {
+    return 0;
+  }
+  var n: int32 = 0;
+  while ((uint64)(at + n) < src.length && src[at + n] == '`') {
+    n = n + 1;
+  }
+  return if (n >= 3) { n } else { 0 };
+}
+
 @noinline fn word_kind(words: string[], first: Tk, text: string, fallback: Tk) -> Tk {
   for i in 0..words.length {
     if (words[i] == text) {

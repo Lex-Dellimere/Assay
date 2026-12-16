@@ -12,7 +12,6 @@ import "../common/vec";
 const MAX_DEPTH: int32 = 200;
 const MAX_CHAIN: int32 = 2000;
 const MAX_COPIED: int32 = 1000000;
-const MAX_ERRORS: int32 = 5;
 
 // The loosest binary level, and the level of the operand of `not`.
 const OR_LEVEL: int32 = 11;
@@ -41,11 +40,14 @@ struct Parser {
   source: int32;
 }
 
-@noinline fn report(p: Parser*, line: int32, col: int32, msg: string) {
-  p->errors = p->errors + 1;
-  if (p->errors <= MAX_ERRORS) {
-    diag(p->file, p->src, line, col, msg);
+@noinline fn report(p: Parser*, line: int32, col: int32, len: int32, msg: string) {
+  if (p->errors > 0) {
+    return;
   }
+  p->errors = p->errors + 1;
+  var r: Report = report_new(p->file, p->src, line, col, msg);
+  report_span(&r, len);
+  report_print(&r);
 }
 
 // What to say for a token that the lexer could not read.
@@ -88,24 +90,250 @@ fn borrowed_symbol(kind: Tk) -> string {
   return "";
 }
 
+fn string_end(src: string, open: int32) -> int32 {
+  var n: int32 = (int32)src.length;
+  var i: int32 = open + 1;
+  while (i < n && src[i] != '\n' && src[i] != '\r') {
+    if (src[i] == '"') {
+      return i + 1;
+    }
+    var skip: bool = src[i] == '\\' && i + 1 < n && src[i + 1] != '\n' && src[i + 1] != '\r';
+    i = if (skip) { i + 2 } else { i + 1 };
+  }
+  while (i > open + 1 && (src[i - 1] == ' ' || src[i - 1] == '\t')) {
+    i = i - 1;
+  }
+  return i;
+}
+
+fn char_end(src: string, at: int32) -> int32 {
+  var n: int32 = (int32)src.length;
+  var i: int32 = at;
+  while (i < n && src[i] != ' ' && src[i] != '\t' && src[i] != '\n' && src[i] != '\r') {
+    if (src[i] == '\'') {
+      return i + 1;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+fn offset_of(src: string, line: int32, col: int32) -> int32 {
+  var n: int32 = (int32)src.length;
+  var at: int32 = 0;
+  var left: int32 = line - 1;
+  while (left > 0 && at < n) {
+    if (src[at] == '\n') {
+      left = left - 1;
+    }
+    at = at + 1;
+  }
+  return at + col - 1;
+}
+
+fn is_type_part(kind: Tk) -> bool {
+  if (kind == Tk.TIdent || kind == Tk.TInt || kind == Tk.TDot || kind == Tk.TQuestion) {
+    return true;
+  }
+  return kind == Tk.TLBrack || kind == Tk.TRBrack;
+}
+
+fn guard_len(p: Parser*, line: int32, col: int32) -> int32 {
+  var lx: Lexer = lexer_new(p->src);
+  lx.pos = offset_of(p->src, line, col);
+  lx.line = line;
+  lx.col = col;
+  var start: int32 = lx.pos;
+  var end: int32 = start;
+  var t: Token = lex_next(&lx);
+  while (t.start == end && is_type_part(t.kind)) {
+    end = t.start + t.len;
+    t = lex_next(&lx);
+  }
+  return end - start;
+}
+
+fn error_span(p: Parser*, t: Token, col: int32*, len: int32*) {
+  if (t.value == 1) {
+    *col = t.col - 1;
+    *len = string_end(p->src, t.start - 1) - (t.start - 1);
+  } else if (t.value == 2) {
+    *col = t.col - 1;
+    *len = char_end(p->src, t.start + t.len) - (t.start - 1);
+  } else if (t.value == 3 || t.value == 4) {
+    *len = 1;
+  }
+}
+
+fn is_prefixed(src: string, start: int32) -> bool {
+  if (start < 2 || src[start - 2] != '0') {
+    return false;
+  }
+  return src[start - 1] == 'x' || src[start - 1] == 'b';
+}
+
+fn token_span(p: Parser*, t: Token, col: int32*, len: int32*) {
+  *col = t.col;
+  *len = t.len;
+  if (t.kind == Tk.TStr || t.kind == Tk.TInterp || t.kind == Tk.TChar) {
+    *col = t.col - 1;
+    *len = t.len + 2;
+  } else if (t.kind == Tk.TInt && is_prefixed(p->src, t.start)) {
+    *col = t.col - 2;
+    *len = t.len + 2;
+  } else if (t.kind == Tk.TError) {
+    error_span(p, t, col, len);
+  }
+}
+
+@noinline fn report_token(p: Parser*, t: Token, msg: string) {
+  if (p->errors > 0) {
+    return;
+  }
+  var col: int32 = 0;
+  var len: int32 = 0;
+  token_span(p, t, &col, &len);
+  report(p, t.line, col, len, msg);
+}
+
+fn fence_lines(src: string, out: Vec<int32>*) {
+  var n: int32 = (int32)src.length;
+  var at: int32 = 0;
+  var line: int32 = 1;
+  while (at < n) {
+    var first: int32 = at;
+    while (first < n && (src[first] == ' ' || src[first] == '\t')) {
+      first = first + 1;
+    }
+    if (fence_at(src, first) > 0) {
+      out->push(line);
+    }
+    while (at < n && src[at] != '\n') {
+      at = at + 1;
+    }
+    at = at + 1;
+    line = line + 1;
+  }
+}
+
+fn fence_note(lines: Vec<int32>*) -> string {
+  var noun: string = if (lines->len == 1) { "line" } else { "lines" };
+  var list: string = "";
+  for i in 0..lines->len {
+    var n: int32 = lines->data[i];
+    if (i == 0) {
+      list = "{n}";
+    } else if (i == lines->len - 1) {
+      list = "{list} and {n}";
+    } else {
+      list = "{list}, {n}";
+    }
+  }
+  return "remove the fence {noun} {list}";
+}
+
+fn report_fence(p: Parser*, len: int32) {
+  var t: Token = p->cur;
+  var r: Report = report_new(
+    p->file,
+    p->src,
+    t.line,
+    t.col,
+    "this line starts a Markdown code fence, which is not Assay"
+  );
+  report_span(&r, len);
+  var lines: Vec<int32>;
+  fence_lines(p->src, &lines);
+  report_note(&r, fence_note(&lines));
+  lines.release();
+  p->errors = p->errors + 1;
+  report_print(&r);
+}
+
+fn report_fault(p: Parser*) {
+  var t: Token = p->cur;
+  var fence: int32 = if (t.value == 0 && p->src[t.start] == '`') { fence_at(p->src, t.start) }
+    else { 0 };
+  if (fence > 0) {
+    report_fence(p, fence);
+  } else {
+    report_token(p, t, lexer_fault(p));
+  }
+}
+
+fn open_bracket(p: Parser*) -> Token {
+  var lx: Lexer = lexer_new(p->src);
+  var stack: Vec<Token>;
+  var t: Token = lex_next(&lx);
+  while (t.kind != Tk.TEof) {
+    if (t.kind == Tk.TLParen || t.kind == Tk.TLBrack || t.kind == Tk.TLBrace) {
+      stack.push(t);
+    } else if (t.kind == Tk.TRParen || t.kind == Tk.TRBrack || t.kind == Tk.TRBrace) {
+      if (stack.len > 0) {
+        stack.len = stack.len - 1;
+      }
+    }
+    t = lex_next(&lx);
+  }
+  var open: Token;
+  if (stack.len > 0) {
+    open = stack.data[stack.len - 1];
+  }
+  stack.release();
+  return open;
+}
+
+fn never_closed(open: Token) -> string {
+  if (open.kind == Tk.TLParen) {
+    return "this ( is never closed";
+  }
+  if (open.kind == Tk.TLBrack) {
+    return "this [ is never closed";
+  }
+  return "this {{ is never closed";
+}
+
+fn report_end(p: Parser*, msg: string) {
+  if (p->errors > 0) {
+    return;
+  }
+  var last: Token = p->prev;
+  var col: int32 = 0;
+  var len: int32 = 0;
+  if (last.kind == Tk.TEof || last.line == 0) {
+    report(p, p->cur.line, p->cur.col, 1, "{msg}, but the source ends here");
+    return;
+  }
+  token_span(p, last, &col, &len);
+  var text: string = "{msg}, but the source ends here";
+  var r: Report = report_new(p->file, p->src, last.line, col + len, text);
+  var open: Token = open_bracket(p);
+  if (open.len > 0) {
+    report_label(&r, open.line, open.col, 1, never_closed(open));
+  }
+  p->errors = p->errors + 1;
+  report_print(&r);
+}
+
 @noinline fn report_here(p: Parser*, msg: string) {
-  var shift: int32 = if (p->cur.value == 1 || p->cur.value == 2) { 1 } else { 0 };
   var symbol: string = borrowed_symbol(p->cur.kind);
   if (p->cur.kind == Tk.TEof) {
-    report(p, p->cur.line, p->cur.col, "{msg}, but the source ends here");
+    report_end(p, msg);
   } else if (p->cur.kind == Tk.TError) {
-    report(p, p->cur.line, p->cur.col - shift, lexer_fault(p));
+    report_fault(p);
   } else if (symbol.length > 0) {
-    report(p, p->cur.line, p->cur.col, symbol);
+    report_token(p, p->cur, symbol);
   } else {
-    report(p, p->cur.line, p->cur.col, msg);
+    report_token(p, p->cur, msg);
   }
 }
 
 // Reports at the end of the token before the current one, where a line should end.
 @noinline fn report_after(p: Parser*, msg: string) {
-  var quote: int32 = if (p->prev.kind == Tk.TStr || p->prev.kind == Tk.TChar) { 1 } else { 0 };
-  report(p, p->prev.line, p->prev.col + p->prev.len + quote, msg);
+  var col: int32 = 0;
+  var len: int32 = 0;
+  token_span(p, p->prev, &col, &len);
+  report(p, p->prev.line, col + len, 1, msg);
 }
 
 @noinline fn bump(p: Parser*) {
@@ -160,7 +388,7 @@ fn report_borrowed(p: Parser*) -> bool {
   }
   var word: string = lexeme(p->src, p->word);
   var instead: string = borrowed_word(word);
-  report(p, p->word.line, p->word.col, "Assay has no '{word}': write {instead}");
+  report_token(p, p->word, "Assay has no '{word}': write {instead}");
   return true;
 }
 
@@ -711,7 +939,7 @@ fn parse_array(p: Parser*) -> int32 {
 fn parse_field(p: Parser*, out: Vec<FieldNode>*) -> bool {
   var key: Token = p->cur;
   if (!accept(p, Tk.TIdent)) {
-    report(p, key.line, key.col, "expected a property name");
+    report_here(p, "expected a property name");
     return false;
   }
   if (!accept(p, Tk.TColon)) {
@@ -954,7 +1182,7 @@ fn parse_param(p: Parser*, out: Vec<ParamNode>*) -> bool {
       return false;
     }
   } else if (out->len > 0 && out->data[out->len - 1].init >= 0) {
-    report(p, t.line, t.col, "a parameter without a default cannot follow one that has a default");
+    report_token(p, t, "a parameter without a default cannot follow one that has a default");
     return false;
   }
   out->push(param);
@@ -1040,7 +1268,7 @@ fn gives_again(p: Parser*, c: Contract*) -> int32 {
   }
   if (p->copied > MAX_COPIED) {
     var why: string = "this gives test is copied to each return, and the copies make too much code";
-    report(p, c->gives_at.line, c->gives_at.col, why);
+    report_token(p, c->gives_at, why);
     p->copied = MAX_COPIED + 1;
     return -1;
   }
@@ -2011,7 +2239,7 @@ fn parse_use(p: Parser*) -> int32 {
   var open: Token = p->cur;
   bump(p);
   if (p->depth != 1 || p->past_uses) {
-    report(p, open.line, open.col, "a use stands at the top of the file before other statements");
+    report_token(p, open, "a use stands at the top of the file before other statements");
     return -1;
   }
   var node: UseNode;
@@ -2019,7 +2247,7 @@ fn parse_use(p: Parser*) -> int32 {
     return -1;
   }
   if (is_use(p, node.name)) {
-    report(p, open.line, open.col, "'{p->ast->names->text(node.name)}' is used twice");
+    report_token(p, open, "'{p->ast->names->text(node.name)}' is used twice");
     return -1;
   }
   p->ast->uses.push(node.name);
@@ -2051,7 +2279,7 @@ fn at_timed(p: Parser*) -> int32 {
 // a macro is a function that runs at load on the text of the arguments of a call
 fn parse_macro(p: Parser*) -> int32 {
   if (p->depth != 1) {
-    report(p, p->cur.line, p->cur.col, "a macro stands at the top level of a file");
+    report_token(p, p->cur, "a macro stands at the top level of a file");
     return -1;
   }
   var made: int32 = parse_fn_statement(p);
@@ -2071,7 +2299,8 @@ fn text_guard(p: Parser*, given: int32, line: int32, col: int32) -> int32 {
   if (given >= 0) {
     var g: GuardNode = p->ast->guards.data[given];
     if (g.kind != guard_kind("str") || g.or_nil) {
-      report(p, g.line, g.col, "a macro takes and gives str: the text of code");
+      var len: int32 = guard_len(p, g.line, g.col);
+      report(p, g.line, g.col, len, "a macro takes and gives str: the text of code");
       return -1;
     }
     return given;
@@ -2116,7 +2345,7 @@ fn at_fixed(p: Parser*) -> bool = at_word(p, "fixed") && peek_kind(p) == Tk.TKwF
 // fixed fn is a function that the loader proves allocates nothing
 fn parse_fixed(p: Parser*) -> int32 {
   if (p->depth != 1) {
-    report(p, p->cur.line, p->cur.col, "a fixed function stands at the top level of a file");
+    report_token(p, p->cur, "a fixed function stands at the top level of a file");
     return -1;
   }
   bump(p);
@@ -2139,7 +2368,7 @@ fn parse_timed_or_macro(p: Parser*, timing: int32) -> int32 {
 fn parse_timed(p: Parser*, timing: int32) -> int32 {
   var open: Token = p->cur;
   if (p->depth != 1) {
-    report(p, open.line, open.col, "static and lazy stand at the top level of a file");
+    report_token(p, open, "static and lazy stand at the top level of a file");
     return -1;
   }
   bump(p);
@@ -2171,7 +2400,7 @@ fn parse_pub(p: Parser*) -> int32 {
   var open: Token = p->cur;
   bump(p);
   if (p->depth != 1) {
-    report(p, open.line, open.col, "pub stands only at the top level of a file");
+    report_token(p, open, "pub stands only at the top level of a file");
     return -1;
   }
   var made: int32 = -1;
@@ -2383,7 +2612,7 @@ fn take_access(p: Parser*, field: ParamNode*) -> bool {
     bump(p);
     var t: Token = p->cur;
     if (!accept(p, Tk.TInt)) {
-      report(p, t.line, t.col, "reset takes the whole number the field holds at the start");
+      report_here(p, "reset takes the whole number the field holds at the start");
       return false;
     }
     field->reset = (float64)t.value;
@@ -2452,7 +2681,7 @@ fn parse_alt(p: Parser*, values: Vec<float64>*) -> bool {
     return false;
   }
   if (has_number(values, number)) {
-    report(p, key.line, key.col, "another alternative has this number");
+    report_token(p, key, "another alternative has this number");
     return false;
   }
   values->push(number);
@@ -2604,7 +2833,7 @@ fn parse_bits(p: Parser*, node: TypeNode*) -> bool {
   bump(p);
   var width: Token = p->cur;
   if (!accept(p, Tk.TInt) || !accept(p, Tk.TRParen)) {
-    report(p, width.line, width.col, "bits takes a whole number of bits, as in bits(12)");
+    report_token(p, width, "bits takes a whole number of bits, as in bits(12)");
     return false;
   }
   var word: Token = p->cur;
@@ -2616,7 +2845,7 @@ fn parse_bits(p: Parser*, node: TypeNode*) -> bool {
   } else if (text == "ieee") {
     node->reading = READ_IEEE;
   } else {
-    report(p, word.line, word.col, "say how the bits read: unsigned, signed or ieee");
+    report_token(p, word, "say how the bits read: unsigned, signed or ieee");
     return false;
   }
   bump(p);
@@ -2625,7 +2854,7 @@ fn parse_bits(p: Parser*, node: TypeNode*) -> bool {
   if (!whole && !(node->reading == READ_IEEE && (n == 32 || n == 64))) {
     var why: string = if (node->reading == READ_IEEE) { "ieee bits are 32 or 64 wide" }
       else { "a whole number takes 1 to 53 bits" };
-    report(p, width.line, width.col, why);
+    report_token(p, width, why);
     return false;
   }
   node->bits = (int32)n;
@@ -2648,7 +2877,7 @@ fn parse_type(p: Parser*, top: bool) -> int32 {
   bump(p);
   bump(p);
   if (!top) {
-    report(p, open.line, open.col, "a type must stand at the top level of a file");
+    report_token(p, open, "a type must stand at the top level of a file");
     return -1;
   }
   if (!parse_type_body(p, &node) || !end_statement(p, "this type")) {
@@ -2762,15 +2991,6 @@ fn parse_expr_stmt(p: Parser*) -> int32 {
   return add(p, Node.ExprStmt(e), open.line, open.col);
 }
 
-fn resync(p: Parser*) {
-  p->soft = 0;
-  p->in_arm = false;
-  bump(p);
-  while (!at(p, Tk.TEof) && !at(p, Tk.TKwLet) && !at(p, Tk.TKwVar) && !at(p, Tk.TKwFn)) {
-    bump(p);
-  }
-}
-
 fn parse_root(p: Parser*, roots: Vec<int32>*) {
   if (accept(p, Tk.TSemi)) {
     return;
@@ -2778,8 +2998,8 @@ fn parse_root(p: Parser*, roots: Vec<int32>*) {
   var made: int32 = statement(p);
   if (made >= 0) {
     roots->push(made);
-  } else {
-    resync(p);
+  } else if (p->errors == 0) {
+    report_here(p, "this code cannot be read");
   }
   p->past_uses = made < 0 || !is_use_node(p, made);
 }
@@ -2813,7 +3033,7 @@ export fn parse(file: string, src: string, ast: Ast*) -> bool {
   p.word.len = 0;
   bump(&p);
   var roots: Vec<int32>;
-  while (!at(&p, Tk.TEof)) {
+  while (!at(&p, Tk.TEof) && p.errors == 0) {
     parse_root(&p, &roots);
   }
   ast->roots = ast->link(&roots);
