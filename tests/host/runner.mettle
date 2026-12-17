@@ -31,6 +31,14 @@ import "shapes";
   return s.length;
 }
 
+@give fn Pair_sum__ptr(p: Pair*) -> int64 {
+  return p.a + (int64)p.b;
+}
+
+@give fn Inner_scale__ptr(i: Inner*, k: int32) {
+  i.x = i.x * k;
+}
+
 @give fn double_sum(xs: uint8[]) -> int64 {
   var t: int64 = 0;
   for i in 0..xs.length {
@@ -73,6 +81,8 @@ fn main() -> int32 {
   assay_give(&m, name__give());
   assay_give(&m, double_sum__give());
   assay_give(&m, size__give());
+  assay_give(&m, Pair_sum__ptr__give());
+  assay_give(&m, Inner_scale__ptr__give());
   assay_shape(&m, Pair__shape());
   assay_shape(&m, Inner__shape());
   assay_open(&m, test__open());

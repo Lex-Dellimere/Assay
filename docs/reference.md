@@ -49,7 +49,7 @@ block      = "{" {statement} "}"
 statement  = ("var" | "const") name [":" type] ["=" expr] ";"
            | "if" expr block ["else" (block | if)]
            | "while" expr block
-           | "for" name "in" expr ".." expr block
+           | "for" name "in" (expr ".." expr | expr) block
            | "switch" expr "{" {"case" cases ":" [block]} ["default" ":" block] "}"
            | "return" [expr] ";" | "break" ";" | "continue" ";"
            | block | place ("=" | update) expr ";" | place ("++" | "--") ";" | call ";"
@@ -57,13 +57,17 @@ update     = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>
 type       = name ["*" | "[" "]"]
 expr       = binary operators of Mettle over unary
 unary      = ("-" | "!" | "~") unary | "(" type ")" unary | postfix
-postfix    = primary {"." name | "->" name | "[" expr "]"}
+postfix    = primary {("." | "->") name ["(" [expr {"," expr}] ")"] | "[" expr "]"}
 primary    = number | 'c' | "text" | true | false | name | call | "(" expr ")" | choice
            | "switch" expr "{" {"case" cases ":" expr ","} "default" ":" expr [","] "}"
 choice     = "if" expr arm "else" (arm | choice)
 arm        = "{" expr "}" | expr
 cases      = expr [".." expr] {"," expr [".." expr]}
 ```
+
+`o.name(...)` and `o->name(...)` on a `Shape*`, or on a field holding a `Shape`, call the host's
+`Shape_name__ptr` with `o` first, as Mettle calls a pointer method. `for c in s` walks a `string`
+as `char` values and a `uint8[]` as `uint8` values, reading `s` once.
 
 `x += e` stores `x + e` into `x`, and `x++` stores `x + 1`. A place that holds a call, such as
 `xs[next()]`, takes `=` only.

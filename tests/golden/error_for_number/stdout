@@ -1,0 +1,1 @@
+tests/errors/for_number.as:2:7: a for loop walks a range, a string or a uint8[], not int64

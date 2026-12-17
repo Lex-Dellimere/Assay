@@ -1,6 +1,7 @@
 # writes random integer scripts and checks Assay and Mettle print the same for each
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -118,7 +119,7 @@ def main():
     runner, count, seed = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     prelude = open(os.path.join(root, "tests/host/prelude.mettle")).read()
     work = tempfile.mkdtemp()
-    os.symlink(os.path.join(root, "src"), os.path.join(work, "assay"))
+    shutil.copytree(os.path.join(root, "src"), os.path.join(work, "assay"))
     bad = 0
     for k in range(count):
         text = program(seed + k)

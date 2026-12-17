@@ -26,6 +26,14 @@ fn size(s: string) -> int64 {
   return s.length;
 }
 
+fn Pair_sum__ptr(p: Pair*) -> int64 {
+  return p.a + (int64)p.b;
+}
+
+fn Inner_scale__ptr(i: Inner*, k: int32) {
+  i.x = i.x * k;
+}
+
 fn double_sum(xs: uint8[]) -> int64 {
   var t: int64 = 0;
   for i in 0..xs.length {

@@ -51,6 +51,7 @@ fn project() {
   program("globals");
   program("logic");
   program("loops");
+  program("methods");
   program("mixed");
   program("spec");
   program("strings");
@@ -91,6 +92,7 @@ fn project() {
   refused("empty_hole");
   refused("fixed");
   refused("float_field");
+  refused("for_number");
   refused("hole_type");
   refused("if_no_else");
   refused("inc_value");
@@ -100,6 +102,7 @@ fn project() {
   refused("mixed_sign");
   refused("narrowing");
   refused("no_field");
+  refused("no_method");
   refused("open_signature");
   refused("spec_bad");
   refused("spec_type");

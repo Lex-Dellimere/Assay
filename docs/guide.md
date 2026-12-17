@@ -22,10 +22,10 @@ same name and types, `assay_load` sets the global, and calls go to the script.
 ## The language
 
 A script is Mettle source. It holds `fn`, `var` and `const` at its top, and inside functions the
-statements `var`, `const`, `if`, `while`, `for i in a..b`, `switch`, `return`, `break`,
-`continue`, assignment with `=`, `+=` and the rest, `++`, `--` and calls. It has no floats,
-arrays, struct values, allocation, methods or imports. It reaches the world only through
-functions the host gives and structs the host shapes.
+statements `var`, `const`, `if`, `while`, `for i in a..b`, `for c in s`, `switch`, `return`,
+`break`, `continue`, assignment with `=`, `+=` and the rest, `++`, `--` and calls. It has no
+floats, arrays, struct values, allocation or imports. It reaches the world only through functions
+the host gives and structs the host shapes.
 
 `if` and `switch` also give values, as in Mettle:
 
@@ -40,6 +40,21 @@ var size: string = switch (o.items) {
 
 With a type to go to, each arm converts to it. With none, the arms must agree, and a number
 written with no sign takes the type of the arm beside it.
+
+A host gives a method the Mettle way, as a function named for its struct, and a script calls it
+as Mettle code does:
+
+```mettle
+@give fn Order_total__ptr(o: Order*) -> int64 {
+  return o.items * o.cents;
+}
+```
+
+```mettle
+if (o.total() > 10000) {
+  log("large order {o.id}");
+}
+```
 
 A string passed to a host function may hold expressions, as in Mettle:
 

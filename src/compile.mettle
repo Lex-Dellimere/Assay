@@ -23,6 +23,7 @@ const N_SWITCH: int32 = 15;
 const N_ARM: int32 = 16;
 const N_ENTRY: int32 = 17;
 const N_SPEC: int32 = 18;
+const N_METHOD: int32 = 19;
 
 struct AssayNode {
   kind: int32;
@@ -320,28 +321,7 @@ fn primary(c: AssayComp*) -> int32 {
       return node(c, N_NAME, at, -1, -1);
     }
     var call: int32 = node(c, N_CALL, at, -1, -1);
-    var last: int32 = -1;
-    if (!accept(c, T_RPAREN)) {
-      while (!c.failed) {
-        var arg: int32 = parse_expr(c, 1);
-        if (arg < 0) {
-          return -1;
-        }
-        if (last < 0) {
-          c.nodes.data[call].a = arg;
-        } else {
-          c.nodes.data[last].next = arg;
-        }
-        last = arg;
-        if (accept(c, T_RPAREN)) {
-          break;
-        }
-        if (!expect(c, T_COMMA, ", or )")) {
-          return -1;
-        }
-      }
-    }
-    return call;
+    return if (arguments(c, call, false)) { call } else { -1 };
   }
   if (accept(c, T_LPAREN)) {
     var inner: int32 = parse_expr(c, 1);
@@ -568,6 +548,35 @@ fn switch_value(c: AssayComp*) -> int32 {
   return sw;
 }
 
+// parses the arguments after ( chained from a or from b when a holds a method's receiver
+fn arguments(c: AssayComp*, call: int32, receiver: bool) -> bool {
+  var last: int32 = -1;
+  if (accept(c, T_RPAREN)) {
+    return true;
+  }
+  while (!c.failed) {
+    var arg: int32 = parse_expr(c, 1);
+    if (arg < 0) {
+      return false;
+    }
+    if (last >= 0) {
+      c.nodes.data[last].next = arg;
+    } else if (receiver) {
+      c.nodes.data[call].b = arg;
+    } else {
+      c.nodes.data[call].a = arg;
+    }
+    last = arg;
+    if (accept(c, T_RPAREN)) {
+      return true;
+    }
+    if (!expect(c, T_COMMA, ", or )")) {
+      return false;
+    }
+  }
+  return false;
+}
+
 fn postfix(c: AssayComp*) -> int32 {
   var n: int32 = primary(c);
   while (n >= 0 && !c.failed) {
@@ -577,7 +586,14 @@ fn postfix(c: AssayComp*) -> int32 {
       if (f < 0) {
         return -1;
       }
-      n = node(c, N_FIELD, f, n, -1);
+      if (accept(c, T_LPAREN)) {
+        n = node(c, N_METHOD, f, n, -1);
+        if (!arguments(c, n, true)) {
+          return -1;
+        }
+      } else {
+        n = node(c, N_FIELD, f, n, -1);
+      }
     } else if (accept(c, T_LBRACK)) {
       var i: int32 = parse_expr(c, 1);
       if (!expect(c, T_RBRACK, "]")) {
@@ -958,7 +974,37 @@ fn gen_name(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
 }
 
 fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
-  var name: string = text(c, n.tok);
+  return call_named(c, text(c, n.tok), n.tok, bad(), n.a, want);
+}
+
+// a method on a Shape* calls Shape_name__ptr with the receiver first, as Mettle does
+fn gen_method(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
+  var self: AssayVal = gen(c, n.a, -1);
+  if (c.failed) {
+    return bad();
+  }
+  if (is_place(self.ty)) {
+    self.ty = self.ty - 1;
+  }
+  var m: string = text(c, n.tok);
+  if (!is_pointer(self.ty)) {
+    var have: string = type_text(self.ty, c.host);
+    fail(c, n.tok, "{m} is called on a pointer to a shaped struct, not {have}");
+    return bad();
+  }
+  var shape: string = c.host.shapes.data[shape_of(self.ty)].name;
+  return call_named(c, "{shape}_{m}__ptr", n.tok, self, n.b, want);
+}
+
+// calls name with self first when self holds a value, then the chain of arguments from first
+fn call_named(
+  c: AssayComp*,
+  name: string,
+  at: int32,
+  self: AssayVal,
+  first: int32,
+  want: int32
+) -> AssayVal {
   var f: int32 = find_func(c, name);
   var g: int32 = -1;
   var types: Vec<int32>;
@@ -972,13 +1018,13 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   } else {
     g = find_give(c, name);
     if (g < 0) {
-      fail(c, n.tok, "no function is named {name}");
+      fail(c, at, "no function is named {name}");
       return bad();
     }
     var give: AssayGive = c.host.gives.data[g];
     ret = type_named(give.result, c.host);
     if (!type_list(c, give.params, &types) || ret < 0 || is_place(ret)) {
-      fail(c, n.tok, "the host gives {name} with a type no script can hold");
+      fail(c, at, "the host gives {name} with a type no script can hold");
       types.release();
       return bad();
     }
@@ -988,7 +1034,7 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
     total = total + words(types.data[i]);
   }
   var mark: int32 = -1;
-  var arg: int32 = n.a;
+  var arg: int32 = first;
   while (g >= 0 && arg >= 0) {
     if (c.nodes.data[arg].kind == N_FMT && mark < 0) {
       mark = tmp(c, 1);
@@ -999,9 +1045,18 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   var base: int32 = c.top;
   var room: int32 = if (total > words(ret)) { total } else { words(ret) };
   tmp(c, room);
-  arg = n.a;
+  arg = first;
   var off: int32 = 0;
   var count: int32 = 0;
+  if (self.ty >= 0) {
+    if (types.len == 0 || types.data[0] != self.ty) {
+      fail(c, at, "{name} does not take a {type_text(self.ty, c.host)} first");
+    } else {
+      move_to(c, self, base);
+      off = 1;
+      count = 1;
+    }
+  }
   while (arg >= 0 && !c.failed) {
     if (count >= types.len) {
       fail(c, c.nodes.data[arg].tok, "{name} takes {count_text(types.len)}");
@@ -1022,7 +1077,7 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
     arg = c.nodes.data[arg].next;
   }
   if (!c.failed && count < types.len) {
-    fail(c, n.tok, "{name} takes {count_text(types.len)}");
+    fail(c, at, "{name} takes {count_text(types.len)}");
   }
   types.release();
   if (c.failed) {
@@ -1760,6 +1815,7 @@ fn gen(c: AssayComp*, n: int32, want: int32) -> AssayVal {
     case N_STR: { return string_lit(c, x.tok, want); }
     case N_NAME: { return gen_name(c, x, want); }
     case N_CALL: { return gen_call(c, x, want); }
+    case N_METHOD: { return gen_method(c, x, want); }
     case N_FIELD: { return gen_field(c, x, want); }
     case N_INDEX: { return gen_index(c, x, want); }
     case N_UNARY: { return gen_unary(c, x, want); }
@@ -1981,7 +2037,7 @@ fn calls_in(c: AssayComp*, n: int32) -> bool {
     return false;
   }
   var x: AssayNode = c.nodes.data[n];
-  if (x.kind == N_CALL || x.kind == N_IF || x.kind == N_SWITCH) {
+  if (x.kind == N_CALL || x.kind == N_METHOD || x.kind == N_IF || x.kind == N_SWITCH) {
     return true;
   }
   return calls_in(c, x.a) || calls_in(c, x.b);
@@ -2178,7 +2234,11 @@ fn for_statement(c: AssayComp*) {
     return;
   }
   var lo: int32 = parse_expr(c, 1);
-  if (lo < 0 || !expect(c, T_DOTS, "..")) {
+  if (lo < 0) {
+    return;
+  }
+  if (!accept(c, T_DOTS)) {
+    for_each(c, at, lo);
     return;
   }
   var hi: int32 = parse_expr(c, 1);
@@ -2298,6 +2358,49 @@ fn switch_statement(c: AssayComp*) {
   c.top = mark;
 }
 
+// walks the bytes of a string as chars or of a uint8[] as uint8, the value read once
+fn for_each(c: AssayComp*, at: int32, subject: int32) {
+  var locals: int32 = c.locals.len;
+  var mark: int32 = c.mark;
+  var v: AssayVal = gen(c, subject, -1);
+  if (c.failed) {
+    return;
+  }
+  if (v.ty != TY_STR && v.ty != TY_BYTES) {
+    fail(c, at, "a for loop walks a range, a string or a uint8[], not {type_text(v.ty, c.host)}");
+    return;
+  }
+  var whole: int32 = add_local(c, "", v.ty, true);
+  move_to(c, v, whole);
+  var i: int32 = add_local(c, "", TY_I64, true);
+  var item: int32 = add_local(c, text(c, at), if (v.ty == TY_STR) { TY_CHAR } else { TY_U8 }, true);
+  emit(c, OP_INT, i, 0, 0);
+  var from: int32 = c.breaks.len;
+  c.breaks.push(emit(c, OP_JLE, whole + 1, i, 0));
+  var top: int32 = here(c);
+  emit(c, OP_IDX, item, whole, i);
+  var breaks: int32 = c.loop_breaks;
+  var conts: int32 = c.loop_conts;
+  var inside: bool = c.in_loop;
+  c.loop_breaks = from;
+  c.loop_conts = c.conts.len;
+  c.in_loop = true;
+  c.top = c.mark;
+  block(c);
+  for k in c.loop_conts..c.conts.len {
+    c.prog.code.data[c.conts.data[k]].c = here(c);
+  }
+  c.conts.len = c.loop_conts;
+  emit(c, OP_NEXT, i, whole + 1, top);
+  c.loop_breaks = breaks;
+  c.loop_conts = conts;
+  c.in_loop = inside;
+  end_breaks(c, from);
+  c.locals.len = locals;
+  c.mark = mark;
+  c.top = mark;
+}
+
 fn return_statement(c: AssayComp*) {
   var at: int32 = c.pos;
   c.pos = c.pos + 1;
@@ -2385,7 +2488,8 @@ fn statement(c: AssayComp*) -> bool {
     var op: int32 = if (c.toks[at].kind == T_INC) { T_PLUS } else { T_MINUS };
     compound(c, e, op, one, at);
   } else {
-    if (c.nodes.data[e].kind != N_CALL) {
+    var kind: int32 = c.nodes.data[e].kind;
+    if (kind != N_CALL && kind != N_METHOD) {
       fail(c, c.nodes.data[e].tok, "a statement here would do nothing");
       return false;
     }
