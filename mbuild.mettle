@@ -34,6 +34,7 @@ fn project() {
     "A scripting language that Mettle programs embed for patches, plugins and config"
   );
   mb_meta("repository", "https://github.com/Lex-Dellimere/Assay");
+  mb_meta("license", "Apache-2.0");
   mb_import_root("src");
   mb_bin("runner", "tests/host/runner.mettle");
   mb_bin("patch", "examples/patch/host.mettle");

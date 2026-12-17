@@ -10,7 +10,7 @@ In your `mbuild.mettle`:
 
 ```mettle
 fn deps() {
-  mb_dep_path("assay", "path/to/Assay");
+  mb_dep("assay", "v0.1.0");
 }
 ```
 
@@ -67,5 +67,5 @@ The [guide](docs/guide.md) explains the language and the host side, the
 
 ## License
 
-Assay started as a rewrite of [Lepton-Lang](https://github.com/DrkWithT/Lepton-Lang) by DrkWithT.
-That repository has no license file, and this one has none.
+Apache-2.0, in [LICENSE](LICENSE). The design of
+[Lepton-Lang](https://github.com/DrkWithT/Lepton-Lang) by DrkWithT inspired Assay.
