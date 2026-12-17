@@ -1,0 +1,1 @@
+tests/errors/if_no_else.as:2:18: an if used as a value needs an else

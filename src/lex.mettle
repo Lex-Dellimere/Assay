@@ -58,6 +58,9 @@ export const T_PIECE: int32 = 54;
 export const T_HOLE: int32 = 55;
 export const T_HOLE_END: int32 = 56;
 export const T_FMT_END: int32 = 57;
+export const T_SWITCH: int32 = 58;
+export const T_CASE: int32 = 59;
+export const T_DEFAULT: int32 = 60;
 
 export struct AssayTok {
   kind: int32;
@@ -97,6 +100,9 @@ fn keyword(w: string) -> int32 {
   if (w == "continue") { return T_CONTINUE; }
   if (w == "true") { return T_TRUE; }
   if (w == "false") { return T_FALSE; }
+  if (w == "switch") { return T_SWITCH; }
+  if (w == "case") { return T_CASE; }
+  if (w == "default") { return T_DEFAULT; }
   return T_NAME;
 }
 

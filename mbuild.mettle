@@ -44,12 +44,14 @@ fn project() {
 
   program("arith");
   program("bytes");
+  program("choose");
   program("control");
   program("fields");
   program("format");
   program("globals");
   program("logic");
   program("loops");
+  program("mixed");
   program("strings");
 
   example("patch", "patch");
@@ -73,17 +75,21 @@ fn project() {
   failure("text");
 
   refused("arguments");
+  refused("arms_disagree");
   refused_init();
   refused("bad_char");
   refused("break_outside");
+  refused("case_twice");
   refused("dead_code");
   refused("deep_blocks");
   refused("deep_parens");
+  refused("divide_zero");
   refused("double_minus");
   refused("empty_hole");
   refused("fixed");
   refused("float_field");
   refused("hole_type");
+  refused("if_no_else");
   refused("interpolation");
   refused("literal_fit");
   refused("missing_return");
@@ -92,6 +98,7 @@ fn project() {
   refused("no_field");
   refused("open_signature");
   refused("string_store");
+  refused("switch_no_default");
   refused("twice");
   refused("unknown_name");
   refused("wrong_type");

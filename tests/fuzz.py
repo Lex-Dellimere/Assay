@@ -30,18 +30,46 @@ def expr(r, names, ty, depth):
         return literal(r, ty)
     kind = r.random()
     a = expr(r, names, ty, depth - 1)
-    if kind < 0.6:
+    if kind < 0.5:
         return "({})({} {} {})".format(ty, a, r.choice(OPS), expr(r, names, ty, depth - 1))
-    if kind < 0.75:
+    if kind < 0.62:
         return "({})({} {} {})".format(ty, a, r.choice(["<<", ">>"]), r.randint(0, 9))
-    if kind < 0.85:
+    if kind < 0.7:
         return "({})(-({}))".format(ty, a)
-    if kind < 0.95:
+    if kind < 0.78:
         return "({})(~{})".format(ty, a)
+    if kind < 0.86:
+        return "({})({})".format(ty, choice(r, names, ty, depth - 1, a))
+    if kind < 0.94:
+        return "({})({})".format(ty, switch(r, names, ty, depth - 1))
     same = [n for n, t in names if t == ty]
     if not same:
         return a
     return "({})({} / {})".format(ty, a, r.choice(same))
+
+
+def bare(r, ty):
+    text = literal(r, ty)
+    return "0" if text.startswith("-") else text
+
+
+def choice(r, names, ty, depth, a):
+    cmp = r.choice(["<", "<=", ">", ">=", "==", "!="])
+    arms = [expr(r, names, ty, depth), bare(r, ty)]
+    r.shuffle(arms)
+    cond = "{} {} {}".format(a, cmp, expr(r, names, ty, depth))
+    return "if ({}) {{ {} }} else {{ {} }}".format(cond, arms[0], arms[1])
+
+
+def switch(r, names, ty, depth):
+    subject = r.choice(names)[0] if names else "0"
+    keys = r.sample(range(10), 3)
+    lo = r.randint(10, 15)
+    arms = [expr(r, names, ty, depth) for _ in range(3)] + [bare(r, ty)]
+    r.shuffle(arms)
+    return "switch ({}) {{ case {}: {}, case {}, {}: {}, case {}..{}: {}, default: {} }}".format(
+        subject, keys[0], arms[0], keys[1], keys[2], arms[1], lo, lo + r.randint(0, 5), arms[2],
+        arms[3])
 
 
 def program(seed):
@@ -56,6 +84,8 @@ def program(seed):
     for k in range(r.randint(4, 10)):
         name, ty = r.choice(names)
         e = expr(r, names, ty, 3)
+        if r.random() < 0.1:
+            e = choice(r, names, ty, 2, name)
         if "/" in e:
             lines.append("  if ({}) {{".format(" && ".join(
                 "{} != 0".format(n) for n, _ in names)))
@@ -90,7 +120,8 @@ def main():
         text = program(seed + k)
         script = os.path.join(work, "f.as")
         open(script, "w").write(text)
-        got = subprocess.run([runner, script], capture_output=True, text=True).stdout
+        ran = subprocess.run([runner, script], capture_output=True, text=True)
+        got = ran.stdout
         src = os.path.join(work, "f.mettle")
         open(src, "w").write(prelude + text)
         built = subprocess.run(
@@ -101,6 +132,8 @@ def main():
         else:
             want = subprocess.run([os.path.join(work, "f")], capture_output=True,
                                   text=True).stdout
+        if built.returncode != 0 and ran.returncode == 1:
+            continue
         if got != want:
             bad += 1
             keep = os.path.join(work, "finding_{}".format(seed + k))

@@ -18,6 +18,10 @@ const N_FIELD: int32 = 10;
 const N_INDEX: int32 = 11;
 const N_FMT: int32 = 12;
 const N_PIECE: int32 = 13;
+const N_IF: int32 = 14;
+const N_SWITCH: int32 = 15;
+const N_ARM: int32 = 16;
+const N_ENTRY: int32 = 17;
 
 struct AssayNode {
   kind: int32;
@@ -36,6 +40,13 @@ struct AssayVal {
   lit: bool;
   big: bool;
   num: int64;
+}
+
+struct AssayArms {
+  hint: int32;
+  ty: int32;
+  lits: Vec<AssayVal>;
+  at: Vec<int32>;
 }
 
 struct AssayLocal {
@@ -71,6 +82,8 @@ struct AssayComp {
   loop_breaks: int32;
   loop_conts: int32;
   in_loop: bool;
+  in_switch: bool;
+  hint: int32;
   mark: int32;
   top: int32;
   most: int32;
@@ -282,6 +295,12 @@ fn primary(c: AssayComp*) -> int32 {
   if (k == T_FMT) {
     return format(c);
   }
+  if (k == T_IF) {
+    return if_value(c);
+  }
+  if (k == T_SWITCH) {
+    return switch_value(c);
+  }
   if (k == T_TRUE || k == T_FALSE) {
     c.pos = c.pos + 1;
     var n: int32 = node(c, N_BOOL, at, -1, -1);
@@ -358,6 +377,129 @@ fn format(c: AssayComp*) -> int32 {
     last = part;
   }
   return f;
+}
+
+fn arm(c: AssayComp*) -> int32 {
+  if (!accept(c, T_LBRACE)) {
+    return parse_expr(c, 1);
+  }
+  var e: int32 = parse_expr(c, 1);
+  if (e < 0 || !expect(c, T_RBRACE, "}")) {
+    return -1;
+  }
+  return e;
+}
+
+// an if used as a value keeps its else arm in num
+fn if_value(c: AssayComp*) -> int32 {
+  var at: int32 = c.pos;
+  c.pos = c.pos + 1;
+  var cond: int32 = parse_expr(c, 1);
+  if (cond < 0) {
+    return -1;
+  }
+  var yes: int32 = arm(c);
+  if (yes < 0) {
+    return -1;
+  }
+  if (!accept(c, T_ELSE)) {
+    fail(c, at, "an if used as a value needs an else");
+    return -1;
+  }
+  var no: int32 = if (peek(c) == T_IF) { parse_expr(c, 1) } else { arm(c) };
+  if (no < 0) {
+    return -1;
+  }
+  var n: int32 = node(c, N_IF, at, cond, yes);
+  c.nodes.data[n].num = (int64)no;
+  return n;
+}
+
+// the entries of one case chained through next, each a value or a range lo..hi in a and b
+fn case_entries(c: AssayComp*) -> int32 {
+  var first: int32 = -1;
+  var last: int32 = -1;
+  while (!c.failed) {
+    var at: int32 = c.pos;
+    var lo: int32 = parse_expr(c, 1);
+    if (lo < 0) {
+      return -1;
+    }
+    var hi: int32 = -1;
+    if (accept(c, T_DOTS)) {
+      hi = parse_expr(c, 1);
+      if (hi < 0) {
+        return -1;
+      }
+    }
+    var e: int32 = node(c, N_ENTRY, at, lo, hi);
+    if (last < 0) {
+      first = e;
+    } else {
+      c.nodes.data[last].next = e;
+    }
+    last = e;
+    if (!accept(c, T_COMMA)) {
+      break;
+    }
+  }
+  return if (c.failed) { -1 } else { first };
+}
+
+// a switch used as a value, whose arms chain through next from b with default last
+fn switch_value(c: AssayComp*) -> int32 {
+  var at: int32 = c.pos;
+  c.pos = c.pos + 1;
+  var subject: int32 = parse_expr(c, 1);
+  if (subject < 0 || !expect(c, T_LBRACE, "{{")) {
+    return -1;
+  }
+  var sw: int32 = node(c, N_SWITCH, at, subject, -1);
+  var last: int32 = -1;
+  var fallback: bool = false;
+  while (!accept(c, T_RBRACE)) {
+    if (fallback) {
+      fail(c, c.pos, "default comes last in a switch");
+      return -1;
+    }
+    var arm_at: int32 = c.pos;
+    var entries: int32 = -1;
+    if (accept(c, T_DEFAULT)) {
+      fallback = true;
+    } else if (!expect(c, T_CASE, "case or default")) {
+      return -1;
+    } else {
+      entries = case_entries(c);
+      if (entries < 0) {
+        return -1;
+      }
+    }
+    if (!expect(c, T_COLON, ":")) {
+      return -1;
+    }
+    var value: int32 = parse_expr(c, 1);
+    if (value < 0) {
+      return -1;
+    }
+    var a: int32 = node(c, N_ARM, arm_at, entries, value);
+    if (last < 0) {
+      c.nodes.data[sw].b = a;
+    } else {
+      c.nodes.data[last].next = a;
+    }
+    last = a;
+    if (!accept(c, T_COMMA)) {
+      if (!expect(c, T_RBRACE, "}")) {
+        return -1;
+      }
+      break;
+    }
+  }
+  if (!fallback) {
+    fail(c, at, "a switch used as a value needs a default");
+    return -1;
+  }
+  return sw;
 }
 
 fn postfix(c: AssayComp*) -> int32 {
@@ -521,6 +663,7 @@ fn widens(from: int32, to: int32) -> bool {
 // evaluates a node of a known type into dst
 fn gen_to(c: AssayComp*, n: int32, ty: int32, dst: int32) -> bool {
   var at: int32 = c.nodes.data[n].tok;
+  c.hint = ty;
   var v: AssayVal = gen(c, n, dst);
   if (c.failed) {
     return false;
@@ -1016,6 +1159,28 @@ fn number_type(v: AssayVal) -> int32 {
 }
 
 // with imm a right side that is a number fitting int32 stays in p.num for an immediate form
+// gives an operand the word an operation of type ty reads as Mettle converts it first where a
+// value that widens keeps its word and 64-bit words already agree
+fn convert(c: AssayComp*, v: AssayVal, ty: int32) -> AssayVal {
+  if (v.ty == ty || bits(ty) == 64 || !is_int(v.ty)) {
+    return v;
+  }
+  var out: AssayVal = v;
+  out.ty = ty;
+  if (v.lit) {
+    out.num = wrap(v.num, ty);
+    out.big = false;
+    return out;
+  }
+  if (bits(v.ty) < bits(ty) && (is_signed(ty) || !is_signed(v.ty))) {
+    return out;
+  }
+  out.reg = tmp(c, 1);
+  emit(c, OP_MOVE, out.reg, v.reg, 0);
+  narrow(c, ty, out.reg);
+  return out;
+}
+
 fn pair_of(
   c: AssayComp*,
   n: AssayNode,
@@ -1061,7 +1226,7 @@ fn pair_of(
     } else if (is_int(l.ty) && is_int(r.ty) && bits(l.ty) != bits(r.ty)) {
       ty = if (bits(l.ty) > bits(r.ty)) { l.ty } else { r.ty };
     } else if (is_int(l.ty) && is_int(r.ty) && (l.lit || r.lit)) {
-      ty = l.ty;
+      ty = if (!arith && is_signed(l.ty)) { r.ty } else { l.ty };
     } else {
       fail(c, n.tok, "the two sides are {both}; cast one to the other");
       return p;
@@ -1069,6 +1234,10 @@ fn pair_of(
   }
   p.ty = ty;
   p.src = if (shift) { ls } else if (ls == rs) { ls } else { ty };
+  if (!shift && is_int(ty)) {
+    l = convert(c, l, ty);
+    r = convert(c, r, ty);
+  }
   p.l = reg_of(c, l, -1);
   if (imm && r.lit && !r.big && fits(r.num, TY_I32) && is_int(p.ty)) {
     p.k = true;
@@ -1096,6 +1265,10 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
   var a: AssayVal = gen(c, n.a, -1);
   var b: AssayVal = gen(c, n.b, -1);
   if (c.failed) {
+    return bad();
+  }
+  if ((op == T_SLASH || op == T_PERCENT) && b.lit && b.num == 0) {
+    fail(c, n.tok, "a division by zero");
     return bad();
   }
   if (a.lit && b.lit && a.ty == TY_LIT && b.ty == TY_LIT && !is_compare(op)) {
@@ -1268,11 +1441,235 @@ fn gen_cast(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   return held(ty, dst);
 }
 
+// puts one arm of an if or switch value in r where with no type to go to the arms must agree
+// and a number written with no sign takes the type of the others
+fn arm_value(c: AssayComp*, st: AssayArms*, n: int32, r: int32) {
+  if (c.failed) {
+    return;
+  }
+  if (st.hint > TY_VOID) {
+    gen_to(c, n, st.hint, r);
+    return;
+  }
+  var at: int32 = c.nodes.data[n].tok;
+  var v: AssayVal = gen(c, n, r);
+  if (c.failed) {
+    return;
+  }
+  if (v.ty == TY_VOID) {
+    fail(c, at, "this arm gives no value");
+    return;
+  }
+  if (v.lit && v.ty == TY_LIT && c.nodes.data[n].kind == N_NUM) {
+    load_int(c, r, v.num);
+    st.lits.push(v);
+    st.at.push(at);
+    return;
+  }
+  if (v.lit && v.ty == TY_LIT) {
+    v.ty = number_type(v);
+  }
+  move_to(c, v, r);
+  if (st.ty < 0) {
+    st.ty = v.ty;
+  } else if (st.ty != v.ty) {
+    var was: string = type_text(st.ty, c.host);
+    fail(c, at, "the arms give {was} and {type_text(v.ty, c.host)}; cast one so they agree");
+  }
+}
+
+fn arms_done(c: AssayComp*, st: AssayArms*, r: int32) -> AssayVal {
+  var ty: int32 = if (st.hint > TY_VOID) { st.hint } else { st.ty };
+  if (ty < 0) {
+    ty = TY_I32;
+    for i in 0..st.lits.len {
+      var t: int32 = number_type(st.lits.data[i]);
+      if (t == TY_U64 || (t == TY_I64 && ty == TY_I32)) {
+        ty = t;
+      }
+    }
+  }
+  for i in 0..st.lits.len {
+    var v: AssayVal = st.lits.data[i];
+    settle(c, &v, ty, st.at.data[i]);
+  }
+  st.lits.release();
+  st.at.release();
+  if (c.failed) {
+    return bad();
+  }
+  return held(ty, r);
+}
+
+fn gen_if(c: AssayComp*, x: AssayNode, want: int32, hint: int32) -> AssayVal {
+  var r: int32 = dest(c, want, 2);
+  var st: AssayArms;
+  st.hint = hint;
+  st.ty = -1;
+  var from: int32 = c.jumps.len;
+  jump_if(c, x.a, false);
+  var skip: Vec<int32>;
+  for i in from..c.jumps.len {
+    skip.push(c.jumps.data[i]);
+  }
+  c.jumps.len = from;
+  arm_value(c, &st, x.b, r);
+  var over: int32 = emit(c, OP_JMP, 0, 0, 0);
+  for i in 0..skip.len {
+    c.prog.code.data[skip.data[i]].c = here(c);
+  }
+  skip.release();
+  arm_value(c, &st, (int32)x.num, r);
+  c.prog.code.data[over].c = here(c);
+  return arms_done(c, &st, r);
+}
+
+fn above(a: int64, b: int64, unsigned: bool) -> bool {
+  return if (unsigned) { (uint64)a > (uint64)b } else { a > b };
+}
+
+fn case_value(c: AssayComp*, n: int32, ty: int32) -> int64 {
+  var at: int32 = c.nodes.data[n].tok;
+  var v: AssayVal = gen(c, n, -1);
+  if (c.failed) {
+    return 0;
+  }
+  if (!v.lit) {
+    fail(c, at, "a case takes a number or a character written out");
+    return 0;
+  }
+  if (!settle(c, &v, ty, at)) {
+    return 0;
+  }
+  if (v.ty != ty && !widens(v.ty, ty)) {
+    fail(c, at, "this is {type_text(v.ty, c.host)} where {type_text(ty, c.host)} belongs");
+  }
+  return v.num;
+}
+
+fn case_reg(c: AssayComp*, num: int64) -> int32 {
+  var t: int32 = tmp(c, 1);
+  load_int(c, t, num);
+  return t;
+}
+
+// emits a jump onto hits for each entry the value in s matches, and keeps each range in seen
+fn case_tests(
+  c: AssayComp*,
+  s: int32,
+  ty: int32,
+  entry: int32,
+  seen: Vec<int64>*,
+  hits: Vec<int32>*
+) {
+  var unsigned: bool = ty == TY_U64;
+  var e: int32 = entry;
+  while (e >= 0 && !c.failed) {
+    var x: AssayNode = c.nodes.data[e];
+    var lo: int64 = case_value(c, x.a, ty);
+    var hi: int64 = if (x.b >= 0) { case_value(c, x.b, ty) } else { lo };
+    if (c.failed) {
+      return;
+    }
+    if (above(lo, hi, unsigned)) {
+      fail(c, x.tok, "this case range runs backward");
+      return;
+    }
+    var k: int64 = 0;
+    while (k < seen.len) {
+      if (!above(lo, seen.data[k + 1], unsigned) && !above(seen.data[k], hi, unsigned)) {
+        fail(c, x.tok, "a case value comes twice in this switch");
+        return;
+      }
+      k = k + 2;
+    }
+    seen.push(lo);
+    seen.push(hi);
+    var small: bool = fits(lo, TY_I32) && fits(hi, TY_I32);
+    if (x.b < 0 && small) {
+      hits.push(emit(c, OP_JEQI, s, (int32)lo, 0));
+    } else if (x.b < 0) {
+      hits.push(emit(c, OP_JEQ, s, case_reg(c, lo), 0));
+    } else if (small && !unsigned) {
+      var skip: int32 = emit(c, OP_JLTI, s, (int32)lo, 0);
+      hits.push(emit(c, OP_JLEI, s, (int32)hi, 0));
+      c.prog.code.data[skip].c = here(c);
+    } else {
+      var lt: int32 = if (unsigned) { OP_JLTU } else { OP_JLT };
+      var le: int32 = if (unsigned) { OP_JLEU } else { OP_JLE };
+      var skip: int32 = emit(c, lt, s, case_reg(c, lo), 0);
+      hits.push(emit(c, le, s, case_reg(c, hi), 0));
+      c.prog.code.data[skip].c = here(c);
+    }
+    e = x.next;
+  }
+}
+
+fn switch_subject(c: AssayComp*, n: int32) -> AssayVal {
+  var v: AssayVal = gen(c, n, -1);
+  if (c.failed) {
+    return bad();
+  }
+  if (v.lit && v.ty == TY_LIT) {
+    v.ty = number_type(v);
+  }
+  if (!is_int(v.ty)) {
+    var have: string = type_text(v.ty, c.host);
+    fail(c, c.nodes.data[n].tok, "a switch takes an integer or a char, not {have}");
+    return bad();
+  }
+  return v;
+}
+
+fn patch_all(c: AssayComp*, jumps: Vec<int32>*) {
+  for i in 0..jumps.len {
+    c.prog.code.data[jumps.data[i]].c = here(c);
+  }
+  jumps.len = 0;
+}
+
+fn gen_switch(c: AssayComp*, x: AssayNode, want: int32, hint: int32) -> AssayVal {
+  var sv: AssayVal = switch_subject(c, x.a);
+  if (c.failed) {
+    return bad();
+  }
+  var s: int32 = reg_of(c, sv, -1);
+  var r: int32 = dest(c, want, 2);
+  var st: AssayArms;
+  st.hint = hint;
+  st.ty = -1;
+  var seen: Vec<int64>;
+  var hits: Vec<int32>;
+  var ends: Vec<int32>;
+  var a: int32 = x.b;
+  while (a >= 0 && !c.failed) {
+    var arm_: AssayNode = c.nodes.data[a];
+    if (arm_.a < 0) {
+      arm_value(c, &st, arm_.b, r);
+    } else {
+      case_tests(c, s, sv.ty, arm_.a, &seen, &hits);
+      var next: int32 = emit(c, OP_JMP, 0, 0, 0);
+      patch_all(c, &hits);
+      arm_value(c, &st, arm_.b, r);
+      ends.push(emit(c, OP_JMP, 0, 0, 0));
+      c.prog.code.data[next].c = here(c);
+    }
+    a = arm_.next;
+  }
+  patch_all(c, &ends);
+  seen.release();
+  hits.release();
+  ends.release();
+  return arms_done(c, &st, r);
+}
+
 fn gen(c: AssayComp*, n: int32, want: int32) -> AssayVal {
   if (c.failed || n < 0) {
     return bad();
   }
   var x: AssayNode = c.nodes.data[n];
+  var hint: int32 = c.hint;
+  c.hint = TY_VOID;
   switch (x.kind) {
     case N_NUM: {
       var v: AssayVal = lit(TY_LIT, x.num);
@@ -1288,6 +1685,8 @@ fn gen(c: AssayComp*, n: int32, want: int32) -> AssayVal {
     case N_INDEX: { return gen_index(c, x, want); }
     case N_UNARY: { return gen_unary(c, x, want); }
     case N_CAST: { return gen_cast(c, x, want); }
+    case N_IF: { return gen_if(c, x, want, hint); }
+    case N_SWITCH: { return gen_switch(c, x, want, hint); }
     case N_FMT: {
       fail(c, x.tok, "a string with {{} can only be passed to a host function");
       return bad();
@@ -1731,6 +2130,71 @@ fn for_statement(c: AssayComp*) {
   c.top = mark;
 }
 
+fn switch_statement(c: AssayComp*) {
+  c.pos = c.pos + 1;
+  var subject: int32 = parse_expr(c, 1);
+  if (subject < 0) {
+    return;
+  }
+  var sv: AssayVal = switch_subject(c, subject);
+  if (c.failed || !expect(c, T_LBRACE, "{{")) {
+    return;
+  }
+  var locals: int32 = c.locals.len;
+  var mark: int32 = c.mark;
+  var s: int32 = add_local(c, "", sv.ty, true);
+  move_to(c, sv, s);
+  var from: int32 = c.breaks.len;
+  var inside: bool = c.in_switch;
+  c.in_switch = true;
+  var seen: Vec<int64>;
+  var hits: Vec<int32>;
+  var ends: Vec<int32>;
+  var fallback: bool = false;
+  while (!c.failed && !accept(c, T_RBRACE)) {
+    if (fallback) {
+      fail(c, c.pos, "default comes last in a switch");
+      break;
+    }
+    c.nodes.len = 0;
+    c.top = c.mark;
+    if (accept(c, T_DEFAULT)) {
+      fallback = true;
+      if (expect(c, T_COLON, ":")) {
+        patch_all(c, &hits);
+        block(c);
+      }
+      continue;
+    }
+    if (!expect(c, T_CASE, "case or default")) {
+      break;
+    }
+    var entries: int32 = case_entries(c);
+    if (entries < 0 || !expect(c, T_COLON, ":")) {
+      break;
+    }
+    case_tests(c, s, sv.ty, entries, &seen, &hits);
+    if (peek(c) != T_LBRACE) {
+      continue;
+    }
+    var next: int32 = emit(c, OP_JMP, 0, 0, 0);
+    patch_all(c, &hits);
+    block(c);
+    ends.push(emit(c, OP_JMP, 0, 0, 0));
+    c.prog.code.data[next].c = here(c);
+  }
+  patch_all(c, &hits);
+  patch_all(c, &ends);
+  seen.release();
+  hits.release();
+  ends.release();
+  c.in_switch = inside;
+  end_breaks(c, from);
+  c.locals.len = locals;
+  c.mark = mark;
+  c.top = mark;
+}
+
 fn return_statement(c: AssayComp*) {
   var at: int32 = c.pos;
   c.pos = c.pos + 1;
@@ -1774,13 +2238,17 @@ fn statement(c: AssayComp*) -> bool {
     for_statement(c);
     return false;
   }
+  if (k == T_SWITCH) {
+    switch_statement(c);
+    return false;
+  }
   if (k == T_RETURN) {
     return_statement(c);
     return true;
   }
   if (k == T_BREAK || k == T_CONTINUE) {
-    if (!c.in_loop) {
-      fail(c, c.pos, "break and continue belong in a loop");
+    if (!c.in_loop && (k == T_CONTINUE || !c.in_switch)) {
+      fail(c, c.pos, "break belongs in a loop or a switch, and continue in a loop");
       return true;
     }
     c.pos = c.pos + 1;

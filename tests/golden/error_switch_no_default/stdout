@@ -1,0 +1,1 @@
+tests/errors/switch_no_default.as:2:10: a switch used as a value needs a default

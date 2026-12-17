@@ -22,9 +22,23 @@ same name and types, `assay_load` sets the global, and calls go to the script.
 ## The language
 
 A script is Mettle source. It holds `fn`, `var` and `const` at its top, and inside functions the
-statements `var`, `const`, `if`, `while`, `for i in a..b`, `return`, `break`, `continue`,
-assignment and calls. It has no floats, arrays, struct values, allocation, methods or imports. It
-reaches the world only through functions the host gives and structs the host shapes.
+statements `var`, `const`, `if`, `while`, `for i in a..b`, `switch`, `return`, `break`,
+`continue`, assignment and calls. It has no floats, arrays, struct values, allocation, methods or
+imports. It reaches the world only through functions the host gives and structs the host shapes.
+
+`if` and `switch` also give values, as in Mettle:
+
+```mettle
+var fee: int64 = if (o.member) { 0 } else { 250 };
+var size: string = switch (o.items) {
+  case 0: "empty",
+  case 1..9: "small",
+  default: "bulk",
+};
+```
+
+With a type to go to, each arm converts to it. With none, the arms must agree, and a number
+written with no sign takes the type of the arm beside it.
 
 A string passed to a host function may hold expressions, as in Mettle:
 
@@ -51,8 +65,10 @@ The checker follows Mettle's integer rules.
 - A result stores back into the type of its operands, so `u = u + 10` works on a `uint8`.
 - A narrower value widens into a wider type on its own. An unsigned value widens into a wider
   signed type. A signed value never widens into an unsigned one.
-- Mixing signed and unsigned of one width takes the left side's type when one side is a number,
-  and needs a cast otherwise.
+- Mixing signed and unsigned of one width needs a cast unless one side is a number. Then
+  arithmetic takes the left side's type, so `7 / u` on a `uint32` divides as `int32`, and a
+  comparison takes the unsigned type, so `-1 < u` is false.
+- Each side converts to the type of the operation before it runs.
 - A `char` passes where `uint8` is expected, because Mettle reports `char` parameters and fields
   of host code as `uint8`.
 - `{{` in a string writes `{`, and `--` and `++` are refused as Mettle refuses them.
@@ -60,8 +76,8 @@ The checker follows Mettle's integer rules.
 `tests/fuzz.py` writes random integer programs and checks that Assay prints what Mettle prints for
 each. 210 programs agreed after the rules above.
 
-Mettle refuses a division unless it can prove the divisor is not zero. A script may divide by any
-value, and a zero divisor fails that call.
+A division by a zero the checker can see, such as `n / 0`, is refused, as Mettle refuses it. A
+zero divisor that turns up while the script runs fails that call, where Mettle stops the program.
 
 Values live in 8-byte words on every target. A `string` or `uint8[]` takes two words, a pointer
 and a length, and copies the way Mettle copies them.

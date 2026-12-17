@@ -50,14 +50,22 @@ statement  = ("var" | "const") name [":" type] ["=" expr] ";"
            | "if" expr block ["else" (block | if)]
            | "while" expr block
            | "for" name "in" expr ".." expr block
+           | "switch" expr "{" {"case" cases ":" [block]} ["default" ":" block] "}"
            | "return" [expr] ";" | "break" ";" | "continue" ";"
            | block | place "=" expr ";" | call ";"
 type       = name ["*" | "[" "]"]
 expr       = binary operators of Mettle over unary
 unary      = ("-" | "!" | "~") unary | "(" type ")" unary | postfix
 postfix    = primary {"." name | "->" name | "[" expr "]"}
-primary    = number | 'c' | "text" | true | false | name | call | "(" expr ")"
+primary    = number | 'c' | "text" | true | false | name | call | "(" expr ")" | choice
+           | "switch" expr "{" {"case" cases ":" expr ","} "default" ":" expr [","] "}"
+choice     = "if" expr arm "else" (arm | choice)
+arm        = "{" expr "}" | expr
+cases      = expr [".." expr] {"," expr [".." expr]}
 ```
+
+A case takes numbers or characters written out, and `lo..hi` includes `hi`. A case with no block
+runs the next case's block. `break` in a `switch` statement leaves the switch.
 
 A string may hold `{expr}` where `expr` is an integer, `char`, `bool` or `string`, as in Mettle,
 when the string is itself an argument of a host function. `{{` writes `{`.
