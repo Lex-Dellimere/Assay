@@ -35,7 +35,7 @@ struct AssayNode {
   num: int64;
 }
 
-// big marks a number past int64 and long marks one typed int64 whose value fits int32
+// big marks a number typed uint64 and long marks one typed int64 whose value fits int32
 struct AssayVal {
   ty: int32;
   src: int32;
@@ -1234,10 +1234,22 @@ fn gen_index(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   return held(if (b.ty == TY_STR) { TY_CHAR } else { TY_U8 }, dst);
 }
 
-fn fold(c: AssayComp*, op: int64, a: int64, b: int64, at: int32) -> int64 {
+// folds two numbers where a uint64 number on either side makes / % and >> unsigned
+fn fold(c: AssayComp*, op: int64, a: int64, b: int64, unsigned: bool, at: int32) -> int64 {
   if ((op == (int64)T_SLASH || op == (int64)T_PERCENT) && b == 0) {
     fail(c, at, "a division by zero");
     return 0;
+  }
+  var ua: uint64 = (uint64)a;
+  var ub: uint64 = (uint64)b;
+  if (unsigned && op == (int64)T_SLASH) {
+    return (int64)(ua / ub);
+  }
+  if (unsigned && op == (int64)T_PERCENT) {
+    return (int64)(ua % ub);
+  }
+  if (unsigned && op == (int64)T_SHR) {
+    return (int64)(ua >> (ub & 63));
   }
   return switch ((int32)op) {
     case T_PLUS: a + b,
@@ -1404,8 +1416,10 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
     return bad();
   }
   if (a.lit && b.lit && a.ty == TY_LIT && b.ty == TY_LIT && !is_compare(op)) {
-    var v: AssayVal = lit(TY_LIT, fold(c, n.num, a.num, b.num, n.tok));
-    v.long = number_type(a) == TY_I64 || number_type(b) == TY_I64;
+    var unsigned: bool = a.big || b.big;
+    var v: AssayVal = lit(TY_LIT, fold(c, n.num, a.num, b.num, unsigned, n.tok));
+    v.big = unsigned;
+    v.long = !unsigned && (number_type(a) == TY_I64 || number_type(b) == TY_I64);
     return v;
   }
   var quick: bool = op == T_PLUS || op == T_MINUS || op == T_AMP || op == T_PIPE;

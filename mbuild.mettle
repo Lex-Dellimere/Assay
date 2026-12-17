@@ -47,6 +47,7 @@ fn project() {
   program("choose");
   program("control");
   program("fields");
+  program("fold");
   program("format");
   program("globals");
   program("logic");
