@@ -1,11 +1,14 @@
 #!/bin/sh
-# builds each test script as plain Mettle and checks it prints its golden output
+# builds each test script, or all of tests/programs, as Mettle and checks its golden output
 root=$(cd "$(dirname "$0")/.." && pwd)
 mettle=$(command -v mettle || echo "$HOME/.local/bin/mettle")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/lib"
 ln -s "$root/src" "$work/lib/assay"
+if [ $# -eq 0 ]; then
+  set -- "$root"/tests/programs/*.as
+fi
 for script in "$@"; do
   name=$(basename "$script" .as)
   cat "$root/tests/host/prelude.mettle" "$script" > "$work/$name.mettle"

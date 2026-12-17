@@ -22,8 +22,8 @@ that reads it fails to load.
 - `assay_give(m: Assay*, g: AssayGive)` offers a host function to scripts.
 - `assay_shape(m: Assay*, s: AssayShape)` offers a host struct to scripts.
 - `assay_open(m: Assay*, o: AssayOpen)` offers a host function for scripts to replace.
-- `assay_fuel(m: Assay*, steps: int64)` bounds each call from the host to `steps` loop passes and
-  script calls. 0 removes the bound.
+- `assay_fuel(m: Assay*, steps: int64)` bounds each call from the host to `steps` jumps back to
+  the top of a loop and script calls. 0 removes the bound.
 - `assay_load(m: Assay*, file: string, text: string) -> bool` checks and compiles a script, runs
   its global initializers and puts it in place of the one the machine held. On false the old
   script keeps running and `assay_error` says why.

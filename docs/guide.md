@@ -72,8 +72,8 @@ and on riscv32 under qemu.
 ## Failures
 
 A call that fails keeps whatever it stored before the failure, then the host's own function runs
-and `assay_failures` goes up by one. Fuel bounds the loop passes and script calls of one call from
-the host, so a script that loops forever costs at most its fuel.
+and `assay_failures` goes up by one. Fuel bounds the jumps back to the top of a loop and the script
+calls of one call from the host, so a script that loops forever costs at most its fuel.
 
 ## Checked values
 

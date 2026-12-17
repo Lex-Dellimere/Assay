@@ -523,6 +523,146 @@ fn exec(m: Assay*, entry: int32, base: int64) -> bool {
       case OP_JGEI: {
         if (f[i.a] >= (int64)i.b) { pc = i.c; }
       }
+      case OP_BT: {
+        if (f[i.a] != 0) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BF: {
+        if (f[i.a] == 0) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BEQ: {
+        if (f[i.a] == f[i.b]) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BNE: {
+        if (f[i.a] != f[i.b]) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BLT: {
+        if (f[i.a] < f[i.b]) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BLE: {
+        if (f[i.a] <= f[i.b]) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BLTU: {
+        if ((uint64)f[i.a] < (uint64)f[i.b]) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BLEU: {
+        if ((uint64)f[i.a] <= (uint64)f[i.b]) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BEQI: {
+        if (f[i.a] == (int64)i.b) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BNEI: {
+        if (f[i.a] != (int64)i.b) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BLTI: {
+        if (f[i.a] < (int64)i.b) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BLEI: {
+        if (f[i.a] <= (int64)i.b) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BGTI: {
+        if (f[i.a] > (int64)i.b) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
+      case OP_BGEI: {
+        if (f[i.a] >= (int64)i.b) {
+          left = left - 1;
+          if (left < 0) {
+            ok = trap(m, pc - 1, cur, "the call ran out of fuel");
+            break run;
+          }
+          pc = i.c;
+        }
+      }
       default: {
         ok = trap(m, pc - 1, cur, "the bytecode is broken");
         break run;

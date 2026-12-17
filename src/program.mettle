@@ -101,6 +101,21 @@ export const OP_SHRU8: int32 = 97;
 export const OP_SHRU16: int32 = 98;
 export const OP_NEXT: int32 = 99;
 export const OP_NEXTU: int32 = 100;
+// jumps back to the top of a while loop that charge one unit of fuel when taken
+export const OP_BT: int32 = 101;
+export const OP_BF: int32 = 102;
+export const OP_BEQ: int32 = 103;
+export const OP_BNE: int32 = 104;
+export const OP_BLT: int32 = 105;
+export const OP_BLE: int32 = 106;
+export const OP_BLTU: int32 = 107;
+export const OP_BLEU: int32 = 108;
+export const OP_BEQI: int32 = 109;
+export const OP_BNEI: int32 = 110;
+export const OP_BLTI: int32 = 111;
+export const OP_BLEI: int32 = 112;
+export const OP_BGTI: int32 = 113;
+export const OP_BGEI: int32 = 114;
 
 export struct AssayIns {
   op: int32;

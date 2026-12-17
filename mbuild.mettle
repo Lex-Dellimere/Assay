@@ -29,7 +29,10 @@ fn refused_init() {
 
 fn project() {
   mb_package("assay", "0.1.0");
-  mb_meta("description", "A scripting language that Mettle programs embed for patches, plugins and config");
+  mb_meta(
+    "description",
+    "A scripting language that Mettle programs embed for patches, plugins and config"
+  );
   mb_meta("repository", "https://github.com/Lex-Dellimere/Assay");
   mb_import_root("src");
   mb_bin("runner", "tests/host/runner.mettle");
@@ -45,6 +48,7 @@ fn project() {
   program("fields");
   program("globals");
   program("logic");
+  program("loops");
   program("strings");
 
   example("patch", "patch");
@@ -96,5 +100,5 @@ fn project() {
   mb_test_set("garble", "expect-output", "2000 scripts, 0 crashed");
   mb_test_cmd("riscv", "sh tests/targets.sh");
   mb_test_set("riscv", "matrix", "release");
-  mb_test_cmd("same_as_mettle", "sh tests/same.sh tests/programs/arith.as tests/programs/bytes.as tests/programs/control.as tests/programs/fields.as tests/programs/globals.as tests/programs/logic.as tests/programs/strings.as");
+  mb_test_cmd("same_as_mettle", "sh tests/same.sh");
 }

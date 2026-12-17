@@ -1,2 +1,2 @@
 result -1
-tests/fail/fuel.as:5: the call ran out of fuel in test
+tests/fail/fuel.as:3: the call ran out of fuel in test

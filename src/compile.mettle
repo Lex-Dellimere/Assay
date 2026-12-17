@@ -1468,7 +1468,7 @@ fn if_statement(c: AssayComp*) -> bool {
   return a && b;
 }
 
-fn loop_body(c: AssayComp*, again: int32) {
+fn loop_body(c: AssayComp*) {
   var breaks: int32 = c.loop_breaks;
   var conts: int32 = c.loop_conts;
   var inside: bool = c.in_loop;
@@ -1481,9 +1481,6 @@ fn loop_body(c: AssayComp*, again: int32) {
     c.prog.code.data[c.conts.data[i]].c = cont;
   }
   c.conts.len = c.loop_conts;
-  if (again >= 0) {
-    emit(c, OP_LOOP, 0, 0, again);
-  }
   c.loop_breaks = breaks;
   c.loop_conts = conts;
   c.in_loop = inside;
@@ -1496,9 +1493,20 @@ fn end_breaks(c: AssayComp*, from: int32) {
   c.breaks.len = from;
 }
 
+fn back_op(op: int32) -> int32 {
+  if (op == OP_JMP) {
+    return OP_LOOP;
+  }
+  if (op >= OP_JT && op <= OP_JLEU) {
+    return op - OP_JT + OP_BT;
+  }
+  return op - OP_JEQI + OP_BEQI;
+}
+
+// the test runs once on entry and again after each pass where its jump back charges the fuel
 fn while_statement(c: AssayComp*) {
   c.pos = c.pos + 1;
-  var top: int32 = here(c);
+  var start: int32 = c.pos;
   var cond: int32 = parse_expr(c, 1);
   if (cond < 0) {
     return;
@@ -1511,7 +1519,24 @@ fn while_statement(c: AssayComp*) {
   }
   c.jumps.len = j;
   c.top = c.mark;
-  loop_body(c, top);
+  var top: int32 = here(c);
+  loop_body(c);
+  if (c.failed) {
+    return;
+  }
+  var after: int32 = c.pos;
+  c.pos = start;
+  c.nodes.len = 0;
+  cond = parse_expr(c, 1);
+  jump_if(c, cond, true);
+  for i in j..c.jumps.len {
+    var at: int32 = c.jumps.data[i];
+    c.prog.code.data[at].op = back_op(c.prog.code.data[at].op);
+    c.prog.code.data[at].c = top;
+  }
+  c.jumps.len = j;
+  c.pos = after;
+  c.top = c.mark;
   end_breaks(c, from);
 }
 
@@ -1887,7 +1912,13 @@ fn bind(c: AssayComp*) {
   }
 }
 
-export fn compile(file: string, src: string, host: AssayHost*, prog: AssayScript*, error: string*) -> bool {
+export fn compile(
+  file: string,
+  src: string,
+  host: AssayHost*,
+  prog: AssayScript*,
+  error: string*
+) -> bool {
   var x: AssayLexed;
   if (!lex(src, &x)) {
     *error = "{file}:{x.line}:{x.col}: {x.error}";
