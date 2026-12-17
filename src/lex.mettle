@@ -53,6 +53,11 @@ export const T_BREAK: int32 = 49;
 export const T_CONTINUE: int32 = 50;
 export const T_TRUE: int32 = 51;
 export const T_FALSE: int32 = 52;
+export const T_FMT: int32 = 53;
+export const T_PIECE: int32 = 54;
+export const T_HOLE: int32 = 55;
+export const T_HOLE_END: int32 = 56;
+export const T_FMT_END: int32 = 57;
 
 export struct AssayTok {
   kind: int32;
@@ -168,10 +173,6 @@ fn quoted(src: string, i: int64, t: AssayTok*, x: AssayLexed*) -> int64 {
       }
       j = j + 1;
     } else if (c == '{') {
-      if (j + 1 >= src.length || src[j + 1] != '{') {
-        fail(x, t.line, t.col, "a {{ in a string is written {{{{, and the host formats text");
-        return -1;
-      }
       j = j + 1;
     }
     j = j + 1;
@@ -181,6 +182,66 @@ fn quoted(src: string, i: int64, t: AssayTok*, x: AssayLexed*) -> int64 {
     return -1;
   }
   t.kind = T_STR;
+  return j + 1;
+}
+
+// whether the string that opens at i holds a { that starts an expression
+fn has_hole(src: string, i: int64) -> bool {
+  var j: int64 = i + 1;
+  while (j < src.length && src[j] != '"' && src[j] != '\n') {
+    if (src[j] == '\\') {
+      j = j + 2;
+    } else if (src[j] == '{') {
+      if (j + 1 < src.length && src[j + 1] == '{') {
+        j = j + 2;
+      } else {
+        return true;
+      }
+    } else {
+      j = j + 1;
+    }
+  }
+  return false;
+}
+
+fn push_tok(x: AssayLexed*, kind: int32, line: int32, bol: int64, start: int64, len: int64) {
+  var t: AssayTok;
+  t.kind = kind;
+  t.line = line;
+  t.col = (int32)(start - bol) + 1;
+  t.start = start;
+  t.len = len;
+  x.toks.push(t);
+}
+
+// lexes the text of a string with expressions from p up to its next { or its closing quote
+fn pieces(src: string, p: int64, x: AssayLexed*, line: int32, bol: int64) -> int64 {
+  var j: int64 = p;
+  while (j < src.length && src[j] != '"' && src[j] != '\n') {
+    if (src[j] == '\\') {
+      if (j + 1 >= src.length || escape_byte(src[j + 1]) < 0) {
+        fail(x, line, (int32)(j - bol) + 1, "a string holds an escape that does not exist");
+        return -1;
+      }
+      j = j + 2;
+    } else if (src[j] == '{') {
+      if (j + 1 < src.length && src[j + 1] == '{') {
+        j = j + 2;
+      } else {
+        break;
+      }
+    } else {
+      j = j + 1;
+    }
+  }
+  if (j >= src.length || src[j] == '\n') {
+    fail(x, line, (int32)(p - bol) + 1, "a string with no closing quote on its line");
+    return -1;
+  }
+  if (j > p) {
+    push_tok(x, T_PIECE, line, bol, p, j - p);
+  }
+  push_tok(x, if (src[j] == '"') { T_FMT_END } else { T_HOLE }, line, bol, j, 1);
   return j + 1;
 }
 
@@ -255,6 +316,14 @@ fn punct(src: string, i: int64, t: AssayTok*) -> int64 {
 }
 
 export fn lex(src: string, x: AssayLexed*) -> bool {
+  var holes: Vec<int32>;
+  var ok: bool = lex_all(src, x, &holes);
+  holes.release();
+  return ok;
+}
+
+// holes holds how many braces each open { of a string has inside it
+fn lex_all(src: string, x: AssayLexed*, holes: Vec<int32>*) -> bool {
   var i: int64 = 0;
   var line: int32 = 1;
   var bol: int64 = 0;
@@ -280,6 +349,9 @@ export fn lex(src: string, x: AssayLexed*) -> bool {
     t.col = (int32)(i - bol) + 1;
     t.start = i;
     if (i >= src.length) {
+      if (holes.len > 0) {
+        return fail(x, t.line, t.col, "a {{ in a string has no closing }");
+      }
       t.kind = T_END;
       x.toks.push(t);
       return true;
@@ -294,6 +366,17 @@ export fn lex(src: string, x: AssayLexed*) -> bool {
         j = j + 1;
       }
       t.kind = keyword(str_from_bytes(src.chars + i, j - i));
+    } else if (c == '"' && has_hole(src, i)) {
+      push_tok(x, T_FMT, line, bol, i, 1);
+      j = pieces(src, i + 1, x, line, bol);
+      if (j < 0) {
+        return false;
+      }
+      if (x.toks.data[x.toks.len - 1].kind == T_HOLE) {
+        holes.push(0);
+      }
+      i = j;
+      continue;
     } else if (c == '"') {
       j = quoted(src, i, &t, x);
     } else if (c == '\'') {
@@ -312,6 +395,25 @@ export fn lex(src: string, x: AssayLexed*) -> bool {
       return false;
     }
     t.len = j - i;
+    var open: int32 = holes.len - 1;
+    if (open >= 0 && t.kind == T_LBRACE) {
+      holes.data[open] = holes.data[open] + 1;
+    } else if (open >= 0 && t.kind == T_RBRACE && holes.data[open] > 0) {
+      holes.data[open] = holes.data[open] - 1;
+    } else if (open >= 0 && t.kind == T_RBRACE) {
+      t.kind = T_HOLE_END;
+      holes.len = open;
+      x.toks.push(t);
+      j = pieces(src, j, x, line, bol);
+      if (j < 0) {
+        return false;
+      }
+      if (x.toks.data[x.toks.len - 1].kind == T_HOLE) {
+        holes.push(0);
+      }
+      i = j;
+      continue;
+    }
     x.toks.push(t);
     i = j;
   }

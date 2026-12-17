@@ -28,6 +28,9 @@ export struct Assay {
   failures: int64;
   error: string;
   kept: Vec<uint8*>;
+  text: uint8*;
+  text_size: int64;
+  text_top: int64;
 }
 
 const NO_FUEL: int64 = 0x7fffffffffffffff;
@@ -39,8 +42,19 @@ export fn assay_new(words: int64, most: int32) -> Assay {
   m.most = if (most < 1) { 1 } else { most };
   m.stack = (int64*)grab_zero(m.size, 8);
   m.frames = (AssayFrame*)grab_zero((int64)m.most, sizeof(AssayFrame));
+  m.text_size = 4096;
+  m.text = (uint8*)grab(m.text_size);
   m.prog.init = -1;
   return m;
+}
+
+// how many bytes the strings with {} that one call from the host builds may hold at once
+export fn assay_text(m: Assay*, bytes: int64) {
+  if (m.running) {
+    return;
+  }
+  m.text_size = if (bytes < 64) { 64 } else { bytes };
+  m.text = (uint8*)regrab(m.text, m.text_size);
 }
 
 export fn assay_give(m: Assay*, g: AssayGive) {
@@ -92,6 +106,55 @@ fn trap(m: Assay*, pc: int32, func: int32, msg: string) -> bool {
   var place: string = if (name.length > 0) { " in {name}" } else { "" };
   m.error = "{m.prog.file}:{line}: {msg}{place}";
   return false;
+}
+
+// appends n bytes at p to the string in the two words at s, which ends the buffer's text
+fn text_put(m: Assay*, s: int64*, p: int64, n: int64) -> bool {
+  if (n > m.text_size - m.text_top) {
+    return false;
+  }
+  var from: uint8* = (uint8*)p;
+  for k in 0..n {
+    m.text[m.text_top + k] = from[k];
+  }
+  m.text_top = m.text_top + n;
+  s[1] = s[1] + n;
+  return true;
+}
+
+fn text_num(m: Assay*, s: int64*, v: uint64, minus: bool) -> bool {
+  var d: uint8[24];
+  var n: int64 = 0;
+  var left: uint64 = v;
+  while (true) {
+    d[23 - n] = (uint8)(left % 10) + 48;
+    n = n + 1;
+    left = left / 10;
+    if (left == 0) {
+      break;
+    }
+  }
+  if (minus) {
+    d[23 - n] = 45;
+    n = n + 1;
+  }
+  return text_put(m, s, (int64)&d[24 - n], n);
+}
+
+fn text_signed(m: Assay*, s: int64*, v: int64) -> bool {
+  if (v < 0) {
+    return text_num(m, s, (uint64)(-(v + 1)) + 1, true);
+  }
+  return text_num(m, s, (uint64)v, false);
+}
+
+fn text_word(m: Assay*, s: int64*, w: string) -> bool {
+  return text_put(m, s, (int64)w.chars, w.length);
+}
+
+fn text_char(m: Assay*, s: int64*, v: int64) -> bool {
+  var ch: uint8 = (uint8)v;
+  return text_put(m, s, (int64)&ch, 1);
 }
 
 fn exec(m: Assay*, entry: int32, base: int64) -> bool {
@@ -663,6 +726,48 @@ fn exec(m: Assay*, entry: int32, base: int64) -> bool {
           pc = i.c;
         }
       }
+      case OP_TMARK: { f[i.a] = m.text_top; }
+      case OP_TDROP: { m.text_top = f[i.a]; }
+      case OP_TBEGIN: {
+        f[i.a] = (int64)(m.text + m.text_top);
+        f[i.a + 1] = 0;
+      }
+      case OP_TADDK: {
+        if (!text_put(m, f + i.a, (int64)(bytes + i.b), (int64)i.c)) {
+          ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
+          break run;
+        }
+      }
+      case OP_TADDS: {
+        if (!text_put(m, f + i.a, f[i.b], f[i.b + 1])) {
+          ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
+          break run;
+        }
+      }
+      case OP_TADDI: {
+        if (!text_signed(m, f + i.a, f[i.b])) {
+          ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
+          break run;
+        }
+      }
+      case OP_TADDU: {
+        if (!text_num(m, f + i.a, (uint64)f[i.b], false)) {
+          ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
+          break run;
+        }
+      }
+      case OP_TADDC: {
+        if (!text_char(m, f + i.a, f[i.b])) {
+          ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
+          break run;
+        }
+      }
+      case OP_TADDB: {
+        if (!text_word(m, f + i.a, if (f[i.b] != 0) { "true" } else { "false" })) {
+          ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
+          break run;
+        }
+      }
       default: {
         ok = trap(m, pc - 1, cur, "the bytecode is broken");
         break run;
@@ -688,6 +793,7 @@ export fn assay_run(raw: rawptr, index: int32, a: int64*) -> bool {
   if (outer) {
     m.running = true;
     m.left = if (m.fuel > 0) { m.fuel } else { NO_FUEL };
+    m.text_top = 0;
   }
   for k in 0..fn_.params {
     m.stack[base + (int64)k] = a[k];
@@ -761,6 +867,7 @@ export fn assay_free(m: Assay*) {
   }
   free(m.stack);
   free(m.frames);
+  free(m.text);
   for i in 0..m.kept.len {
     free(m.kept.data[i]);
   }

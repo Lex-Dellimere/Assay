@@ -3,7 +3,7 @@ fn price(o: Order*) -> int64 {
   var total: int64 = o.items * o.cents;
   if (o.items >= 10) {
     total = total - total / 5;
-    log("bulk discount on order", o.id);
+    log("bulk discount on order {o.id}");
   }
   if (o.member) {
     total = total - total / 20;

@@ -23,9 +23,19 @@ same name and types, `assay_load` sets the global, and calls go to the script.
 
 A script is Mettle source. It holds `fn`, `var` and `const` at its top, and inside functions the
 statements `var`, `const`, `if`, `while`, `for i in a..b`, `return`, `break`, `continue`,
-assignment and calls. It has no floats, arrays, struct values, allocation, methods, imports or
-string interpolation. It reaches the world only through functions the host gives and structs the
-host shapes.
+assignment and calls. It has no floats, arrays, struct values, allocation, methods or imports. It
+reaches the world only through functions the host gives and structs the host shapes.
+
+A string passed to a host function may hold expressions, as in Mettle:
+
+```mettle
+log("order {o.id} costs {total} cents");
+```
+
+The machine builds such a string in a buffer of its own, and the buffer space comes back when the
+host function returns. The host function reads the string the way any Mettle function reads a
+`string` argument, and copies it with `str_dup` to keep it. A script that puts such a string
+anywhere else fails to load.
 
 Every script in `tests/programs` also builds as Mettle with the runner's host functions, and
 prints the same. The test `same_as_mettle` checks this.
@@ -45,7 +55,7 @@ The checker follows Mettle's integer rules.
   and needs a cast otherwise.
 - A `char` passes where `uint8` is expected, because Mettle reports `char` parameters and fields
   of host code as `uint8`.
-- `{` in a string is written `{{`, and `--` and `++` are refused as Mettle refuses them.
+- `{{` in a string writes `{`, and `--` and `++` are refused as Mettle refuses them.
 
 `tests/fuzz.py` writes random integer programs and checks that Assay prints what Mettle prints for
 each. 210 programs agreed after the rules above.

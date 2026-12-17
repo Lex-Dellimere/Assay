@@ -9,8 +9,8 @@ import "assay";
   member: bool;
 }
 
-@give fn log(text: string, n: int64) {
-  println("  script: {text} {n}");
+@give fn log(text: string) {
+  println("  script: {text}");
 }
 
 @open fn price(o: Order*) -> int64 {

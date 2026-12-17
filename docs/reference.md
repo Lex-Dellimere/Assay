@@ -22,6 +22,8 @@ that reads it fails to load.
 - `assay_give(m: Assay*, g: AssayGive)` offers a host function to scripts.
 - `assay_shape(m: Assay*, s: AssayShape)` offers a host struct to scripts.
 - `assay_open(m: Assay*, o: AssayOpen)` offers a host function for scripts to replace.
+- `assay_text(m: Assay*, bytes: int64)` sets how many bytes the strings with `{}` that one call
+  from the host builds may hold at once. It is 4096 unless set.
 - `assay_fuel(m: Assay*, steps: int64)` bounds each call from the host to `steps` jumps back to
   the top of a loop and script calls. 0 removes the bound.
 - `assay_load(m: Assay*, file: string, text: string) -> bool` checks and compiles a script, runs
@@ -57,14 +59,18 @@ postfix    = primary {"." name | "->" name | "[" expr "]"}
 primary    = number | 'c' | "text" | true | false | name | call | "(" expr ")"
 ```
 
+A string may hold `{expr}` where `expr` is an integer, `char`, `bool` or `string`, as in Mettle,
+when the string is itself an argument of a host function. `{{` writes `{`.
+
 Operators bind as in Mettle, tightest first: `* / %`, `+ -`, `<< >>`, `< <= > >=`, `== !=`, `&`,
 `^`, `|`, `&&`, `||`.
 
 ## Run failures
 
 A call fails, and the host's own function runs in its place, on division by zero, an index past
-the length, a field read or stored through a null pointer, running out of fuel and calls nested
-past the stack. A global initializer that fails makes `assay_load` give false.
+the length, a field read or stored through a null pointer, running out of fuel, calls nested
+past the stack and strings with `{}` past the bytes `assay_text` set. A global initializer that
+fails makes `assay_load` give false.
 
 ## Load limits
 

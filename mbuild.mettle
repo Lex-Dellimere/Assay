@@ -46,6 +46,7 @@ fn project() {
   program("bytes");
   program("control");
   program("fields");
+  program("format");
   program("globals");
   program("logic");
   program("loops");
@@ -69,6 +70,7 @@ fn project() {
   failure("fuel");
   failure("index");
   failure("null");
+  failure("text");
 
   refused("arguments");
   refused_init();
@@ -78,8 +80,10 @@ fn project() {
   refused("deep_blocks");
   refused("deep_parens");
   refused("double_minus");
+  refused("empty_hole");
   refused("fixed");
   refused("float_field");
+  refused("hole_type");
   refused("interpolation");
   refused("literal_fit");
   refused("missing_return");

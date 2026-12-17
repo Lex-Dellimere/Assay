@@ -116,6 +116,15 @@ export const OP_BLTI: int32 = 111;
 export const OP_BLEI: int32 = 112;
 export const OP_BGTI: int32 = 113;
 export const OP_BGEI: int32 = 114;
+export const OP_TMARK: int32 = 115;
+export const OP_TDROP: int32 = 116;
+export const OP_TBEGIN: int32 = 117;
+export const OP_TADDK: int32 = 118;
+export const OP_TADDS: int32 = 119;
+export const OP_TADDI: int32 = 120;
+export const OP_TADDU: int32 = 121;
+export const OP_TADDC: int32 = 122;
+export const OP_TADDB: int32 = 123;
 
 export struct AssayIns {
   op: int32;

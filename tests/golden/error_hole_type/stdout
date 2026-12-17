@@ -1,0 +1,1 @@
+tests/errors/hole_type.as:2:17: a {} in a string takes integers, chars, bools and strings, not uint8[]

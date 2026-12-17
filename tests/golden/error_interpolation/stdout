@@ -1,1 +1,1 @@
-tests/errors/interpolation.as:2:7: a { in a string is written {{, and the host formats text
+tests/errors/interpolation.as:2:19: a string with {} can only be passed to a host function

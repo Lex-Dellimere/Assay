@@ -22,6 +22,10 @@ fn name(n: int64) -> string {
   return if (n == 1) { "one" } else { "many" };
 }
 
+fn size(s: string) -> int64 {
+  return s.length;
+}
+
 fn double_sum(xs: uint8[]) -> int64 {
   var t: int64 = 0;
   for i in 0..xs.length {

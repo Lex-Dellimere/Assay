@@ -16,6 +16,8 @@ const N_CAST: int32 = 8;
 const N_CALL: int32 = 9;
 const N_FIELD: int32 = 10;
 const N_INDEX: int32 = 11;
+const N_FMT: int32 = 12;
+const N_PIECE: int32 = 13;
 
 struct AssayNode {
   kind: int32;
@@ -277,6 +279,9 @@ fn primary(c: AssayComp*) -> int32 {
     c.pos = c.pos + 1;
     return node(c, N_STR, at, -1, -1);
   }
+  if (k == T_FMT) {
+    return format(c);
+  }
   if (k == T_TRUE || k == T_FALSE) {
     c.pos = c.pos + 1;
     var n: int32 = node(c, N_BOOL, at, -1, -1);
@@ -321,6 +326,38 @@ fn primary(c: AssayComp*) -> int32 {
   }
   fail(c, at, "expected a value here");
   return -1;
+}
+
+// a string with expressions whose pieces and expressions chain through next from a
+fn format(c: AssayComp*) -> int32 {
+  var f: int32 = node(c, N_FMT, c.pos, -1, -1);
+  c.pos = c.pos + 1;
+  var last: int32 = -1;
+  while (!accept(c, T_FMT_END)) {
+    var part: int32 = -1;
+    if (peek(c) == T_PIECE) {
+      part = node(c, N_PIECE, c.pos, -1, -1);
+      c.pos = c.pos + 1;
+    } else {
+      var at: int32 = c.pos;
+      c.pos = c.pos + 1;
+      if (peek(c) == T_HOLE_END) {
+        fail(c, at, "a string holds an empty {{}");
+        return -1;
+      }
+      part = parse_expr(c, 1);
+      if (part < 0 || !expect(c, T_HOLE_END, "}")) {
+        return -1;
+      }
+    }
+    if (last < 0) {
+      c.nodes.data[f].a = part;
+    } else {
+      c.nodes.data[last].next = part;
+    }
+    last = part;
+  }
+  return f;
 }
 
 fn postfix(c: AssayComp*) -> int32 {
@@ -537,8 +574,16 @@ fn wrap(num: int64, ty: int32) -> int64 {
 fn string_lit(c: AssayComp*, at: int32, want: int32) -> AssayVal {
   var t: AssayTok = c.toks[at];
   var off: int32 = c.prog.bytes.len;
-  var i: int64 = t.start + 1;
-  var end: int64 = t.start + t.len - 1;
+  var len: int32 = put_text(c, t.start + 1, t.start + t.len - 1);
+  var r: int32 = dest(c, want, 2);
+  emit(c, OP_STR, r, off, len);
+  return held(TY_STR, r);
+}
+
+// copies source text into the script's bytes with its escapes and {{ read, and gives the length
+fn put_text(c: AssayComp*, from: int64, end: int64) -> int32 {
+  var off: int32 = c.prog.bytes.len;
+  var i: int64 = from;
   while (i < end) {
     var ch: char = c.src[i];
     var b: int32 = (int32)(uint8)ch;
@@ -553,9 +598,69 @@ fn string_lit(c: AssayComp*, at: int32, want: int32) -> AssayVal {
   }
   var len: int32 = c.prog.bytes.len - off;
   c.prog.bytes.push(0);
-  var r: int32 = dest(c, want, 2);
-  emit(c, OP_STR, r, off, len);
-  return held(TY_STR, r);
+  return len;
+}
+
+// builds a string with expressions into the two words at dst, every expression first so a
+// call inside one cannot write its own text into the middle of this one
+fn gen_fmt(c: AssayComp*, n: int32, dst: int32) -> bool {
+  var regs: Vec<int32>;
+  var tys: Vec<int32>;
+  var part: int32 = c.nodes.data[n].a;
+  while (part >= 0 && !c.failed) {
+    var x: AssayNode = c.nodes.data[part];
+    if (x.kind != N_PIECE) {
+      var v: AssayVal = gen(c, part, -1);
+      if (v.lit && v.ty == TY_LIT) {
+        v.ty = number_type(v);
+      }
+      var ok: bool = is_int(v.ty) || v.ty == TY_BOOL || v.ty == TY_STR;
+      if (!c.failed && !ok) {
+        var have: string = type_text(v.ty, c.host);
+        fail(c, x.tok, "a {{} in a string takes integers, chars, bools and strings, not {have}");
+      }
+      if (!c.failed) {
+        regs.push(reg_of(c, v, -1));
+        tys.push(v.ty);
+      }
+    }
+    part = x.next;
+  }
+  if (c.failed) {
+    regs.release();
+    tys.release();
+    return false;
+  }
+  emit(c, OP_TBEGIN, dst, 0, 0);
+  var k: int32 = 0;
+  part = c.nodes.data[n].a;
+  while (part >= 0) {
+    var x: AssayNode = c.nodes.data[part];
+    if (x.kind == N_PIECE) {
+      var t: AssayTok = c.toks[x.tok];
+      var off: int32 = c.prog.bytes.len;
+      var len: int32 = put_text(c, t.start, t.start + t.len);
+      emit(c, OP_TADDK, dst, off, len);
+    } else {
+      var ty: int32 = tys.data[k];
+      var op: int32 = OP_TADDI;
+      if (ty == TY_STR) {
+        op = OP_TADDS;
+      } else if (ty == TY_BOOL) {
+        op = OP_TADDB;
+      } else if (ty == TY_CHAR) {
+        op = OP_TADDC;
+      } else if (!is_signed(ty)) {
+        op = OP_TADDU;
+      }
+      emit(c, op, dst, regs.data[k], 0);
+      k = k + 1;
+    }
+    part = x.next;
+  }
+  regs.release();
+  tys.release();
+  return true;
 }
 
 fn find_local(c: AssayComp*, name: string) -> int32 {
@@ -665,10 +770,19 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   for i in 0..types.len {
     total = total + words(types.data[i]);
   }
+  var mark: int32 = -1;
+  var arg: int32 = n.a;
+  while (g >= 0 && arg >= 0) {
+    if (c.nodes.data[arg].kind == N_FMT && mark < 0) {
+      mark = tmp(c, 1);
+      emit(c, OP_TMARK, mark, 0, 0);
+    }
+    arg = c.nodes.data[arg].next;
+  }
   var base: int32 = c.top;
   var room: int32 = if (total > words(ret)) { total } else { words(ret) };
   tmp(c, room);
-  var arg: int32 = n.a;
+  arg = n.a;
   var off: int32 = 0;
   var count: int32 = 0;
   while (arg >= 0 && !c.failed) {
@@ -677,7 +791,15 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
       break;
     }
     var ty: int32 = types.data[count];
-    gen_to(c, arg, ty, base + off);
+    if (mark >= 0 && c.nodes.data[arg].kind == N_FMT) {
+      if (ty != TY_STR) {
+        var need: string = type_text(ty, c.host);
+        fail(c, c.nodes.data[arg].tok, "this is string where {need} belongs");
+      }
+      gen_fmt(c, arg, base + off);
+    } else {
+      gen_to(c, arg, ty, base + off);
+    }
     off = off + words(ty);
     count = count + 1;
     arg = c.nodes.data[arg].next;
@@ -693,6 +815,9 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
     emit(c, OP_CALL, base, f, 0);
   } else {
     emit(c, OP_HOST, base, g, 0);
+  }
+  if (mark >= 0) {
+    emit(c, OP_TDROP, mark, 0, 0);
   }
   c.top = base + words(ret);
   if (c.top > c.most) {
@@ -1163,6 +1288,10 @@ fn gen(c: AssayComp*, n: int32, want: int32) -> AssayVal {
     case N_INDEX: { return gen_index(c, x, want); }
     case N_UNARY: { return gen_unary(c, x, want); }
     case N_CAST: { return gen_cast(c, x, want); }
+    case N_FMT: {
+      fail(c, x.tok, "a string with {{} can only be passed to a host function");
+      return bad();
+    }
     default: { return gen_bin(c, x, n, want); }
   }
   return bad();

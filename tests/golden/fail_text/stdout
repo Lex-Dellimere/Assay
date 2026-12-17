@@ -1,0 +1,3 @@
+2120 so far
+result -1
+tests/fail/text.as:8: strings with {} built in one call pass 256 bytes in test

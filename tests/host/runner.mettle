@@ -27,6 +27,10 @@ import "shapes";
   return if (n == 1) { "one" } else { "many" };
 }
 
+@give fn size(s: string) -> int64 {
+  return s.length;
+}
+
 @give fn double_sum(xs: uint8[]) -> int64 {
   var t: int64 = 0;
   for i in 0..xs.length {
@@ -68,10 +72,12 @@ fn main() -> int32 {
   assay_give(&m, say_bool__give());
   assay_give(&m, name__give());
   assay_give(&m, double_sum__give());
+  assay_give(&m, size__give());
   assay_shape(&m, Pair__shape());
   assay_shape(&m, Inner__shape());
   assay_open(&m, test__open());
   assay_fuel(&m, 1000000);
+  assay_text(&m, 256);
   if (!assay_load(&m, args[1], read_all(args[1]))) {
     println(assay_error(&m));
     return 1;

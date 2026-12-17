@@ -1,4 +1,5 @@
 fn test(p: Pair*) -> int64 {
-  say("{p.a}");
+  var s: string = "a is {p.a}";
+  say(s);
   return 0;
 }
