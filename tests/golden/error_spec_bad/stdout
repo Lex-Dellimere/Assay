@@ -1,0 +1,1 @@
+tests/errors/spec_bad.as:2:12: a format is [[fill]align][0][width][x|X|b|o]

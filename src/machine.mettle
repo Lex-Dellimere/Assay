@@ -122,39 +122,86 @@ fn text_put(m: Assay*, s: int64*, p: int64, n: int64) -> bool {
   return true;
 }
 
-fn text_num(m: Assay*, s: int64*, v: uint64, minus: bool) -> bool {
-  var d: uint8[24];
+fn text_fill(m: Assay*, s: int64*, b: uint8, count: int64) -> bool {
+  var one: uint8 = b;
+  for k in 0..count {
+    if (!text_put(m, s, (int64)&one, 1)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// appends n bytes at p padded as the spec word from the checker says, where numbers go right
+// and text goes left unless the spec names a side
+fn text_spec(m: Assay*, s: int64*, p: int64, n: int64, spec: int32, number: bool) -> bool {
+  var width: int64 = (int64)(spec & 255);
+  if (n >= width) {
+    return text_put(m, s, p, n);
+  }
+  var pad: int64 = width - n;
+  var align: int32 = spec >> 8 & 3;
+  var zero: bool = (spec >> 10 & 1) == 1 && number && align == 0;
+  var fill: uint8 = (uint8)(spec >> 14 & 255);
+  if (fill == 0) {
+    fill = 32;
+  }
+  if (zero) {
+    var from: uint8* = (uint8*)p;
+    var sign: int64 = if (n > 0 && from[0] == 45) { 1 } else { 0 };
+    var head: bool = text_put(m, s, p, sign) && text_fill(m, s, 48, pad);
+    return head && text_put(m, s, p + sign, n - sign);
+  }
+  if (align == 0) {
+    align = if (number) { 2 } else { 1 };
+  }
+  var before: int64 = if (align == 2) { pad } else if (align == 3) { pad / 2 } else { 0 };
+  var body: bool = text_fill(m, s, fill, before) && text_put(m, s, p, n);
+  return body && text_fill(m, s, fill, pad - before);
+}
+
+fn text_num(m: Assay*, s: int64*, v: uint64, minus: bool, spec: int32) -> bool {
+  var d: uint8[72];
   var n: int64 = 0;
   var left: uint64 = v;
+  var kind: int32 = spec >> 11 & 3;
+  var base: uint64 = switch (kind) {
+    case 1: 16,
+    case 2: 2,
+    case 3: 8,
+    default: 10,
+  };
+  var letter: uint8 = if ((spec >> 13 & 1) == 1) { 55 } else { 87 };
   while (true) {
-    d[23 - n] = (uint8)(left % 10) + 48;
+    var digit: uint8 = (uint8)(left % base);
+    d[71 - n] = if (digit < 10) { digit + 48 } else { digit + letter };
     n = n + 1;
-    left = left / 10;
+    left = left / base;
     if (left == 0) {
       break;
     }
   }
   if (minus) {
-    d[23 - n] = 45;
+    d[71 - n] = 45;
     n = n + 1;
   }
-  return text_put(m, s, (int64)&d[24 - n], n);
+  return text_spec(m, s, (int64)&d[72 - n], n, spec, true);
 }
 
-fn text_signed(m: Assay*, s: int64*, v: int64) -> bool {
+fn text_signed(m: Assay*, s: int64*, v: int64, spec: int32) -> bool {
   if (v < 0) {
-    return text_num(m, s, (uint64)(-(v + 1)) + 1, true);
+    return text_num(m, s, (uint64)(-(v + 1)) + 1, true, spec);
   }
-  return text_num(m, s, (uint64)v, false);
+  return text_num(m, s, (uint64)v, false, spec);
 }
 
-fn text_word(m: Assay*, s: int64*, w: string) -> bool {
-  return text_put(m, s, (int64)w.chars, w.length);
+fn text_word(m: Assay*, s: int64*, w: string, spec: int32) -> bool {
+  return text_spec(m, s, (int64)w.chars, w.length, spec, false);
 }
 
-fn text_char(m: Assay*, s: int64*, v: int64) -> bool {
+fn text_char(m: Assay*, s: int64*, v: int64, spec: int32) -> bool {
   var ch: uint8 = (uint8)v;
-  return text_put(m, s, (int64)&ch, 1);
+  return text_spec(m, s, (int64)&ch, 1, spec, false);
 }
 
 fn exec(m: Assay*, entry: int32, base: int64) -> bool {
@@ -739,31 +786,31 @@ fn exec(m: Assay*, entry: int32, base: int64) -> bool {
         }
       }
       case OP_TADDS: {
-        if (!text_put(m, f + i.a, f[i.b], f[i.b + 1])) {
+        if (!text_spec(m, f + i.a, f[i.b], f[i.b + 1], i.c, false)) {
           ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
           break run;
         }
       }
       case OP_TADDI: {
-        if (!text_signed(m, f + i.a, f[i.b])) {
+        if (!text_signed(m, f + i.a, f[i.b], i.c)) {
           ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
           break run;
         }
       }
       case OP_TADDU: {
-        if (!text_num(m, f + i.a, (uint64)f[i.b], false)) {
+        if (!text_num(m, f + i.a, (uint64)f[i.b], false, i.c)) {
           ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
           break run;
         }
       }
       case OP_TADDC: {
-        if (!text_char(m, f + i.a, f[i.b])) {
+        if (!text_char(m, f + i.a, f[i.b], i.c)) {
           ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
           break run;
         }
       }
       case OP_TADDB: {
-        if (!text_word(m, f + i.a, if (f[i.b] != 0) { "true" } else { "false" })) {
+        if (!text_word(m, f + i.a, if (f[i.b] != 0) { "true" } else { "false" }, i.c)) {
           ok = trap(m, pc - 1, cur, "strings with {{} built in one call pass {m.text_size} bytes");
           break run;
         }

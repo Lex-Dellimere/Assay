@@ -101,6 +101,10 @@ def program(seed):
             lines.append("  for i in 0..{} {{".format(r.randint(0, 4)))
             lines.append("    {} = {};".format(name, e))
             lines.append("  }")
+        elif r.random() < 0.15:
+            lines.append("  {} {}= {};".format(name, r.choice(OPS), e))
+        elif r.random() < 0.1:
+            lines.append("  {}{};".format(name, r.choice(["++", "--"])))
         else:
             lines.append("  {} = {};".format(name, e))
         lines.append("  say_int((int64){});".format(name))

@@ -61,6 +61,10 @@ export const T_FMT_END: int32 = 57;
 export const T_SWITCH: int32 = 58;
 export const T_CASE: int32 = 59;
 export const T_DEFAULT: int32 = 60;
+export const T_OPEQ: int32 = 61;
+export const T_INC: int32 = 62;
+export const T_DEC: int32 = 63;
+export const T_SPEC: int32 = 64;
 
 export struct AssayTok {
   kind: int32;
@@ -275,8 +279,29 @@ fn character(src: string, i: int64, t: AssayTok*, x: AssayLexed*) -> int64 {
 fn punct(src: string, i: int64, t: AssayTok*) -> int64 {
   var c: char = src[i];
   var d: char = if (i + 1 < src.length) { src[i + 1] } else { '\0' };
-  if ((c == '-' || c == '+') && d == c) {
-    return -1;
+  var e: char = if (i + 2 < src.length) { src[i + 2] } else { '\0' };
+  if (c == '+' && d == '+') { t.kind = T_INC; return i + 2; }
+  if (c == '-' && d == '-') { t.kind = T_DEC; return i + 2; }
+  if ((c == '<' || c == '>') && d == c && e == '=') {
+    t.kind = T_OPEQ;
+    t.num = if (c == '<') { (int64)T_SHL } else { (int64)T_SHR };
+    return i + 3;
+  }
+  var op: int32 = switch (c) {
+    case '+': T_PLUS,
+    case '-': T_MINUS,
+    case '*': T_STAR,
+    case '/': T_SLASH,
+    case '%': T_PERCENT,
+    case '&': T_AMP,
+    case '|': T_PIPE,
+    case '^': T_CARET,
+    default: -1,
+  };
+  if (op >= 0 && d == '=') {
+    t.kind = T_OPEQ;
+    t.num = (int64)op;
+    return i + 2;
   }
   if (c == '.' && d == '.') { t.kind = T_DOTS; return i + 2; }
   if (c == '-' && d == '>') { t.kind = T_ARROW; return i + 2; }
@@ -385,15 +410,25 @@ fn lex_all(src: string, x: AssayLexed*, holes: Vec<int32>*) -> bool {
       continue;
     } else if (c == '"') {
       j = quoted(src, i, &t, x);
+    } else if (c == ':' && holes.len > 0 && holes.data[holes.len - 1] == 0) {
+      j = i + 1;
+      while (j < src.length && src[j] != '}' && src[j] != '\n') {
+        j = j + 1;
+      }
+      if (j >= src.length || src[j] != '}') {
+        return fail(x, t.line, t.col, "a format in a string has no closing }");
+      }
+      t.kind = T_SPEC;
+      t.start = i + 1;
+      t.len = j - i - 1;
+      x.toks.push(t);
+      i = j;
+      continue;
     } else if (c == '\'') {
       j = character(src, i, &t, x);
     } else {
       j = punct(src, i, &t);
       if (j < 0) {
-        var two: bool = i + 1 < src.length && (c == '-' || c == '+') && src[i + 1] == c;
-        if (two) {
-          return fail(x, t.line, t.col, "Mettle has no {c}{c}; put the sign in parentheses");
-        }
         return fail(x, t.line, t.col, "a character no token starts with");
       }
     }

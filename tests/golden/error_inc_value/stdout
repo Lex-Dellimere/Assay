@@ -1,0 +1,1 @@
+tests/errors/inc_value.as:3:19: ++ and -- are statements, so they give no value to use here

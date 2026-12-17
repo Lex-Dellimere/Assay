@@ -23,8 +23,9 @@ same name and types, `assay_load` sets the global, and calls go to the script.
 
 A script is Mettle source. It holds `fn`, `var` and `const` at its top, and inside functions the
 statements `var`, `const`, `if`, `while`, `for i in a..b`, `switch`, `return`, `break`,
-`continue`, assignment and calls. It has no floats, arrays, struct values, allocation, methods or
-imports. It reaches the world only through functions the host gives and structs the host shapes.
+`continue`, assignment with `=`, `+=` and the rest, `++`, `--` and calls. It has no floats,
+arrays, struct values, allocation, methods or imports. It reaches the world only through
+functions the host gives and structs the host shapes.
 
 `if` and `switch` also give values, as in Mettle:
 
@@ -43,7 +44,7 @@ written with no sign takes the type of the arm beside it.
 A string passed to a host function may hold expressions, as in Mettle:
 
 ```mettle
-log("order {o.id} costs {total} cents");
+log("order {o.id:06} costs {total:>8} cents, flags {o.flags:x}");
 ```
 
 The machine builds such a string in a buffer of its own, and the buffer space comes back when the

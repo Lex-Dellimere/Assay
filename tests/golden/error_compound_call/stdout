@@ -1,0 +1,1 @@
+tests/errors/compound_call.as:2:22: this place holds a call, so keep the call's result in a var first

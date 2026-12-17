@@ -52,7 +52,9 @@ fn project() {
   program("logic");
   program("loops");
   program("mixed");
+  program("spec");
   program("strings");
+  program("update");
 
   example("patch", "patch");
   example("config", "config");
@@ -80,6 +82,7 @@ fn project() {
   refused("bad_char");
   refused("break_outside");
   refused("case_twice");
+  refused("compound_call");
   refused("dead_code");
   refused("deep_blocks");
   refused("deep_parens");
@@ -90,6 +93,7 @@ fn project() {
   refused("float_field");
   refused("hole_type");
   refused("if_no_else");
+  refused("inc_value");
   refused("interpolation");
   refused("literal_fit");
   refused("missing_return");
@@ -97,6 +101,8 @@ fn project() {
   refused("narrowing");
   refused("no_field");
   refused("open_signature");
+  refused("spec_bad");
+  refused("spec_type");
   refused("string_store");
   refused("switch_no_default");
   refused("twice");

@@ -22,6 +22,7 @@ const N_IF: int32 = 14;
 const N_SWITCH: int32 = 15;
 const N_ARM: int32 = 16;
 const N_ENTRY: int32 = 17;
+const N_SPEC: int32 = 18;
 
 struct AssayNode {
   kind: int32;
@@ -33,12 +34,14 @@ struct AssayNode {
   num: int64;
 }
 
+// big marks a number past int64 and long marks one typed int64 whose value fits int32
 struct AssayVal {
   ty: int32;
   src: int32;
   reg: int32;
   lit: bool;
   big: bool;
+  long: bool;
   num: int64;
 }
 
@@ -125,6 +128,10 @@ fn accept(c: AssayComp*, kind: int32) -> bool {
 fn expect(c: AssayComp*, kind: int32, what: string) -> bool {
   if (accept(c, kind)) {
     return true;
+  }
+  if (peek(c) == T_INC || peek(c) == T_DEC) {
+    fail(c, c.pos, "++ and -- are statements, so they give no value to use here");
+    return false;
   }
   fail(c, c.pos, "expected {what} here");
   return false;
@@ -365,7 +372,15 @@ fn format(c: AssayComp*) -> int32 {
         return -1;
       }
       part = parse_expr(c, 1);
-      if (part < 0 || !expect(c, T_HOLE_END, "}")) {
+      if (part < 0) {
+        return -1;
+      }
+      if (peek(c) == T_SPEC) {
+        var spec: int32 = node(c, N_SPEC, c.pos, -1, -1);
+        c.nodes.data[part].next = spec;
+        c.pos = c.pos + 1;
+      }
+      if (!expect(c, T_HOLE_END, "}")) {
         return -1;
       }
     }
@@ -375,8 +390,59 @@ fn format(c: AssayComp*) -> int32 {
       c.nodes.data[last].next = part;
     }
     last = part;
+    if (c.nodes.data[part].next >= 0) {
+      last = c.nodes.data[part].next;
+    }
   }
   return f;
+}
+
+// reads [[fill]align][0][width][type] into the word the text ops take, whose low byte is the
+// width and whose bits above hold the align, the zero flag, the base, upper case and the fill
+fn parse_spec(c: AssayComp*, at: int32, ty: int32) -> int32 {
+  var t: AssayTok = c.toks[at];
+  var f: string = str_from_bytes(c.src.chars + t.start, t.len);
+  var i: int64 = 0;
+  var fill: int32 = 0;
+  var align: int32 = 0;
+  var zero: int32 = 0;
+  var width: int32 = 0;
+  var base: int32 = 0;
+  var upper: int32 = 0;
+  if (f.length >= 2 && (f[1] == '<' || f[1] == '>' || f[1] == '^')) {
+    fill = (int32)(uint8)f[0];
+    i = 1;
+  }
+  if (i < f.length && (f[i] == '<' || f[i] == '>' || f[i] == '^')) {
+    align = if (f[i] == '<') { 1 } else if (f[i] == '>') { 2 } else { 3 };
+    i = i + 1;
+  }
+  if (i < f.length && f[i] == '0') {
+    zero = 1;
+    i = i + 1;
+  }
+  while (i < f.length && f[i] >= '0' && f[i] <= '9') {
+    width = width * 10 + (int32)(f[i] - '0');
+    if (width > 255) {
+      fail(c, at, "a format is at most 255 wide");
+      return 0;
+    }
+    i = i + 1;
+  }
+  if (i < f.length && (f[i] == 'x' || f[i] == 'X' || f[i] == 'b' || f[i] == 'o')) {
+    base = if (f[i] == 'b') { 2 } else if (f[i] == 'o') { 3 } else { 1 };
+    upper = if (f[i] == 'X') { 1 } else { 0 };
+    i = i + 1;
+    if (!is_int(ty) || ty == TY_CHAR) {
+      fail(c, at, "x, X, b and o format integers");
+      return 0;
+    }
+  }
+  if (i < f.length) {
+    fail(c, at, "a format is [[fill]align][0][width][x|X|b|o]");
+    return 0;
+  }
+  return width | align << 8 | zero << 10 | base << 11 | upper << 13 | fill << 14;
 }
 
 fn arm(c: AssayComp*) -> int32 {
@@ -528,6 +594,10 @@ fn postfix(c: AssayComp*) -> int32 {
 fn unary_level(c: AssayComp*) -> int32 {
   var at: int32 = c.pos;
   var k: int32 = peek(c);
+  if (k == T_INC || k == T_DEC) {
+    fail(c, at, "++ and -- are statements, so two signs go in parentheses as - (-x)");
+    return -1;
+  }
   if (k == T_MINUS || k == T_BANG || k == T_TILDE) {
     c.pos = c.pos + 1;
     var a: int32 = unary(c);
@@ -752,7 +822,7 @@ fn gen_fmt(c: AssayComp*, n: int32, dst: int32) -> bool {
   var part: int32 = c.nodes.data[n].a;
   while (part >= 0 && !c.failed) {
     var x: AssayNode = c.nodes.data[part];
-    if (x.kind != N_PIECE) {
+    if (x.kind != N_PIECE && x.kind != N_SPEC) {
       var v: AssayVal = gen(c, part, -1);
       if (v.lit && v.ty == TY_LIT) {
         v.ty = number_type(v);
@@ -784,8 +854,12 @@ fn gen_fmt(c: AssayComp*, n: int32, dst: int32) -> bool {
       var off: int32 = c.prog.bytes.len;
       var len: int32 = put_text(c, t.start, t.start + t.len);
       emit(c, OP_TADDK, dst, off, len);
-    } else {
+    } else if (x.kind != N_SPEC) {
       var ty: int32 = tys.data[k];
+      var spec: int32 = 0;
+      if (x.next >= 0 && c.nodes.data[x.next].kind == N_SPEC) {
+        spec = parse_spec(c, c.nodes.data[x.next].tok, ty);
+      }
       var op: int32 = OP_TADDI;
       if (ty == TY_STR) {
         op = OP_TADDS;
@@ -796,7 +870,7 @@ fn gen_fmt(c: AssayComp*, n: int32, dst: int32) -> bool {
       } else if (!is_signed(ty)) {
         op = OP_TADDU;
       }
-      emit(c, op, dst, regs.data[k], 0);
+      emit(c, op, dst, regs.data[k], spec);
       k = k + 1;
     }
     part = x.next;
@@ -1155,6 +1229,9 @@ fn number_type(v: AssayVal) -> int32 {
   if (v.big) {
     return TY_U64;
   }
+  if (v.long) {
+    return TY_I64;
+  }
   return if (fits(v.num, TY_I32)) { TY_I32 } else { TY_I64 };
 }
 
@@ -1273,6 +1350,7 @@ fn gen_bin(c: AssayComp*, n: AssayNode, at: int32, want: int32) -> AssayVal {
   }
   if (a.lit && b.lit && a.ty == TY_LIT && b.ty == TY_LIT && !is_compare(op)) {
     var v: AssayVal = lit(TY_LIT, fold(c, n.num, a.num, b.num, n.tok));
+    v.long = number_type(a) == TY_I64 || number_type(b) == TY_I64;
     return v;
   }
   var quick: bool = op == T_PLUS || op == T_MINUS || op == T_AMP || op == T_PIPE;
@@ -1408,6 +1486,7 @@ fn gen_unary(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   if (v.lit && v.ty == TY_LIT) {
     var r: AssayVal = lit(TY_LIT, if (op == T_MINUS) { 0 - v.num } else { ~v.num });
     r.big = v.big && op == T_TILDE;
+    r.long = number_type(v) == TY_I64;
     return r;
   }
   var ty: int32 = if (v.ty == TY_CHAR) { TY_I32 } else { v.ty };
@@ -1891,12 +1970,36 @@ fn declare(c: AssayComp*) {
 }
 
 fn assign(c: AssayComp*, target: int32) {
-  var x: AssayNode = c.nodes.data[target];
-  var at: int32 = c.pos - 1;
   var e: int32 = parse_expr(c, 1);
-  if (e < 0) {
+  if (e >= 0) {
+    store(c, target, e, c.nodes.data[target].tok);
+  }
+}
+
+fn calls_in(c: AssayComp*, n: int32) -> bool {
+  if (n < 0) {
+    return false;
+  }
+  var x: AssayNode = c.nodes.data[n];
+  if (x.kind == N_CALL || x.kind == N_IF || x.kind == N_SWITCH) {
+    return true;
+  }
+  return calls_in(c, x.a) || calls_in(c, x.b);
+}
+
+// stores target op value back into target for += and the rest and for ++ and --
+fn compound(c: AssayComp*, target: int32, op: int32, value: int32, at: int32) {
+  if (calls_in(c, target)) {
+    fail(c, at, "this place holds a call, so keep the call's result in a var first");
     return;
   }
+  var e: int32 = node(c, N_BIN, at, target, value);
+  c.nodes.data[e].num = (int64)op;
+  store(c, target, e, at);
+}
+
+fn store(c: AssayComp*, target: int32, e: int32, at: int32) {
+  var x: AssayNode = c.nodes.data[target];
   if (x.kind == N_NAME) {
     var name: string = text(c, x.tok);
     var l: int32 = find_local(c, name);
@@ -2268,8 +2371,19 @@ fn statement(c: AssayComp*) -> bool {
   if (e < 0) {
     return false;
   }
+  var at: int32 = c.pos;
   if (accept(c, T_ASSIGN)) {
     assign(c, e);
+  } else if (accept(c, T_OPEQ)) {
+    var value: int32 = parse_expr(c, 1);
+    if (value >= 0) {
+      compound(c, e, (int32)c.toks[at].num, value, at);
+    }
+  } else if (accept(c, T_INC) || accept(c, T_DEC)) {
+    var one: int32 = node(c, N_NUM, at, -1, -1);
+    c.nodes.data[one].num = 1;
+    var op: int32 = if (c.toks[at].kind == T_INC) { T_PLUS } else { T_MINUS };
+    compound(c, e, op, one, at);
   } else {
     if (c.nodes.data[e].kind != N_CALL) {
       fail(c, c.nodes.data[e].tok, "a statement here would do nothing");

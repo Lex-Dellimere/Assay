@@ -1,1 +1,1 @@
-tests/errors/double_minus.as:2:10: Mettle has no --; put the sign in parentheses
+tests/errors/double_minus.as:2:10: ++ and -- are statements, so two signs go in parentheses as - (-x)

@@ -52,7 +52,8 @@ statement  = ("var" | "const") name [":" type] ["=" expr] ";"
            | "for" name "in" expr ".." expr block
            | "switch" expr "{" {"case" cases ":" [block]} ["default" ":" block] "}"
            | "return" [expr] ";" | "break" ";" | "continue" ";"
-           | block | place "=" expr ";" | call ";"
+           | block | place ("=" | update) expr ";" | place ("++" | "--") ";" | call ";"
+update     = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
 type       = name ["*" | "[" "]"]
 expr       = binary operators of Mettle over unary
 unary      = ("-" | "!" | "~") unary | "(" type ")" unary | postfix
@@ -64,11 +65,15 @@ arm        = "{" expr "}" | expr
 cases      = expr [".." expr] {"," expr [".." expr]}
 ```
 
+`x += e` stores `x + e` into `x`, and `x++` stores `x + 1`. A place that holds a call, such as
+`xs[next()]`, takes `=` only.
+
 A case takes numbers or characters written out, and `lo..hi` includes `hi`. A case with no block
 runs the next case's block. `break` in a `switch` statement leaves the switch.
 
 A string may hold `{expr}` where `expr` is an integer, `char`, `bool` or `string`, as in Mettle,
-when the string is itself an argument of a host function. `{{` writes `{`.
+when the string is itself an argument of a host function. `{{` writes `{`. `{expr:format}` pads
+and picks a base, with format `[[fill]align][0][width][x|X|b|o]` and a width up to 255.
 
 Operators bind as in Mettle, tightest first: `* / %`, `+ -`, `<< >>`, `< <= > >=`, `== !=`, `&`,
 `^`, `|`, `&&`, `||`.
