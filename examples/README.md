@@ -1,7 +1,8 @@
 # Examples
 
 - [patch](patch/host.mettle) prices orders with an open function and takes three updates while it
-  runs: one that loads, one that does not compile, and one that fails on an empty order.
+  runs: one that loads, one that does not compile, and one that fails on an empty order. The host
+  and its scripts share the method `o.subtotal()`.
 - [config](config/host.mettle) reads settings from a script once and checks them into declared
   types before use.
 - [filter](filter/host.mettle) lets a script pass or drop packets. `sh filter/run.sh count` runs it
