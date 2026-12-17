@@ -1,9 +1,7 @@
 // a router that lets a script decide which packets pass, or passes all of them with no script
 import "std/env";
 import "std/io";
-import "assay/bind";
-import "assay/machine";
-import "assay/program";
+import "assay";
 import "packets";
 
 @open fn allow(packet: uint8[]) -> bool {

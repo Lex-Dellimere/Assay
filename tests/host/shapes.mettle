@@ -1,7 +1,6 @@
 // the structs and functions every test script sees
 import "std/io";
-import "assay/bind";
-import "assay/program";
+import "assay";
 
 @shape export struct Inner {
   x: int32;

@@ -1,8 +1,6 @@
 // a string a script stores stays readable after the machine loads another script
 import "std/io";
-import "assay/bind";
-import "assay/machine";
-import "assay/program";
+import "assay";
 
 @shape struct Note {
   text: string;

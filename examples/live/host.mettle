@@ -3,9 +3,7 @@ import "std/env";
 import "std/file";
 import "std/io";
 import "std/mem";
-import "assay/bind";
-import "assay/machine";
-import "assay/program";
+import "assay";
 
 @shape struct Room {
   temp: int32;

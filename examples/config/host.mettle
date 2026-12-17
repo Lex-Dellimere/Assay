@@ -1,9 +1,7 @@
 // a server reads its settings from a script once at start, then never runs the script again
 import "std/conv";
 import "std/io";
-import "assay/bind";
-import "assay/machine";
-import "assay/program";
+import "assay";
 
 type Port = int32 where value >= 1 && value <= 65535;
 type Workers = int32 where value >= 1 && value <= 64;

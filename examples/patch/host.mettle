@@ -1,8 +1,6 @@
 // a shop that ships with its pricing open to patches and takes three updates while it runs
 import "std/io";
-import "assay/bind";
-import "assay/machine";
-import "assay/program";
+import "assay";
 
 @shape struct Order {
   id: int64;

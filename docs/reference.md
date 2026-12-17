@@ -1,6 +1,6 @@
 # Reference
 
-A host imports `assay/bind`, `assay/machine` and `assay/program`.
+A host imports `assay`, which passes on `assay/bind`, `assay/machine` and `assay/program`.
 
 ## Generators
 

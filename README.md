@@ -6,11 +6,15 @@ on x86-64, riscv64 and riscv32.
 
 ## Add it with mbuild
 
-In the `project()` of your `mbuild.mettle`:
+In your `mbuild.mettle`:
 
 ```mettle
-mb_dep_path("assay", "path/to/Assay");
+fn deps() {
+  mb_dep_path("assay", "path/to/Assay");
+}
 ```
+
+A host then needs one line, `import "assay";`.
 
 ## Example
 
@@ -18,9 +22,7 @@ mb_dep_path("assay", "path/to/Assay");
 
 ```mettle
 import "std/io";
-import "assay/bind";
-import "assay/machine";
-import "assay/program";
+import "assay";
 
 @shape struct Order {
   items: int64;
