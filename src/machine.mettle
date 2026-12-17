@@ -108,7 +108,7 @@ fn trap(m: Assay*, pc: int32, func: int32, msg: string) -> bool {
   return false;
 }
 
-// appends n bytes at p to the string in the two words at s, which ends the buffer's text
+// appends n bytes at p to the string in the two words at s which ends the buffer's text
 fn text_put(m: Assay*, s: int64*, p: int64, n: int64) -> bool {
   if (n > m.text_size - m.text_top) {
     return false;
@@ -132,7 +132,7 @@ fn text_fill(m: Assay*, s: int64*, b: uint8, count: int64) -> bool {
   return true;
 }
 
-// appends n bytes at p padded as the spec word from the checker says, where numbers go right
+// appends n bytes at p padded as the spec word from the checker says where numbers go right
 // and text goes left unless the spec names a side
 fn text_spec(m: Assay*, s: int64*, p: int64, n: int64, spec: int32, number: bool) -> bool {
   var width: int64 = (int64)(spec & 255);

@@ -377,8 +377,8 @@ fn format(c: AssayComp*) -> int32 {
   return f;
 }
 
-// reads [[fill]align][0][width][type] into the word the text ops take, whose low byte is the
-// width and whose bits above hold the align, the zero flag, the base, upper case and the fill
+// reads [[fill]align][0][width][type] into the word the text ops take with the width in the low
+// byte and above it two bits of align then bits for zero and base and upper case and the fill
 fn parse_spec(c: AssayComp*, at: int32, ty: int32) -> int32 {
   var t: AssayTok = c.toks[at];
   var f: string = str_from_bytes(c.src.chars + t.start, t.len);
@@ -461,7 +461,7 @@ fn if_value(c: AssayComp*) -> int32 {
   return n;
 }
 
-// the entries of one case chained through next, each a value or a range lo..hi in a and b
+// the entries of one case chained through next where a holds a value and b the end of a range
 fn case_entries(c: AssayComp*) -> int32 {
   var first: int32 = -1;
   var last: int32 = -1;
@@ -492,7 +492,7 @@ fn case_entries(c: AssayComp*) -> int32 {
   return if (c.failed) { -1 } else { first };
 }
 
-// a switch used as a value, whose arms chain through next from b with default last
+// a switch used as a value whose arms chain through next from b with default last
 fn switch_value(c: AssayComp*) -> int32 {
   var at: int32 = c.pos;
   c.pos = c.pos + 1;
@@ -809,7 +809,7 @@ fn string_lit(c: AssayComp*, at: int32, want: int32) -> AssayVal {
   return held(TY_STR, r);
 }
 
-// copies source text into the script's bytes with its escapes and {{ read, and gives the length
+// copies source text into the script's bytes reading its escapes and {{ and gives the length
 fn put_text(c: AssayComp*, from: int64, end: int64) -> int32 {
   var off: int32 = c.prog.bytes.len;
   var i: int64 = from;
@@ -830,8 +830,8 @@ fn put_text(c: AssayComp*, from: int64, end: int64) -> int32 {
   return len;
 }
 
-// builds a string with expressions into the two words at dst, every expression first so a
-// call inside one cannot write its own text into the middle of this one
+// builds a string with expressions into the two words at dst and runs every expression first
+// so a call inside one cannot write its own text into the middle of this one
 fn gen_fmt(c: AssayComp*, n: int32, dst: int32) -> bool {
   var regs: Vec<int32>;
   var tys: Vec<int32>;
@@ -977,7 +977,7 @@ fn gen_call(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   return call_named(c, text(c, n.tok), n.tok, bad(), n.a, want);
 }
 
-// a method on a Shape* calls Shape_name__ptr with the receiver first, as Mettle does
+// a method on a Shape* calls Shape_name__ptr with the receiver first as Mettle does
 fn gen_method(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   var self: AssayVal = gen(c, n.a, -1);
   if (c.failed) {
@@ -996,7 +996,7 @@ fn gen_method(c: AssayComp*, n: AssayNode, want: int32) -> AssayVal {
   return call_named(c, "{shape}_{m}__ptr", n.tok, self, n.b, want);
 }
 
-// calls name with self first when self holds a value, then the chain of arguments from first
+// calls name with self first when self holds a value and then the arguments chained from first
 fn call_named(
   c: AssayComp*,
   name: string,
@@ -1687,7 +1687,7 @@ fn case_reg(c: AssayComp*, num: int64) -> int32 {
   return t;
 }
 
-// emits a jump onto hits for each entry the value in s matches, and keeps each range in seen
+// emits a jump onto hits for each entry the value in s matches and keeps each range in seen
 fn case_tests(
   c: AssayComp*,
   s: int32,
@@ -2358,7 +2358,7 @@ fn switch_statement(c: AssayComp*) {
   c.top = mark;
 }
 
-// walks the bytes of a string as chars or of a uint8[] as uint8, the value read once
+// walks the bytes of a string as chars or of a uint8[] as uint8 and reads the value once
 fn for_each(c: AssayComp*, at: int32, subject: int32) {
   var locals: int32 = c.locals.len;
   var mark: int32 = c.mark;
