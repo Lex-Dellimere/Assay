@@ -13,8 +13,12 @@ import "assay";
   println("  script: {text}");
 }
 
-@open fn price(o: Order*) -> int64 {
+@give fn Order_subtotal__ptr(o: Order*) -> int64 {
   return o.items * o.cents;
+}
+
+@open fn price(o: Order*) -> int64 {
+  return o.subtotal();
 }
 
 fn bill(orders: Order*, n: int64) {
@@ -34,6 +38,7 @@ fn update(m: Assay*, name: string, text: string) {
 fn main() -> int32 {
   var m: Assay = assay_new(1024, 32);
   assay_give(&m, log__give());
+  assay_give(&m, Order_subtotal__ptr__give());
   assay_shape(&m, Order__shape());
   assay_open(&m, price__open());
   assay_fuel(&m, 10000);
